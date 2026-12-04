@@ -3,3 +3,59 @@
 ## Unreleased
 
 - Grundgerüst: Rust-Crate, CI für macOS, Linux und Windows, Lizenz, Zitierangaben.
+- Folgen je Transkript nach den Regeln von Ensembl VEP 105 (`Regeln::V105`) und
+  VEP 116 (`Regeln::V116`, Vorgabe): alle SO-Begriffe für kurze Varianten,
+  EXON/INTRON, cDNA-/CDS-/Proteinposition, Aminosäuren, Codons, DISTANCE.
+- HGVSc und HGVSp mit 3'-Verschiebung wie VEP, HGVSg nach HGVS-Empfehlung mit
+  Wiederholungsschreibweise (`g.123CT[3]`), abschaltbar mit `ANNO_HGVSG_REPEAT=0`.
+- `anno-wgs annotate`: VCF rein, VCF mit `INFO/CSQ` im VEP-Format raus
+  (27 Felder, die ersten 22 wie VEP `--fields`), mehrere Threads.
+- Ein- und Ausgabe über gc-io: VCF, VCF.gz (BGZF) und BCF, Format der Ausgabe
+  nach Endung. Datensätze byte-gleich zur bisherigen Textausgabe (chr21,
+  2.188.842 Zeilen); der Kopf bekommt wie bei htslib `##FILTER=<ID=PASS>`.
+  Alter Weg mit `ANNO_GCIO=0`.
+- Vorhandenes `INFO/CSQ` wird beim Annotieren ersetzt statt doppelt geschrieben
+  (Kopf und Datensätze); zweimal annotieren ergibt dieselbe Datei. Zeilen ohne
+  neue Annotation (symbolische Allele, Chromosom fehlt in der Referenz) verlieren
+  ein altes CSQ, damit es nicht unter dem neuen Kopf falsch gelesen wird. Alter Weg
+  mit `ANNO_CSQ_ERSETZEN=0` (chr21-Ausschnitt byte-gleich geprüft).
+- Validator: `vergleich` bricht ab, wenn eine Datei mehr Zeilen hat (vorher
+  schnitt `zip` still ab); `vcf` trennt mehrere ALT je Zeile und ordnet die
+  CSQ-Einträge über ALLELE_NUM zu, liest auch unkomprimierte VCF und wertet „-“
+  wie der VCF-Schreiber von VEP als leer. `vep`/`vcf` werten nur Zeilen des
+  gewählten Chromosoms und zählen die übrigen. Selbstprüfung an 300.000
+  chr21-Zeilen mit 100.878 mehrallelischen: alle Felder 100 %.
+- `anno-wgs-paket gnomad`: gnomAD joint v4.1 auf die Felder des Datenpakets
+  kürzen (chr21: 12.719.368 Varianten).
+- `anno-wgs-validate` mit den Modi `vep` (gnomAD-CSQ), `vcf` (VEP-VCF),
+  `vergleich` (zwei annotierte VCFs) und `clinvar` (CLNHGVS, MC).
+- Abgleich gegen VEP 105 (gnomAD 4.1 Exome, GENCODE 39):
+  - chr21 (Entwicklung): 2.188.842 Varianten, 17.865.009 Paare aus Variante und
+    Transkript. Alle Felder 100 % gleich außer Consequence 99,9984 %: die 285
+    Abweichungen sind reife miRNA, deren Koordinaten im GENCODE-GTF fehlen.
+  - chr22 (Prüfsatz): 4.845.199 Varianten, 42.428.905 Paare. Alle Felder 100 %
+    außer Consequence 99,9968 % (1.339, alle reife miRNA).
+- Funde am Prüfsatz chr22, behoben, abschaltbar mit `ANNO_SEQEDITS=0` (vorher
+  zusammen 81 Folgen-, 97 Aminosäure- und 69 HGVSp-Abweichungen in 21 Transkripten):
+  - Selenocystein: Das Referenzpeptid trägt `U` an Sec-Positionen wie die
+    SeqEdits im VEP-Cache (TXNRD2, SELENOO), auch an verschobenen Stellen für HGVSp.
+  - Nicht-ATG-Start (GENCODE-Tag `non_ATG_start`): Met an Position 1 wie die
+    SeqEdit `initial_met`.
+  - `cds_start_NF` mit CTG/TTG an Codon 1: keine Umdeutung zu Met.
+- Abgleich gegen VEP 116.3 (GTF-Modus, chr21, 17.867.266 Paare): alle Felder
+  außer FLAGS ≥ 99,985 % gleich; 2.747 der 2.763 Abweichungen in Consequence,
+  HGVSp und Amino_acids stimmen bei uns mit dem VEP-Cache überein, der Rest
+  hängt an der UTR-Sequenz im GTF-Modus (`validation/results/vep116_chr21`).
+- Ungesehen (eingefrorene Version f68331f, einmal gemessen): chr13 24.200.188
+  Paare, chr17 115.179.000 Paare. Alle Felder 100 % außer Consequence
+  (657 und 3.877, alle reife miRNA).
+- ClinVar 2025-05-04, chr21, VEP 116.3 mit `--hgvsg` an derselben Wahrheit:
+  396 Abweichungen (99,031 %), anno-wgs 17 (99,958 %), also 23-mal weniger
+  (`validation/results/clinvar_hgvsg`, Modus `anno-wgs-validate hgvsg-vep`).
+- ClinVar 2025-05-04, chr21: HGVSg 40.870 von 40.887 gleich (99,958 %). Die 17
+  übrigen sind zusammengesetzte Wiederholungsangaben von ClinVar bei langen
+  Einfügungen; unsere Angabe (`ins`) beschreibt dieselbe Variante.
+- Tempo (Cloud, 2 Threads, unter Last): chr21 mit 2.188.842 Varianten in 59 s.
+  VEP 116.3 braucht dafür mit 4 Prozessen rund eine Stunde.
+- Regressionstests auf einem freien Ausschnitt von chr21 (GRCh38, GENCODE 39,
+  gnomAD/VEP 105 als Sollwerte, ClinVar-HGVSg).

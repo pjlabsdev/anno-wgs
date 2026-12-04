@@ -8,3 +8,25 @@ repository = "https://github.com/pjlabsdev/anno-wgs"
 authors = ["Peter Jungwirth <info@pjlabs.dev>"]
 
 [dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# VCF, VCF.gz und BCF lesen und schreiben (eigene Bibliothek, fester Commit).
+gc-io = { git = "https://github.com/pjlabsdev/gc-io", rev = "8047c05cb67cea13f1e648be9e3762db337431c5" }
+
+[lib]
+name = "anno_wgs"
+path = "src/lib.rs"
+
+[[bin]]
+name = "anno-wgs"
+path = "src/main.rs"
+
+[[bin]]
+name = "anno-wgs-validate"
+path = "src/bin/anno-wgs-validate.rs"
+
+[[bin]]
+name = "anno-wgs-paket"
+path = "src/bin/anno-wgs-paket.rs"
+
+[profile.release]
+debug = 1
