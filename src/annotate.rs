@@ -168,7 +168,13 @@ fn annotate_line(ch: &Chrom, line: &str, regeln: Regeln, z: &mut Zaehler) -> Str
     if csq.is_empty() {
         return line.to_string();
     }
-    let info = if t[7] == "." || t[7].is_empty() { format!("CSQ={}", csq.join(",")) } else { format!("{};CSQ={}", t[7], csq.join(",")) };
+    // Eine vorhandene CSQ-Angabe wird ersetzt, nicht verdoppelt.
+    let info = if !schalter_csq_ersetzen() {
+        if t[7] == "." || t[7].is_empty() { format!("CSQ={}", csq.join(",")) } else { format!("{};CSQ={}", t[7], csq.join(",")) }
+    } else {
+        let alt_info: Vec<&str> = t[7].split(';').filter(|x| !x.is_empty() && *x != "." && !x.starts_with("CSQ=")).collect();
+        if alt_info.is_empty() { format!("CSQ={}", csq.join(",")) } else { format!("{};CSQ={}", alt_info.join(";"), csq.join(",")) }
+    };
     let mut o = String::with_capacity(line.len() + info.len());
     for (k, x) in t.iter().enumerate() {
         if k > 0 {
@@ -218,6 +224,12 @@ fn run_block(ch: &Chrom, lines: &[String], regeln: Regeln, threads: usize, z: &m
     out
 }
 
+/// Schalter `ANNO_CSQ_ERSETZEN=0`: vorhandenes INFO/CSQ bleibt stehen (doppelter Schlüssel wie bis 0.1.0).
+fn schalter_csq_ersetzen() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_CSQ_ERSETZEN").map(|v| v != "0").unwrap_or(true))
+}
+
 /// Schalter `ANNO_GCIO=0`: Ein- und Ausgabe nur als VCF-Text/gzip wie bis 0.1.0.
 fn schalter_gcio() -> bool {
     std::env::var("ANNO_GCIO").map(|v| v != "0").unwrap_or(true)
@@ -256,6 +268,9 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
     // VCF, VCF.gz und BCF; Datensätze kommen als VCF-Textzeilen.
     let mut rdr = gc_io::vcf::Reader::open(&o.input, o.threads.clamp(1, 4))?;
     let mut header = rdr.header.clone();
+    if schalter_csq_ersetzen() {
+        header.lines.retain(|l| !(l.key == "INFO" && l.id() == Some("CSQ")));
+    }
     header.push_meta(&csq_header(o))?;
     let mut w = if o.output == "-" {
         gc_io::vcf::Writer::new(Box::new(BufWriter::with_capacity(1 << 20, std::io::stdout())), header, gc_io::vcf::OutFmt::V, 1, 6)?
@@ -351,6 +366,9 @@ fn run_text(o: &Optionen) -> std::io::Result<Zaehler> {
     for line in rdr.lines() {
         let line = line?;
         if line.starts_with("##") {
+            if schalter_csq_ersetzen() && line.starts_with("##INFO=<ID=CSQ,") {
+                continue;
+            }
             writeln!(w, "{line}")?;
             continue;
         }

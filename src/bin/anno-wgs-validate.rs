@@ -31,6 +31,7 @@ const F_CDS: usize = 13;
 const F_PROT: usize = 14;
 const F_AA: usize = 15;
 const F_CODONS: usize = 16;
+const F_ALLELE_NUM: usize = 17;
 const F_DIST: usize = 18;
 
 const FELDER: [&str; 11] = [
@@ -223,7 +224,14 @@ fn run_vergleich(a: &[String]) {
     let mut gleich = [0u64; 22];
     let mut ungleich = [0u64; 22];
     let (mut nur_wir, mut nur_vep, mut zeilen, mut paare) = (0u64, 0u64, 0u64, 0u64);
-    for (lo, lt) in ours.zip(theirs) {
+    let (mut ours, mut theirs) = (ours, theirs);
+    loop {
+        let (lo, lt) = match (ours.next(), theirs.next()) {
+            (Some(a), Some(b)) => (a, b),
+            (None, None) => break,
+            (Some(a), None) => panic!("anno-wgs-Datei hat mehr Zeilen als die VEP-Datei, erste übrige: {}", a.split('\t').take(5).collect::<Vec<_>>().join(" ")),
+            (None, Some(b)) => panic!("VEP-Datei hat mehr Zeilen als die anno-wgs-Datei, erste übrige: {}", b.split('\t').take(5).collect::<Vec<_>>().join(" ")),
+        };
         zeilen += 1;
         let (ko, eo) = csq_of(&lo);
         let (kt, et) = csq_of(&lt);
@@ -310,7 +318,11 @@ fn main() {
         None => Box::new(std::io::sink()),
     };
     let f = File::open(&a[4]).expect("VEP-Datei");
-    let rdr = BufReader::with_capacity(1 << 20, MultiGzDecoder::new(f));
+    let rdr: Box<dyn BufRead> = if a[4].ends_with(".gz") || a[4].ends_with(".bgz") {
+        Box::new(BufReader::with_capacity(1 << 20, MultiGzDecoder::new(f)))
+    } else {
+        Box::new(BufReader::with_capacity(1 << 20, f))
+    };
     let mut gleich = [0u64; 11];
     let mut ungleich = [0u64; 11];
     let mut nur_vep = 0u64;
@@ -324,18 +336,32 @@ fn main() {
             continue;
         }
         let t0: Vec<&str> = line.split('\t').collect();
-        let t: Vec<&str> = if vcf {
+        // Je Allel ein Datensatz; im VCF mehrere ALT, CSQ-Einträge nach ALLELE_NUM.
+        let mut recs: Vec<[String; 5]> = Vec::new();
+        if vcf {
             if t0.len() < 8 {
                 continue;
             }
             let csq = t0[7].split(';').find_map(|x| x.strip_prefix("CSQ=")).unwrap_or("");
-            vec![t0[0], t0[1], t0[3], t0[4], csq]
+            let alts: Vec<&str> = t0[4].split(',').collect();
+            for (i, alt) in alts.iter().enumerate() {
+                let e: Vec<&str> = csq
+                    .split(',')
+                    .filter(|x| {
+                        let n = x.split('|').nth(F_ALLELE_NUM).and_then(|y| y.parse::<usize>().ok());
+                        n.map(|n| n == i + 1).unwrap_or(alts.len() == 1)
+                    })
+                    .collect();
+                recs.push([t0[0].into(), t0[1].into(), t0[3].into(), alt.to_string(), e.join(",")]);
+            }
         } else {
-            t0
-        };
-        if t.len() < 5 {
-            continue;
+            if t0.len() < 5 {
+                continue;
+            }
+            recs.push([t0[0].into(), t0[1].into(), t0[2].into(), t0[3].into(), t0[4].into()]);
         }
+        for r in &recs {
+        let t: Vec<&str> = r.iter().map(|x| x.as_str()).collect();
         let pos: i64 = t[1].parse().unwrap();
         let mut v = Var::from_vcf(pos, t[2].as_bytes(), t[3].as_bytes());
         // gnomAD 4.1 lief mit `--minimal`.
@@ -370,7 +396,7 @@ fn main() {
             let mut vep_cons: Vec<&str> = f[F_CONS].split('&').collect();
             vep_cons.sort();
             let s = |x: &Option<String>| x.clone().unwrap_or_default();
-            let wir = [
+            let mut wir = [
                 ours_cons.join("&"),
                 s(&o.exon),
                 s(&o.intron),
@@ -383,6 +409,10 @@ fn main() {
                 s(&o.hgvsc),
                 s(&o.hgvsp),
             ];
+            // VEP schreibt im VCF ein "-" als leeren Wert.
+            if vcf {
+                wir.iter_mut().filter(|w| *w == "-").for_each(|w| w.clear());
+            }
             let vep = [
                 vep_cons.join("&"),
                 f[F_EXON].to_string(),
@@ -423,6 +453,7 @@ fn main() {
                     );
                 }
             }
+        }
         }
     }
     println!("Varianten {varianten}, Paare Variante x Transkript {paare}, nur VEP {nur_vep}, nur anno-wgs {nur_wir}");

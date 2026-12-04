@@ -14,6 +14,16 @@
   nach Endung. Datensätze byte-gleich zur bisherigen Textausgabe (chr21,
   2.188.842 Zeilen); der Kopf bekommt wie bei htslib `##FILTER=<ID=PASS>`.
   Alter Weg mit `ANNO_GCIO=0`.
+- Vorhandenes `INFO/CSQ` wird beim Annotieren ersetzt statt doppelt geschrieben
+  (Kopf und Datensätze); zweimal annotieren ergibt dieselbe Datei. Alter Weg
+  mit `ANNO_CSQ_ERSETZEN=0` (chr21-Ausschnitt byte-gleich geprüft).
+- Validator: `vergleich` bricht ab, wenn eine Datei mehr Zeilen hat (vorher
+  schnitt `zip` still ab); `vcf` trennt mehrere ALT je Zeile und ordnet die
+  CSQ-Einträge über ALLELE_NUM zu, liest auch unkomprimierte VCF und wertet „-“
+  wie der VCF-Schreiber von VEP als leer. Selbstprüfung an 300.000
+  chr21-Zeilen mit 100.878 mehrallelischen: alle Felder 100 %.
+- `anno-wgs-paket gnomad`: gnomAD joint v4.1 auf die Felder des Datenpakets
+  kürzen (chr21: 12.719.368 Varianten).
 - `anno-wgs-validate` mit den Modi `vep` (gnomAD-CSQ), `vcf` (VEP-VCF),
   `vergleich` (zwei annotierte VCFs) und `clinvar` (CLNHGVS, MC).
 - Abgleich gegen VEP 105 (gnomAD 4.1 Exome, GENCODE 39):
