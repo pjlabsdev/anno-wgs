@@ -26,6 +26,8 @@ pub struct Optionen {
     pub threads: usize,
     /// Datenpaket gnomAD (AWGPAK1), optional.
     pub gnomad: Option<String>,
+    /// ClinVar-Tabelle (AWGTAB1 aus `anno-wgs-paket clinvar`), optional.
+    pub clinvar: Option<String>,
 }
 
 #[derive(Default, Debug)]
@@ -36,6 +38,8 @@ pub struct Zaehler {
     pub eintraege: u64,
     /// Allele mit Treffer im gnomAD-Paket.
     pub gnomad_treffer: u64,
+    /// Allele mit Treffer in der ClinVar-Tabelle.
+    pub clinvar_treffer: u64,
     /// HCSQ-Angaben (Codon mit mehreren Varianten auf einem Haplotyp).
     pub hcsq: u64,
 }
@@ -261,6 +265,89 @@ fn gnomad_werte(e: &crate::paket::Eintrag) -> [String; 15] {
     v
 }
 
+/// ClinVar-Felder: Ausgabename, Schlüssel in ClinVar-INFO ("" = Spalte ID).
+const CLINVAR_FELDER: [(&str, &str, &str); 9] = [
+    ("ClinVar_ID", "", "ClinVar Variation ID"),
+    ("ClinVar_CLNSIG", "CLNSIG", "ClinVar germline classification (CLNSIG)"),
+    ("ClinVar_CLNREVSTAT", "CLNREVSTAT", "ClinVar review status (CLNREVSTAT)"),
+    ("ClinVar_CLNDN", "CLNDN", "ClinVar disease name (CLNDN)"),
+    ("ClinVar_CLNSIGCONF", "CLNSIGCONF", "ClinVar conflicting classifications (CLNSIGCONF)"),
+    ("ClinVar_ONC", "ONC", "ClinVar oncogenicity classification (ONC)"),
+    ("ClinVar_ONCREVSTAT", "ONCREVSTAT", "ClinVar oncogenicity review status (ONCREVSTAT)"),
+    ("ClinVar_SCI", "SCI", "ClinVar somatic clinical impact (SCI)"),
+    ("ClinVar_SCIREVSTAT", "SCIREVSTAT", "ClinVar somatic clinical impact review status (SCIREVSTAT)"),
+];
+
+fn clinvar_header() -> Vec<String> {
+    CLINVAR_FELDER
+        .iter()
+        .map(|(id, _, d)| format!("INFO=<ID={id},Number=A,Type=String,Description=\"{d}, value as in the ClinVar VCF with ',' written as %2C; several ClinVar records for one allele joined by '&'. Missing (.) if not in ClinVar.\">"))
+        .collect()
+}
+
+/// Hängt die ClinVar-Felder an eine Zeile; alte ClinVar_-Felder fallen weg.
+fn clinvar_anhaengen(tb: &mut crate::tabelle::Tabelle, line: String, z: &mut Zaehler) -> std::io::Result<String> {
+    let t: Vec<&str> = line.splitn(9, '\t').collect();
+    if t.len() < 8 {
+        return Ok(line);
+    }
+    let Ok(pos) = t[1].parse::<u32>() else { return Ok(line) };
+    let r = t[3].to_ascii_uppercase();
+    let alts: Vec<&str> = t[4].split(',').collect();
+    let mut spalten: Vec<Vec<String>> = vec![Vec::with_capacity(alts.len()); CLINVAR_FELDER.len()];
+    let mut treffer = false;
+    for alt in &alts {
+        let a = alt.to_ascii_uppercase();
+        let zs = if r.bytes().all(|c| b"ACGTN".contains(&c)) && !a.is_empty() && a.bytes().all(|c| b"ACGTN".contains(&c)) {
+            let (p, rr, aa) = crate::paket::minimal(pos, r.as_bytes(), a.as_bytes());
+            tb.suche(t[0], p, &rr, &aa)?
+        } else {
+            Vec::new()
+        };
+        if zs.is_empty() {
+            spalten.iter_mut().for_each(|s| s.push(".".into()));
+            continue;
+        }
+        treffer = true;
+        z.clinvar_treffer += 1;
+        for (k, (_, key, _)) in CLINVAR_FELDER.iter().enumerate() {
+            let werte: Vec<String> = zs
+                .iter()
+                .map(|zl| {
+                    let v: &[u8] = if key.is_empty() {
+                        &zl.felder[0]
+                    } else {
+                        zl.felder[1].split(|&c| c == b';').find_map(|kv| kv.strip_prefix(key.as_bytes()).and_then(|x| x.strip_prefix(b"="))).unwrap_or(b".")
+                    };
+                    String::from_utf8_lossy(v).replace(',', "%2C")
+                })
+                .collect();
+            spalten[k].push(if werte.iter().all(|w| w == ".") { ".".into() } else { werte.join("&") });
+        }
+    }
+    let alt_info: Vec<&str> = t[7].split(';').filter(|x| !x.is_empty() && *x != "." && !x.starts_with("ClinVar_")).collect();
+    let mut info = alt_info.join(";");
+    if treffer {
+        for (k, (id, _, _)) in CLINVAR_FELDER.iter().enumerate() {
+            if spalten[k].iter().all(|w| w == ".") {
+                continue;
+            }
+            if !info.is_empty() {
+                info.push(';');
+            }
+            info.push_str(id);
+            info.push('=');
+            info.push_str(&spalten[k].join(","));
+        }
+    }
+    if info.is_empty() {
+        info.push('.');
+    }
+    let mut o: Vec<&str> = t.clone();
+    o[7] = &info;
+    Ok(o.join("\t"))
+}
+
 /// Hängt die gnomAD-Felder an eine (schon annotierte) Zeile; alte gnomAD_-Felder fallen weg.
 fn gnomad_anhaengen(pk: &mut crate::paket::Paket, line: String, z: &mut Zaehler) -> std::io::Result<String> {
     let t: Vec<&str> = line.splitn(9, '\t').collect();
@@ -428,6 +515,16 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
         }
         None => None,
     };
+    let mut tb = match &o.clinvar {
+        Some(p) => {
+            header.lines.retain(|l| !(l.key == "INFO" && l.id().is_some_and(|i| i.starts_with("ClinVar_"))));
+            for h in clinvar_header() {
+                header.push_meta(&h)?;
+            }
+            Some(crate::tabelle::Tabelle::open(p)?)
+        }
+        None => None,
+    };
     let mut w = if o.output == "-" {
         gc_io::vcf::Writer::new(Box::new(BufWriter::with_capacity(1 << 20, std::io::stdout())), header, gc_io::vcf::OutFmt::V, 1, 6)?
     } else {
@@ -454,6 +551,10 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
         for l in zeilen {
             let l = match pk.as_mut() {
                 Some(pk) => gnomad_anhaengen(pk, l, z)?,
+                None => l,
+            };
+            let l = match tb.as_mut() {
+                Some(tb) => clinvar_anhaengen(tb, l, z)?,
                 None => l,
             };
             w.write_line(l.as_bytes())?;
@@ -489,8 +590,8 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
 }
 
 fn run_text(o: &Optionen) -> std::io::Result<Zaehler> {
-    if o.gnomad.is_some() {
-        return Err(std::io::Error::other("--gnomad braucht die Ein- und Ausgabe über gc-io (ANNO_GCIO=0 ist gesetzt)"));
+    if o.gnomad.is_some() || o.clinvar.is_some() {
+        return Err(std::io::Error::other("--gnomad und --clinvar brauchen die Ein- und Ausgabe über gc-io (ANNO_GCIO=0 ist gesetzt)"));
     }
     let mut fa = Fasta::open(Path::new(&o.fasta))?;
     // Alle Transkripte einmal lesen, je Chromosom erst bei Bedarf bauen.

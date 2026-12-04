@@ -108,14 +108,14 @@ fn grpmax_vorhersage(e: &Eintrag) -> u8 {
     best.map_or(0, |(_, _, g)| g as u8 + 1)
 }
 
-fn vput(v: &mut Vec<u8>, mut x: u64) {
+pub(crate) fn vput(v: &mut Vec<u8>, mut x: u64) {
     while x >= 0x80 {
         v.push((x as u8) | 0x80);
         x >>= 7;
     }
     v.push(x as u8);
 }
-fn vget(b: &[u8], i: &mut usize) -> io::Result<u64> {
+pub(crate) fn vget(b: &[u8], i: &mut usize) -> io::Result<u64> {
     let mut x = 0u64;
     let mut s = 0;
     loop {
@@ -137,7 +137,7 @@ fn zz(x: i64) -> u64 {
 fn unzz(x: u64) -> i64 {
     ((x >> 1) as i64) ^ -((x & 1) as i64)
 }
-fn fehler(m: &str) -> io::Error {
+pub(crate) fn fehler(m: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, m.to_string())
 }
 fn basis(c: &[u8]) -> Option<u8> {
@@ -151,14 +151,14 @@ fn basis(c: &[u8]) -> Option<u8> {
 }
 const BASEN: [u8; 4] = *b"ACGT";
 
-fn packen(b: &[u8]) -> io::Result<Vec<u8>> {
+pub(crate) fn packen(b: &[u8]) -> io::Result<Vec<u8>> {
     let mut o = lzma_rust2::Lzma2Options::with_preset(9);
     o.lzma_options.dict_size = DICT;
     let mut w = lzma_rust2::Lzma2Writer::new(Vec::new(), o);
     w.write_all(b)?;
     w.finish()
 }
-fn entpacken(b: &[u8], roh: usize) -> io::Result<Vec<u8>> {
+pub(crate) fn entpacken(b: &[u8], roh: usize) -> io::Result<Vec<u8>> {
     let mut r = lzma_rust2::Lzma2Reader::new(b, DICT, None);
     let mut o = Vec::with_capacity(roh);
     r.read_to_end(&mut o)?;

@@ -8,4 +8,5 @@ pub mod hgvs;
 pub mod index;
 pub mod paket;
 pub mod seq;
+pub mod tabelle;
 pub mod tx;

@@ -4,6 +4,9 @@
 //! anno-wgs-paket gnomad <joint.vcf.bgz|-> <aus.tsv>
 //! anno-wgs-paket packen <aus.agp> <chrN.tsv[.gz]>...   (Format: src/paket.rs)
 //! anno-wgs-paket pruefen <paket.agp> <chrN.tsv[.gz]>... (jede Variante mit AC>0 zurücklesen)
+//! anno-wgs-paket clinvar <clinvar.vcf.gz> <aus.awt>       (Format: src/tabelle.rs)
+//! anno-wgs-paket clinvar-pruefen <clinvar.awt> <clinvar.vcf.gz>
+//! anno-wgs-paket transkripte <gencode.gtf.gz> <aus.gtf.gz>  (nur die Zeilen, die annotate liest)
 
 use std::io::{BufWriter, Write};
 
@@ -124,6 +127,51 @@ fn pruefen(pak: &str, ein: &[String]) -> std::io::Result<(u64, u64)> {
     Ok((n, falsch))
 }
 
+fn clinvar_pruefen(tab: &str, inp: &str) -> std::io::Result<(u64, u64)> {
+    let mut t = anno_wgs::tabelle::Tabelle::open(tab)?;
+    let mut r = gc_io::vcf::Reader::open(inp, 3)?;
+    let (mut n, mut falsch) = (0u64, 0u64);
+    let mut line = Vec::new();
+    while r.read_line(&mut line)? {
+        let Some((c, z)) = anno_wgs::tabelle::clinvar_zeile(&line) else { continue };
+        n += 1;
+        if !t.suche(&c, z.pos, &z.r#ref, &z.alt)?.contains(&z) {
+            falsch += 1;
+            if falsch <= 10 {
+                eprintln!("fehlt: {}", String::from_utf8_lossy(&line[..line.len().min(120)]));
+            }
+        }
+    }
+    let gesamt: u64 = t.bloecke.iter().map(|b| b.n as u64).sum();
+    if gesamt != n {
+        eprintln!("Tabelle hat {gesamt} Zeilen, Eingabe {n}");
+        falsch += gesamt.abs_diff(n);
+    }
+    Ok((n, falsch))
+}
+
+/// GTF auf die Merkmale kürzen, die `tx::read_gtf` liest; die Zeilen bleiben
+/// unverändert, das Ergebnis von annotate ist damit dasselbe.
+fn transkripte(inp: &str, out: &str) -> std::io::Result<(u64, u64)> {
+    use std::io::BufRead;
+    let tmp = format!("{out}.tmp");
+    let mut w = flate2::write::GzEncoder::new(BufWriter::with_capacity(1 << 22, std::fs::File::create(&tmp)?), flate2::Compression::best());
+    let (mut n, mut behalten) = (0u64, 0u64);
+    for l in tsv_lesen(inp)?.lines() {
+        let l = l?;
+        n += 1;
+        let f = l.split('\t').nth(2).unwrap_or("");
+        if l.starts_with('#') || matches!(f, "transcript" | "exon" | "CDS" | "stop_codon" | "Selenocysteine") {
+            w.write_all(l.as_bytes())?;
+            w.write_all(b"\n")?;
+            behalten += 1;
+        }
+    }
+    w.finish()?.flush()?;
+    std::fs::rename(&tmp, out)?;
+    Ok((n, behalten))
+}
+
 fn memchr(c: u8, s: &[u8]) -> Option<usize> {
     s.iter().position(|&b| b == c)
 }
@@ -157,10 +205,39 @@ fn main() {
                 std::process::exit(1);
             }
         },
+        Some("clinvar") if a.len() == 4 => match anno_wgs::tabelle::clinvar_packen(&a[2], &a[3]) {
+            Ok(n) => eprintln!("anno-wgs-paket: {n} ClinVar-Zeilen in {}", a[3]),
+            Err(e) => {
+                eprintln!("anno-wgs-paket: Fehler: {e}");
+                std::process::exit(1);
+            }
+        },
+        Some("clinvar-pruefen") if a.len() == 4 => match clinvar_pruefen(&a[2], &a[3]) {
+            Ok((n, f)) => {
+                println!("geprüft {n} ClinVar-Zeilen, abweichend {f}");
+                if f > 0 {
+                    std::process::exit(1);
+                }
+            }
+            Err(e) => {
+                eprintln!("anno-wgs-paket: Fehler: {e}");
+                std::process::exit(1);
+            }
+        },
+        Some("transkripte") if a.len() == 4 => match transkripte(&a[2], &a[3]) {
+            Ok((n, b)) => eprintln!("anno-wgs-paket: {b} von {n} Zeilen in {}", a[3]),
+            Err(e) => {
+                eprintln!("anno-wgs-paket: Fehler: {e}");
+                std::process::exit(1);
+            }
+        },
         _ => {
             eprintln!("Aufruf: anno-wgs-paket gnomad <joint.vcf.bgz|-> <aus.tsv>");
             eprintln!("       anno-wgs-paket packen <aus.agp> <chrN.tsv[.gz]>...");
             eprintln!("       anno-wgs-paket pruefen <paket.agp> <chrN.tsv[.gz]>...");
+            eprintln!("       anno-wgs-paket clinvar <clinvar.vcf.gz> <aus.awt>");
+            eprintln!("       anno-wgs-paket clinvar-pruefen <clinvar.awt> <clinvar.vcf.gz>");
+            eprintln!("       anno-wgs-paket transkripte <gencode.gtf.gz> <aus.gtf.gz>");
             std::process::exit(2);
         }
     }

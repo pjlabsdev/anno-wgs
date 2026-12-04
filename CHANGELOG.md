@@ -82,6 +82,18 @@
   (`validation/results/haplotyp_hgdp1kg`). Feld Sample: jede Probe der Datei.
   Zwei ALT an derselben Position auf einem Haplotyp: keine Angabe.
   Abschaltbar mit `ANNO_HAPLOTYP=0`.
+- ClinVar im Datenpaket (Format AWGTAB1, `src/tabelle.rs`): Textfelder je
+  Variante in Blöcken, Spalten einzeln mit LZMA2, Werte byte-genau. `anno-wgs-paket
+  clinvar` packt die ClinVar-VCF (ID und ganzes INFO, REF/ALT wie gnomAD gekürzt),
+  `clinvar-pruefen` liest jede Zeile zurück. ClinVar 2025-05-04: 3.497.846 Zeilen in
+  112 MB, 0 Abweichungen.
+- `anno-wgs annotate --clinvar <clinvar.awt>`: 9 INFO-Felder `ClinVar_*`
+  (ID, CLNSIG, CLNREVSTAT, CLNDN, CLNSIGCONF, ONC, ONCREVSTAT, SCI, SCIREVSTAT),
+  Number=A je ALT, Komma im Wert als `%2C`, mehrere ClinVar-Einträge eines
+  Allels mit `&`. Ohne die Option ist die Ausgabe unverändert.
+- `anno-wgs annotate --paket <ordner>`: Transkripte (`*.gtf.gz`),
+  `gnomad.agp` und `clinvar.awt` aus einem Ordner. `anno-wgs-paket transkripte`
+  kürzt das GENCODE-GTF auf die Zeilen, die annotate liest (v49: 93 auf 84 MB).
 - `anno-wgs-validate cds-filtern`: Mehrproben-Datei auf MANE-CDS-Positionen kürzen.
 - Prüfcode `haplotyp`: Schlüssel Position und ALT (vorher las er bei
   aufgeteilten mehrallelischen Stellen nur eine Zeile, 5 Fälle auf chr22 galten
