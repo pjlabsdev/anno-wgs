@@ -3,7 +3,7 @@
 //! werden vorher im Genom in 3'-Richtung des Transkripts verschoben
 //! (`_genomic_shift`, Fenster 1000 Basen).
 
-use crate::csq::{alternate_cds, codon_pep, is_unambiguous, perl_substr, Ctx};
+use crate::csq::{alternate_cds, codon_pep, is_unambiguous, perl_substr, Ctx, Var};
 use crate::seq::{revcomp, seq3, CodonTable};
 use crate::tx::first_last;
 
@@ -806,4 +806,117 @@ impl<'a> Ctx<'a> {
 #[allow(dead_code)]
 fn _unused() -> bool {
     is_unambiguous(b"A")
+}
+
+/// RefSeq-Kennung des GRCh38-Chromosoms für HGVSg.
+pub fn grch38_accession(chrom: &str) -> Option<&'static str> {
+    let c = chrom.strip_prefix("chr").unwrap_or(chrom);
+    Some(match c {
+        "1" => "NC_000001.11",
+        "2" => "NC_000002.12",
+        "3" => "NC_000003.12",
+        "4" => "NC_000004.12",
+        "5" => "NC_000005.10",
+        "6" => "NC_000006.12",
+        "7" => "NC_000007.14",
+        "8" => "NC_000008.11",
+        "9" => "NC_000009.12",
+        "10" => "NC_000010.11",
+        "11" => "NC_000011.10",
+        "12" => "NC_000012.12",
+        "13" => "NC_000013.11",
+        "14" => "NC_000014.9",
+        "15" => "NC_000015.10",
+        "16" => "NC_000016.10",
+        "17" => "NC_000017.11",
+        "18" => "NC_000018.10",
+        "19" => "NC_000019.10",
+        "20" => "NC_000020.11",
+        "21" => "NC_000021.9",
+        "22" => "NC_000022.11",
+        "X" => "NC_000023.11",
+        "Y" => "NC_000024.10",
+        "M" | "MT" => "NC_012920.1",
+        _ => return None,
+    })
+}
+
+/// Genomisches HGVS nach HGVS-Empfehlung: 3'-Regel auf dem Plusstrang,
+/// Einfügung gleich der vorangehenden Sequenz als `dup`, sonst `ins`,
+/// gleich lange Allele ab zwei Basen als `delins` (Umkehrung als `inv`).
+pub fn hgvsg(chrom: &[u8], acc: &str, v: &Var) -> Option<String> {
+    let n = chrom.len() as i64;
+    let get = |s: i64, e: i64| -> Option<&[u8]> {
+        if s < 1 || e > n || s > e {
+            return None;
+        }
+        Some(&chrom[(s - 1) as usize..e as usize])
+    };
+    let (r, a) = (&v.r, &v.a);
+    if r.is_empty() && a.is_empty() {
+        return None;
+    }
+    if !r.is_empty() && get(v.start, v.end)? != r.as_slice() {
+        return None;
+    }
+    if r.len() == 1 && a.len() == 1 {
+        return Some(format!("{acc}:g.{}{}>{}", v.start, r[0] as char, a[0] as char));
+    }
+    let sh = genomic_shift(chrom, v.start, v.end, r, a, 1);
+    // Wiederholungsschreibweise (HGVS, wie ClinVar): Einheit ab 2 Basen, Trakt
+    // aus vollständigen Kopien, der am 3'-verschobenen Ende des Ereignisses endet.
+    let repeat = |seqx: &[u8], last: i64| -> Option<(Vec<u8>, i64, i64)> {
+        let ul = (1..=seqx.len()).find(|&k| seqx.len() % k == 0 && seqx.chunks(k).all(|c| c == &seqx[..k]))?;
+        if ul < 2 || std::env::var("ANNO_HGVSG_REPEAT").map(|x| x == "0").unwrap_or(false) {
+            return None;
+        }
+        let u = seqx[..ul].to_vec();
+        let mut c = 0i64;
+        let mut e = last;
+        while let Some(x) = get(e - ul as i64 + 1, e) {
+            if x != u.as_slice() {
+                break;
+            }
+            c += 1;
+            e -= ul as i64;
+        }
+        Some((u, c, e + 1))
+    };
+    if a.is_empty() {
+        let l = sh.as_ref().map(|x| x.len).unwrap_or(0);
+        let (s, e) = (v.start + l, v.end + l);
+        let del = sh.map(|x| x.seq).unwrap_or_else(|| r.clone());
+        if let Some((u, c, ts)) = repeat(&del, e) {
+            let k = (del.len() / u.len()) as i64;
+            if c >= 2 && c > k {
+                return Some(format!("{acc}:g.{ts}{}[{}]", String::from_utf8_lossy(&u), c - k));
+            }
+        }
+        return Some(if s == e { format!("{acc}:g.{s}del") } else { format!("{acc}:g.{s}_{e}del") });
+    }
+    if r.is_empty() {
+        let sh = sh?;
+        let ins = sh.seq;
+        let len = ins.len() as i64;
+        // Einfügung zwischen e und e+1 (Var: start = end + 1).
+        let e = v.end + sh.len;
+        if let Some((u, c, ts)) = repeat(&ins, e) {
+            let k = (ins.len() / u.len()) as i64;
+            if c >= 2 || (c >= 1 && k >= 2) {
+                return Some(format!("{acc}:g.{ts}{}[{}]", String::from_utf8_lossy(&u), c + k));
+            }
+        }
+        if let Some(prev) = get(e - len + 1, e) {
+            if prev == ins.as_slice() {
+                let s = e - len + 1;
+                return Some(if len == 1 { format!("{acc}:g.{e}dup") } else { format!("{acc}:g.{s}_{e}dup") });
+            }
+        }
+        return Some(format!("{acc}:g.{}_{}ins{}", e, e + 1, String::from_utf8_lossy(&ins)));
+    }
+    let a_s = String::from_utf8_lossy(a);
+    if r.len() == a.len() && revcomp(r) == *a {
+        return Some(format!("{acc}:g.{}_{}inv", v.start, v.end));
+    }
+    Some(if v.start == v.end { format!("{acc}:g.{}delins{a_s}", v.start) } else { format!("{acc}:g.{}_{}delins{a_s}", v.start, v.end) })
 }

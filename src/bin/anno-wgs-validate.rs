@@ -10,6 +10,7 @@
 
 use anno_wgs::csq::{Ctx, Regeln, Var};
 use anno_wgs::fasta::Fasta;
+use anno_wgs::hgvs::{grch38_accession, hgvsg};
 use anno_wgs::tx::{read_gtf, Tx};
 use flate2::read::MultiGzDecoder;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -89,8 +90,138 @@ impl Index {
     }
 }
 
+/// ClinVar-Begriffe (MC) auf die SO-Begriffe von VEP abbilden; leere Liste = nicht prüfbar.
+fn clinvar_terms(t: &str) -> Vec<&'static str> {
+    match t {
+        "nonsense" => vec!["stop_gained"],
+        "initiator_codon_variant" => vec!["start_lost"],
+        "inframe_indel" => vec!["inframe_deletion", "inframe_insertion", "protein_altering_variant"],
+        "non-coding_transcript_variant" => vec!["non_coding_transcript_exon_variant", "non_coding_transcript_variant"],
+        "genic_upstream_transcript_variant" => vec!["upstream_gene_variant"],
+        "genic_downstream_transcript_variant" => vec!["downstream_gene_variant"],
+        "missense_variant" => vec!["missense_variant"],
+        "intron_variant" => vec!["intron_variant"],
+        "synonymous_variant" => vec!["synonymous_variant"],
+        "3_prime_UTR_variant" => vec!["3_prime_UTR_variant"],
+        "5_prime_UTR_variant" => vec!["5_prime_UTR_variant"],
+        "frameshift_variant" => vec!["frameshift_variant"],
+        "splice_donor_variant" => vec!["splice_donor_variant"],
+        "splice_acceptor_variant" => vec!["splice_acceptor_variant"],
+        "inframe_deletion" => vec!["inframe_deletion"],
+        "inframe_insertion" => vec!["inframe_insertion"],
+        "stop_lost" => vec!["stop_lost"],
+        _ => vec![],
+    }
+}
+
+/// Abgleich mit ClinVar: HGVSg gegen CLNHGVS und Folgen gegen MC.
+/// ClinVar rechnet auf RefSeq-Transkripten; ein MC-Begriff gilt als gefunden,
+/// wenn ein GENCODE-Transkript desselben Gens (GENEINFO) ihn trägt.
+fn run_clinvar(a: &[String]) {
+    let rules = if a[6] == "105" { Regeln::V105 } else { Regeln::V116 };
+    let chrom = a[5].clone();
+    let short = chrom.strip_prefix("chr").unwrap_or(&chrom).to_string();
+    let acc = grch38_accession(&chrom).expect("Chromosom ohne RefSeq-Kennung");
+    let t0 = std::time::Instant::now();
+    let mut fa = Fasta::open(Path::new(&a[3])).expect("FASTA");
+    let seq = fa.chrom(&chrom).expect("Chromosom").to_vec();
+    let raws = read_gtf(Path::new(&a[2]), &[chrom.clone()]).expect("GTF");
+    let idx = Index::new(raws.into_iter().map(|r| r.build(&seq)).collect());
+    let mut out: Box<dyn Write> = match a.get(7) {
+        Some(p) => Box::new(BufWriter::new(File::create(p).expect("Ausgabe"))),
+        None => Box::new(std::io::sink()),
+    };
+    let rdr = BufReader::with_capacity(1 << 20, MultiGzDecoder::new(File::open(&a[4]).expect("ClinVar")));
+    let (mut n, mut g_eq, mut g_ne, mut g_none) = (0u64, 0u64, 0u64, 0u64);
+    let mut mc: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+    let mut mc_nogene = 0u64;
+    for line in rdr.lines() {
+        let line = line.expect("Lesen");
+        if line.starts_with('#') {
+            continue;
+        }
+        let t: Vec<&str> = line.split('\t').collect();
+        if t.len() < 8 || t[0] != short {
+            continue;
+        }
+        let alt = t[4];
+        if alt == "." || !alt.bytes().all(|c| b"ACGTN".contains(&c)) || !t[3].bytes().all(|c| b"ACGTN".contains(&c)) {
+            continue;
+        }
+        n += 1;
+        let pos: i64 = t[1].parse().unwrap();
+        let mut v = Var::from_vcf(pos, t[3].as_bytes(), alt.as_bytes());
+        v.minimise();
+        let info = |k: &str| t[7].split(';').find_map(|x| x.strip_prefix(k)).map(|x| x.to_string());
+        let ours = hgvsg(&seq, acc, &v);
+        match (info("CLNHGVS="), &ours) {
+            (Some(c), Some(o)) if &c == o => g_eq += 1,
+            (Some(c), o) => {
+                if o.is_none() {
+                    g_none += 1;
+                } else {
+                    g_ne += 1;
+                }
+                let _ = writeln!(out, "HGVSg\t{}\t{}\t{}\t{}\t{}\t{}", chrom, pos, t[3], alt, c, o.clone().unwrap_or_default());
+            }
+            _ => {}
+        }
+        let genes: HashSet<String> = info("GENEINFO=")
+            .map(|g| g.split('|').filter_map(|x| x.split(':').next()).map(|x| x.to_string()).collect())
+            .unwrap_or_default();
+        let terms: Vec<String> = info("MC=").map(|m| m.split(',').filter_map(|x| x.split('|').nth(1)).map(|x| x.to_string()).collect()).unwrap_or_default();
+        if terms.is_empty() {
+            continue;
+        }
+        let mut our: HashSet<&str> = HashSet::new();
+        let mut any = false;
+        for ti in idx.near(v.start, v.end) {
+            let tx = &idx.txs[ti];
+            if !genes.contains(&tx.gene_name) {
+                continue;
+            }
+            any = true;
+            let mut c = Ctx::new(tx, &v, rules);
+            for k in c.consequences() {
+                our.insert(k);
+            }
+        }
+        if !any {
+            mc_nogene += 1;
+            continue;
+        }
+        for term in &terms {
+            let want = clinvar_terms(term);
+            if want.is_empty() {
+                continue;
+            }
+            let e = mc.entry(term.clone()).or_default();
+            if want.iter().any(|w| our.contains(w)) {
+                e.0 += 1;
+            } else {
+                e.1 += 1;
+                let mut o: Vec<&str> = our.iter().copied().collect();
+                o.sort();
+                let _ = writeln!(out, "MC\t{}\t{}\t{}\t{}\t{}\t{}", chrom, pos, t[3], alt, term, o.join("&"));
+            }
+        }
+    }
+    println!("ClinVar {chrom}: {n} Varianten");
+    let tot = (g_eq + g_ne + g_none).max(1);
+    println!("HGVSg gleich {g_eq}, ungleich {g_ne}, ohne Angabe {g_none} ({:.4} % gleich)", 100.0 * g_eq as f64 / tot as f64);
+    println!("MC: Varianten ohne GENCODE-Gen gleichen Namens {mc_nogene}");
+    for (k, (y, no)) in mc {
+        println!("  {:36} gefunden {:>7}  fehlt {:>5}  ({:.3} %)", k, y, no, 100.0 * y as f64 / (y + no).max(1) as f64);
+    }
+    eprintln!("Laufzeit {:.1} s", t0.elapsed().as_secs_f64());
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
+    if a.len() >= 7 && a[1] == "clinvar" {
+        run_clinvar(&a);
+        return;
+    }
     if a.len() < 7 || (a[1] != "vep" && a[1] != "vcf") {
         eprintln!("Aufruf: anno-wgs-validate <vep|vcf> <gtf> <fasta> <datei.gz> <chrom> <105|116> [unterschiede.tsv]");
         std::process::exit(2);
