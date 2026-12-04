@@ -69,13 +69,14 @@ fn codon_auf_einem_haplotyp() {
         let h = l.split('\t').nth(7).unwrap().strip_prefix("HCSQ=").unwrap();
         let e: Vec<&str> = h.split(',').next().unwrap().split('|').collect();
         assert_eq!(e[0], tx.id_v());
-        assert_eq!(e[2], format!("{lo}&{hi}"));
-        assert_eq!(e[4], soll);
+        assert_eq!(e[1], "1");
+        assert_eq!(e[3], format!("{lo}&{hi}"));
+        assert_eq!(e[5], soll);
     }
     // Phasiert auf demselben Haplotyp (zweiter): eine Angabe.
     let mut z = vec![zeile(lo, rb(lo), a_lo, "0|1"), zeile(hi, rb(hi), a_hi, "0|1")];
     assert_eq!(anhaengen(&idx, &mut z), 1);
-    assert!(z[0].contains(&format!("{}|2|", tx.id_v())));
+    assert!(z[0].contains(&format!("{}|1|2|", tx.id_v())));
     // Verschiedene Haplotypen, unphasiert heterozygot: keine Angabe, altes HCSQ fällt weg.
     let mut z = vec![zeile(lo, rb(lo), a_lo, "0|1"), zeile(hi, rb(hi), a_hi, "1|0")];
     assert_eq!(anhaengen(&idx, &mut z), 0);
@@ -88,5 +89,12 @@ fn codon_auf_einem_haplotyp() {
         zeile(hi, rb(hi), a_hi, "0/1").replace("GT\t0/1", "GT:PS\t0/1:9"),
     ];
     assert_eq!(anhaengen(&idx, &mut z), 0);
+    // Zwei ALT an derselben Position auf einem Haplotyp: widersprüchlich, keine Angabe.
+    let mut z = vec![zeile(lo, rb(lo), a_lo, "1/1"), zeile(lo, rb(lo), andere(a_lo), "1/1")];
+    assert_eq!(anhaengen(&idx, &mut z), 0);
+    // Zwei Proben: nur die zweite hat beide Varianten auf einem Haplotyp.
+    let mut z = vec![zeile(lo, rb(lo), a_lo, "0|1").replace("\t0|1", "\t0|1\t1|0"), zeile(hi, rb(hi), a_hi, "1|0").replace("\t1|0", "\t1|0\t1|1")];
+    assert_eq!(anhaengen(&idx, &mut z), 1);
+    assert!(z[0].contains(&format!("{}|2|1|", tx.id_v())), "{}", z[0]);
 }
 

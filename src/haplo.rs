@@ -5,7 +5,7 @@
 //! die tatsächliche Aminosäure die des gemeinsamen Codons; die Einzelangaben in
 //! CSQ sind dann falsch (Beispiel HG002, GIAB v4.2.1: 26 sichere Fälle auf
 //! MANE-Transkripten). anno-wgs schreibt dafür zusätzlich INFO/HCSQ; CSQ bleibt
-//! wie VEP. Erste Probe der Datei; Haplotyp aus GT (`|`, oder `/` mit gleicher
+//! wie VEP. Jede Probe der Datei (Feld Sample, 1-basiert); Haplotyp aus GT (`|`, oder `/` mit gleicher
 //! PS wie bei GIAB). Nur SNVs, nur Codons innerhalb eines Exons-Blocks von
 //! Zeilen (Codons über eine Exongrenze mit Partner jenseits des Introns fehlen).
 //! Abschaltbar mit `ANNO_HAPLOTYP=0`.
@@ -15,7 +15,7 @@ use crate::seq::{comp, seq3, CodonTable};
 use crate::tx::Seg;
 use std::collections::BTreeMap;
 
-pub const HCSQ_FIELDS: &str = "Feature|Haplotype|Positions|Codons|Amino_acids|Consequence|HGVSp";
+pub const HCSQ_FIELDS: &str = "Feature|Sample|Haplotype|Positions|Codons|Amino_acids|Consequence|HGVSp";
 
 pub fn schalter() -> bool {
     static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -26,6 +26,8 @@ pub fn schalter() -> bool {
 #[derive(Clone, Debug)]
 struct Snv {
     zeile: usize,
+    /// Probe (0-basiert, Reihenfolge der Spalten).
+    probe: usize,
     pos: i64,
     alt: u8,
     /// Alt-Allel auf Haplotyp 0 / 1.
@@ -34,11 +36,8 @@ struct Snv {
     ps: Option<String>,
 }
 
-/// GT und PS der ersten Probe; None wenn keine Probe oder nicht phasierbar.
-fn genotyp(t: &[&str]) -> Option<(Vec<usize>, bool, Option<String>)> {
-    let fmt = t.get(8)?;
-    let smp = t.get(9)?;
-    let keys: Vec<&str> = fmt.split(':').collect();
+/// GT und PS einer Probe; None wenn nicht lesbar.
+fn genotyp(keys: &[&str], smp: &str) -> Option<(Vec<usize>, bool, Option<String>)> {
     let vals: Vec<&str> = smp.split(':').collect();
     let gi = keys.iter().position(|k| *k == "GT")?;
     let gt = *vals.get(gi)?;
@@ -52,33 +51,42 @@ fn genotyp(t: &[&str]) -> Option<(Vec<usize>, bool, Option<String>)> {
 fn snvs(zeilen: &[String]) -> Vec<Snv> {
     let mut out = Vec::new();
     for (zi, l) in zeilen.iter().enumerate() {
-        let t: Vec<&str> = l.splitn(11, '\t').collect();
-        if t.len() < 10 {
+        let t: Vec<&str> = l.split('\t').collect();
+        if t.len() < 10 || t[3].len() != 1 {
             continue;
         }
         let Ok(pos) = t[1].parse::<i64>() else { continue };
-        let r = t[3].as_bytes();
-        let Some((al, phased, ps)) = genotyp(&t) else { continue };
-        if al.len() != 2 {
+        let alts: Vec<Option<u8>> = t[4]
+            .split(',')
+            .map(|a| {
+                let b = a.as_bytes();
+                (b.len() == 1 && b"ACGT".contains(&b[0].to_ascii_uppercase())).then(|| b[0].to_ascii_uppercase())
+            })
+            .collect();
+        if alts.iter().all(|a| a.is_none()) {
             continue;
         }
-        for (ai, alt) in t[4].split(',').enumerate() {
-            let a = alt.as_bytes();
-            if r.len() != 1 || a.len() != 1 || !b"ACGT".contains(&a[0].to_ascii_uppercase()) {
+        let keys: Vec<&str> = t[8].split(':').collect();
+        for (probe, smp) in t[9..].iter().enumerate() {
+            let Some((al, phased, ps)) = genotyp(&keys, smp) else { continue };
+            if al.len() != 2 {
                 continue;
             }
-            let k = ai + 1;
-            let hap = [al[0] == k, al[1] == k];
-            if !hap[0] && !hap[1] {
-                continue;
+            for (ai, alt) in alts.iter().enumerate() {
+                let Some(alt) = *alt else { continue };
+                let k = ai + 1;
+                let hap = [al[0] == k, al[1] == k];
+                if !hap[0] && !hap[1] {
+                    continue;
+                }
+                let hom = hap[0] && hap[1];
+                // Unphasiert heterozygot: Haplotyp unbekannt, nicht kombinierbar.
+                if !hom && !phased && ps.is_none() {
+                    continue;
+                }
+                let blk = if hom { None } else { Some(ps.clone().unwrap_or_else(|| "|".into())) };
+                out.push(Snv { zeile: zi, probe, pos, alt, hap, ps: blk });
             }
-            let hom = hap[0] && hap[1];
-            // Unphasiert heterozygot: Haplotyp unbekannt, nicht kombinierbar.
-            if !hom && !phased && ps.is_none() {
-                continue;
-            }
-            let blk = if hom { None } else { Some(ps.clone().unwrap_or_else(|| "|".into())) };
-            out.push(Snv { zeile: zi, pos, alt: a[0].to_ascii_uppercase(), hap, ps: blk });
         }
     }
     out
@@ -111,9 +119,17 @@ pub fn anhaengen(idx: &Index, zeilen: &mut [String]) -> u64 {
             continue;
         }
         let tx = &idx.txs[ti];
-        for h in 0..2 {
-            let auf: Vec<&Snv> = mitglieder.iter().map(|&i| &s[i]).filter(|v| v.hap[h]).collect();
+        let mut proben: Vec<usize> = mitglieder.iter().map(|&i| s[i].probe).collect();
+        proben.sort_unstable();
+        proben.dedup();
+        for (probe, h) in proben.into_iter().flat_map(|p| [(p, 0), (p, 1)]) {
+            let auf: Vec<&Snv> = mitglieder.iter().map(|&i| &s[i]).filter(|v| v.probe == probe && v.hap[h]).collect();
             if auf.len() < 2 {
+                continue;
+            }
+            // Zwei ALT an derselben Position auf einem Haplotyp (aufgeteilte
+            // mehrallelische Stelle, widersprüchlich): keine Angabe.
+            if auf.iter().enumerate().any(|(i, v)| auf[..i].iter().any(|w| w.pos == v.pos)) {
                 continue;
             }
             // Alle phasierten Mitglieder im selben Block.
@@ -169,7 +185,7 @@ pub fn anhaengen(idx: &Index, zeilen: &mut [String]) -> u64 {
             };
             let pos: Vec<String> = auf.iter().map(|v| v.pos.to_string()).collect();
             let aas = if ra == aa { String::from_utf8_lossy(&[ra]).into_owned() } else { format!("{}/{}", ra as char, aa as char) };
-            let e = format!("{}|{}|{}|{}/{}|{}|{}|{}", tx.id_v(), h + 1, pos.join("&"), fall(rc), fall(&ac), aas, folge, hgvsp);
+            let e = format!("{}|{}|{}|{}|{}/{}|{}|{}|{}", tx.id_v(), probe + 1, h + 1, pos.join("&"), fall(rc), fall(&ac), aas, folge, hgvsp);
             n += 1;
             for v in &auf {
                 let ent = eintraege.entry(v.zeile).or_default();

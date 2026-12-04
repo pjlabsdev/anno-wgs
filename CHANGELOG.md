@@ -76,7 +76,16 @@
   Wirkung (Codons, Aminosäuren, Folge, HGVSp); CSQ bleibt wie VEP. GIAB HG002:
   52 Fälle, anno-wgs HCSQ 52 richtig, VEP 116.3 0 richtig (Wahrheit aus
   Referenz und genetischem Code, `anno-wgs-validate haplotyp`,
-  `validation/results/haplotyp_hg002`). Abschaltbar mit `ANNO_HAPLOTYP=0`.
+  `validation/results/haplotyp_hg002`). HGDP+1KG phasiert (rund 4.100
+  Menschen): chr21 15.998 Fälle, anno-wgs alle richtig, VEP 0; chr22
+  (Prüfsatz) 5.128 Fälle, anno-wgs alle richtig, VEP 1
+  (`validation/results/haplotyp_hgdp1kg`). Feld Sample: jede Probe der Datei.
+  Zwei ALT an derselben Position auf einem Haplotyp: keine Angabe.
+  Abschaltbar mit `ANNO_HAPLOTYP=0`.
+- `anno-wgs-validate cds-filtern`: Mehrproben-Datei auf MANE-CDS-Positionen kürzen.
+- Prüfcode `haplotyp`: Schlüssel Position und ALT (vorher las er bei
+  aufgeteilten mehrallelischen Stellen nur eine Zeile, 5 Fälle auf chr22 galten
+  fälschlich als fehlend).
 - Tempo (Cloud, 2 Threads, unter Last): chr21 mit 2.188.842 Varianten in 59 s.
   VEP 116.3 braucht dafür mit 4 Prozessen rund eine Stunde.
 - Regressionstests auf einem freien Ausschnitt von chr21 (GRCh38, GENCODE 39,

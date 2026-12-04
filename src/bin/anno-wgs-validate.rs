@@ -551,6 +551,7 @@ fn run_haplotyp(a: &[String]) {
         alt: u8,
         hap: [bool; 2],
         ps: Option<String>,
+        probe: usize,
     }
     let mut gruppen: BTreeMap<(String, usize), Vec<S>> = BTreeMap::new();
     for l in lese(&a[2]).lines() {
@@ -565,7 +566,8 @@ fn run_haplotyp(a: &[String]) {
         let pos: i64 = t[1].parse().unwrap();
         let Some((tid, i)) = ort.get(&(t[0].to_string(), pos)) else { continue };
         let k: Vec<&str> = t[8].split(':').collect();
-        let w: Vec<&str> = t[9].split(':').collect();
+        for (probe, smp) in l.split('\t').skip(9).enumerate() {
+        let w: Vec<&str> = smp.split(':').collect();
         let gt = k.iter().position(|x| *x == "GT").and_then(|i| w.get(i)).copied().unwrap_or(".");
         let ps = k.iter().position(|x| *x == "PS").and_then(|i| w.get(i)).filter(|x| **x != ".").map(|x| x.to_string());
         let al: Vec<Option<usize>> = gt.split(['/', '|']).map(|x| x.parse().ok()).collect();
@@ -583,13 +585,15 @@ fn run_haplotyp(a: &[String]) {
                 continue;
             }
             let blk = if hom { None } else { Some(ps.clone().unwrap_or_else(|| "|".into())) };
-            gruppen.entry((tid.clone(), i / 3)).or_default().push(S { ch: t[0].into(), pos, r: t[3].into(), alt: alt.as_bytes()[0], hap, ps: blk });
+            gruppen.entry((tid.clone(), i / 3)).or_default().push(S { ch: t[0].into(), pos, r: t[3].into(), alt: alt.as_bytes()[0], hap, ps: blk, probe });
+        }
         }
     }
     // 3. Fälle mit Wahrheit.
     let mut fa = Fasta::open(Path::new(&a[4])).expect("FASTA");
     struct Fall {
         tid: String,
+        probe: usize,
         h: usize,
         glieder: Vec<(String, i64, String, u8)>,
         nr: usize,
@@ -597,13 +601,21 @@ fn run_haplotyp(a: &[String]) {
     }
     let mut faelle: Vec<Fall> = Vec::new();
     let mut seq_ch = String::new();
+    let mut widerspruch = 0u64;
     for ((tid, k), g) in &gruppen {
         if g.len() < 2 {
             continue;
         }
-        for h in 0..2 {
-            let auf: Vec<&S> = g.iter().filter(|v| v.hap[h]).collect();
+        let mut proben: Vec<usize> = g.iter().map(|v| v.probe).collect();
+        proben.sort_unstable();
+        proben.dedup();
+        for (probe, h) in proben.into_iter().flat_map(|p| [(p, 0), (p, 1)]) {
+            let auf: Vec<&S> = g.iter().filter(|v| v.probe == probe && v.hap[h]).collect();
             if auf.len() < 2 {
+                continue;
+            }
+            if auf.iter().enumerate().any(|(i, v)| auf[..i].iter().any(|w| w.pos == v.pos)) {
+                widerspruch += 1;
                 continue;
             }
             let mut b = auf.iter().filter_map(|v| v.ps.as_ref());
@@ -634,13 +646,14 @@ fn run_haplotyp(a: &[String]) {
             }
             let (ra, aa) = (wahr_codon(&rc), wahr_codon(&ac));
             let aas = if ra == aa { (ra as char).to_string() } else { format!("{}/{}", ra as char, aa as char) };
-            faelle.push(Fall { tid: tid.clone(), h, glieder: auf.iter().map(|v| (v.ch.clone(), v.pos, v.r.clone(), v.alt)).collect(), nr: k + 1, aa: aas });
+            faelle.push(Fall { tid: tid.clone(), probe, h, glieder: auf.iter().map(|v| (v.ch.clone(), v.pos, v.r.clone(), v.alt)).collect(), nr: k + 1, aa: aas });
         }
     }
-    eprintln!("Fälle (Codon, Haplotyp) {}", faelle.len());
+    eprintln!("Fälle (Codon, Haplotyp) {}, ausgelassen wegen zwei ALT an einer Position auf einem Haplotyp {widerspruch}", faelle.len());
     // 4. Annotierte Dateien lesen: nur die Zeilen der Fälle.
     let gesucht: HashSet<(String, i64)> = faelle.iter().flat_map(|f| f.glieder.iter().map(|g| (g.0.clone(), g.1))).collect();
-    let einlesen = |p: &str| -> HashMap<(String, i64), (String, String)> {
+    // Schlüssel mit ALT: aufgeteilte mehrallelische Stellen haben mehrere Zeilen je Position.
+    let einlesen = |p: &str| -> HashMap<(String, i64, String), (String, String)> {
         let mut m = HashMap::new();
         for l in lese(p).lines() {
             let l = l.unwrap();
@@ -656,7 +669,9 @@ fn run_haplotyp(a: &[String]) {
                 continue;
             }
             let get = |k: &str| t[7].split(';').find_map(|x| x.strip_prefix(k)).unwrap_or("").to_string();
-            m.insert((t[0].to_string(), pos), (get("CSQ="), get("HCSQ=")));
+            for alt in t[4].split(',') {
+                m.insert((t[0].to_string(), pos, alt.to_string()), (get("CSQ="), get("HCSQ=")));
+            }
         }
         m
     };
@@ -667,10 +682,10 @@ fn run_haplotyp(a: &[String]) {
         None => Box::new(std::io::sink()),
     };
     // Einzelangabe richtig, wenn jede Zeile des Falls die wahre Aminosäureänderung nennt.
-    let einzel = |m: &HashMap<(String, i64), (String, String)>, f: &Fall| -> Option<bool> {
+    let einzel = |m: &HashMap<(String, i64, String), (String, String)>, f: &Fall| -> Option<bool> {
         let mut ok = true;
         for g in &f.glieder {
-            let (csq, _) = m.get(&(g.0.clone(), g.1))?;
+            let (csq, _) = m.get(&(g.0.clone(), g.1, (g.3 as char).to_string()))?;
             let e = csq.split(',').map(|e| e.split('|').collect::<Vec<_>>()).find(|e| {
                 e.get(F_FEATURE).map(|x| x.split('.').next() == f.tid.split('.').next()).unwrap_or(false) && e.first() == Some(&(g.3 as char).to_string().as_str())
             })?;
@@ -685,12 +700,14 @@ fn run_haplotyp(a: &[String]) {
     for f in &faelle {
         n += 1;
         let g0 = &f.glieder[0];
-        let hc = wir.get(&(g0.0.clone(), g0.1)).map(|x| x.1.clone()).unwrap_or_default();
+        let hc = wir.get(&(g0.0.clone(), g0.1, (g0.3 as char).to_string())).map(|x| x.1.clone()).unwrap_or_default();
         let treffer = hc.split(',').map(|e| e.split('|').collect::<Vec<_>>()).find(|e| {
-            e.first().map(|x| x.split('.').next() == f.tid.split('.').next()).unwrap_or(false) && e.get(1) == Some(&(f.h + 1).to_string().as_str())
+            e.first().map(|x| x.split('.').next() == f.tid.split('.').next()).unwrap_or(false)
+                && e.get(1) == Some(&(f.probe + 1).to_string().as_str())
+                && e.get(2) == Some(&(f.h + 1).to_string().as_str())
         });
         let hok = match &treffer {
-            Some(e) => e.get(4) == Some(&f.aa.as_str()),
+            Some(e) => e.get(5) == Some(&f.aa.as_str()),
             None => {
                 hc_fehlt += 1;
                 false
@@ -711,7 +728,7 @@ fn run_haplotyp(a: &[String]) {
             }
         }
         let pos: Vec<String> = f.glieder.iter().map(|g| format!("{}:{}{}>{}", g.0, g.1, g.2, g.3 as char)).collect();
-        let _ = writeln!(out, "{}\t{}\t{}\t{}\t{}\tHCSQ={}\tCSQ_einzeln={}\tVEP={}", f.tid, f.h + 1, pos.join("&"), f.nr, f.aa, hok, c, v.map(|x| x.to_string()).unwrap_or("-".into()));
+        let _ = writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\tHCSQ={}\tCSQ_einzeln={}\tVEP={}", f.tid, f.probe + 1, f.h + 1, pos.join("&"), f.nr, f.aa, hok, c, v.map(|x| x.to_string()).unwrap_or("-".into()));
     }
     println!("Fälle {n}");
     println!("anno-wgs HCSQ richtig {hc_ok}, falsch {}, davon fehlt {hc_fehlt}", n - hc_ok);
@@ -721,8 +738,47 @@ fn run_haplotyp(a: &[String]) {
     }
 }
 
+/// Nur Datensätze an MANE-CDS-Positionen behalten (für große Mehrproben-Dateien,
+/// z. B. HGDP+1KG phasiert). Eigene GTF-Auswertung wie `haplotyp`.
+/// Aufruf: cds-filtern <ein.vcf.gz|ein.bcf> <gtf> <aus.vcf>
+fn run_cds_filtern(a: &[String]) {
+    let mut cds: HashMap<String, HashSet<i64>> = HashMap::new();
+    for l in lese(&a[3]).lines() {
+        let l = l.unwrap();
+        if l.starts_with('#') {
+            continue;
+        }
+        let c: Vec<&str> = l.splitn(9, '\t').collect();
+        if c.len() < 9 || c[2] != "CDS" || !c[8].contains("\"MANE_Select\"") {
+            continue;
+        }
+        let (s, e): (i64, i64) = (c[3].parse().unwrap(), c[4].parse().unwrap());
+        cds.entry(c[0].to_string()).or_default().extend(s..=e);
+    }
+    let mut r = gc_io::vcf::Reader::open(&a[2], 4).expect("Eingabe");
+    let mut w = gc_io::vcf::Writer::create(&a[4], r.header.clone(), gc_io::vcf::OutFmt::Z, 4).expect("Ausgabe");
+    let (mut n, mut k) = (0u64, 0u64);
+    let mut b = Vec::new();
+    while r.read_line(&mut b).expect("Lesen") {
+        n += 1;
+        let mut t = b.splitn(3, |&c| c == b'\t');
+        let ch = std::str::from_utf8(t.next().unwrap_or(b"")).unwrap_or("");
+        let pos: i64 = std::str::from_utf8(t.next().unwrap_or(b"")).ok().and_then(|x| x.parse().ok()).unwrap_or(0);
+        if cds.get(ch).is_some_and(|m| m.contains(&pos)) {
+            w.write_line(&b).expect("Schreiben");
+            k += 1;
+        }
+    }
+    w.finish().expect("Abschluss");
+    println!("Datensätze {n}, an MANE-CDS {k}");
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
+    if a.len() >= 5 && a[1] == "cds-filtern" {
+        run_cds_filtern(&a);
+        return;
+    }
     if a.len() >= 6 && a[1] == "haplotyp" {
         run_haplotyp(&a);
         return;

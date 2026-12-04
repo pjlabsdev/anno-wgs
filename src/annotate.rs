@@ -414,7 +414,7 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
     if haplo {
         header.lines.retain(|l| !(l.key == "INFO" && l.id() == Some("HCSQ")));
         header.push_meta(&format!(
-            "INFO=<ID=HCSQ,Number=.,Type=String,Description=\"Combined effect of SNVs in the same codon on the same haplotype (first sample; homozygous or same phase). Format: {}\">",
+            "INFO=<ID=HCSQ,Number=.,Type=String,Description=\"Combined effect of SNVs in the same codon on the same haplotype (per sample; homozygous or same phase). Format: {}\">",
             crate::haplo::HCSQ_FIELDS
         ))?;
     }
