@@ -132,7 +132,8 @@ impl<'b> TxSlice<'b> {
 }
 
 /// `hgvs_variant_notation` aus Bio::EnsEMBL::Variation::Utils::Sequence.
-fn variant_notation(alt: &[u8], refseq: &TxSlice, rs: i64, re: i64) -> Option<Notation> {
+/// `v116`: Dup-Suche wie VEP 116 (erst hinter, dann vor der Einfügung).
+fn variant_notation(alt: &[u8], refseq: &TxSlice, rs: i64, re: i64, v116: bool) -> Option<Notation> {
     let ref_len = (re - rs + 1).max(0);
     let alt: Vec<u8> = alt.iter().copied().filter(|&c| c != b'-').collect();
     let alt_len = alt.len() as i64;
@@ -158,6 +159,14 @@ fn variant_notation(alt: &[u8], refseq: &TxSlice, rs: i64, re: i64) -> Option<No
         return Some(n);
     }
     if ref_len == 0 {
+        if v116 {
+            let next = refseq.sub(re, alt_len);
+            if next == alt {
+                n.end = rs + alt_len - 1;
+                n.typ = "dup".into();
+                return Some(n);
+            }
+        }
         let prev = refseq.sub(re - alt_len, alt_len);
         if prev == alt {
             n.start = re - alt_len + 1;
@@ -181,7 +190,7 @@ fn variant_notation(alt: &[u8], refseq: &TxSlice, rs: i64, re: i64) -> Option<No
 }
 
 /// `_clip_alleles`.
-fn clip(n: &mut Notation, protein: bool) {
+fn clip(n: &mut Notation, protein: bool, v116: bool) {
     n.original_ref = Some(n.r.clone());
     let mut r = n.r.clone();
     let mut a = n.a.clone();
@@ -224,6 +233,20 @@ fn clip(n: &mut Notation, protein: bool) {
     n.start = start;
     n.end = end;
     n.preseq = preseq;
+    if v116 {
+        // VEP 116: eine Kette (if/elsif); `numbering` ist bei HGVSc beim
+        // Kürzen noch nicht gesetzt, die Dup-Prüfung greift dort also nie.
+        if protein && n.a == n.r {
+            n.typ = "=".into();
+        } else if n.r != b"-" && n.r.len() == 1 && n.a.len() == 1 && n.a != n.r {
+            n.typ = ">".into();
+        } else if n.r.is_empty() && !n.a.is_empty() {
+            n.typ = "ins".into();
+        } else if !n.r.is_empty() && n.a.is_empty() {
+            n.typ = "del".into();
+        }
+        return;
+    }
     if protein && n.a == n.r {
         n.typ = "=".into();
     }
@@ -325,8 +348,16 @@ impl<'a> Ctx<'a> {
             _ => v.a.clone(),
         };
         let tlen = tx.end - tx.start + 1;
-        let (vs, ve) = if tx.strand < 0 { (tx.end - v.end + 1, tx.end - v.start + 1) } else { (v.start - tx.start + 1, v.end - tx.start + 1) };
-        if vs < 1 || ve < 1 || vs > tlen || ve > tlen {
+        let v116 = self.v116();
+        let (mut vs, mut ve) = if tx.strand < 0 { (tx.end - v.end + 1, tx.end - v.start + 1) } else { (v.start - tx.start + 1, v.end - tx.start + 1) };
+        if v116 {
+            // VEP 116 `_var2transcript_slice_coords`: an die Transkriptgrenzen klemmen.
+            if (vs < 1 && ve < 1) || (vs > tlen && ve > tlen) {
+                return None;
+            }
+            vs = vs.clamp(1, tlen);
+            ve = ve.clamp(1, tlen);
+        } else if vs < 1 || ve < 1 || vs > tlen || ve > tlen {
             return None;
         }
         if !alt.is_empty() && tx.strand < 0 {
@@ -336,9 +367,9 @@ impl<'a> Ctx<'a> {
             return None;
         }
         let slice = TxSlice { chrom, start: tx.start, end: tx.end, strand: tx.strand };
-        let mut n = variant_notation(&alt, &slice, vs + off, ve + off)?;
+        let mut n = variant_notation(&alt, &slice, vs + off, ve + off, v116)?;
         if n.typ != "dup" {
-            clip(&mut n, false);
+            clip(&mut n, false, v116);
         }
         let same_pos = n.start == n.end;
         let (st, en): (String, String);
@@ -464,7 +495,7 @@ impl<'a> Ctx<'a> {
         let mut n = Notation { start: ts, end: te, r: r.clone(), a: alt_pep.clone().unwrap_or_default(), typ: String::new(), preseq: Vec::new(), original_ref: None };
         let alt_defined = alt_pep.is_some();
         if alt_defined && n.a != n.r {
-            clip(&mut n, true);
+            clip(&mut n, true, self.v116());
         }
         // _get_hgvs_protein_type
         // VEP rechnet hier mit den CDS-Koordinaten, die beim Übersetzen des
@@ -591,7 +622,7 @@ impl<'a> Ctx<'a> {
                 let a0: Vec<u8> = at.split(|&c| c == b'*').next().unwrap_or(&[]).to_vec();
                 let rr = perl_substr(&peptide, st, i64::MAX / 4);
                 let mut m = Notation { start: ts, end: n.end, r: rr, a: a0, typ: n.typ.clone(), preseq: Vec::new(), original_ref: None };
-                clip(&mut m, true);
+                clip(&mut m, true, self.v116());
                 n.start = m.start;
                 n.end = m.end;
                 n.typ = m.typ.clone();
@@ -744,7 +775,13 @@ impl<'a> Ctx<'a> {
                 if alt == "Ter" {
                     Some(format!("{}{}{}{}", head, rf, n.start, alt))
                 } else {
-                    let extra = self.stop_loss_extra(n.start - 1, true).map(|x| x.to_string()).unwrap_or_else(|| "?".into());
+                    let ex = self.stop_loss_extra(n.start - 1, true);
+                    if self.v116() && rf == "Ter" {
+                        // VEP 116: Verlängerung zählt den Stopp selbst nicht mit.
+                        let extra = ex.map(|x| (x - 1).to_string()).unwrap_or_else(|| "?".into());
+                        return Some(format!("{}{}{}{}extTer{}", head, rf, n.start, alt, extra));
+                    }
+                    let extra = ex.map(|x| x.to_string()).unwrap_or_else(|| "?".into());
                     Some(format!("{}{}{}{}fsTer{}", head, rf, n.start, alt, extra))
                 }
             }

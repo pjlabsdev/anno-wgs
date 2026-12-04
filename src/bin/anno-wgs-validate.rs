@@ -1,9 +1,12 @@
 //! anno-wgs-validate: Abgleich der eigenen Folgen mit einer VEP-Annotation.
 //!
-//! Aufruf: anno-wgs-validate vep <gtf> <fasta> <vep.tsv.gz> <chrom> <rules 105|116> [unterschiede.tsv]
+//! Aufruf: anno-wgs-validate <vep|vcf> <gtf> <fasta> <datei.gz> <chrom> <rules 105|116> [unterschiede.tsv]
 //!
-//! Die TSV hat die Spalten CHROM POS REF ALT CSQ (CSQ im Format von gnomAD 4.1,
-//! Feldfolge siehe `F_*`). Verglichen wird je Variante und Transkript.
+//! `vep`: TSV mit den Spalten CHROM POS REF ALT CSQ, CSQ wie in gnomAD 4.1
+//! (Positionen von gnomAD umgeschrieben, siehe `gnomad_pos`).
+//! `vcf`: VCF-Ausgabe von VEP selbst (`--vcf`), CSQ im INFO-Feld, Positionen
+//! unverändert. Feldfolge in beiden Fällen siehe `F_*`. Verglichen wird je
+//! Variante und Transkript.
 
 use anno_wgs::csq::{Ctx, Regeln, Var};
 use anno_wgs::fasta::Fasta;
@@ -44,6 +47,14 @@ fn gnomad_pos(s: &str) -> String {
     }
 }
 
+/// VEP schreibt in VCF-Ausgaben einige Zeichen als %XX.
+fn vcf_unescape(s: &str) -> String {
+    if !s.contains('%') {
+        return s.to_string();
+    }
+    s.replace("%3D", "=").replace("%3B", ";").replace("%2C", ",").replace("%7C", "|").replace("%20", " ").replace("%25", "%")
+}
+
 struct Index {
     txs: Vec<Tx>,
     bins: HashMap<i64, Vec<usize>>,
@@ -80,10 +91,12 @@ impl Index {
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    if a.len() < 7 || a[1] != "vep" {
-        eprintln!("Aufruf: anno-wgs-validate vep <gtf> <fasta> <vep.tsv.gz> <chrom> <105|116> [unterschiede.tsv]");
+    if a.len() < 7 || (a[1] != "vep" && a[1] != "vcf") {
+        eprintln!("Aufruf: anno-wgs-validate <vep|vcf> <gtf> <fasta> <datei.gz> <chrom> <105|116> [unterschiede.tsv]");
         std::process::exit(2);
     }
+    let vcf = a[1] == "vcf";
+    let pos_norm = |x: &str| if vcf { x.to_string() } else { gnomad_pos(x) };
     let rules = if a[6] == "105" { Regeln::V105 } else { Regeln::V116 };
     let chrom = a[5].clone();
     let t0 = std::time::Instant::now();
@@ -113,7 +126,16 @@ fn main() {
         if line.starts_with('#') {
             continue;
         }
-        let t: Vec<&str> = line.split('\t').collect();
+        let t0: Vec<&str> = line.split('\t').collect();
+        let t: Vec<&str> = if vcf {
+            if t0.len() < 8 {
+                continue;
+            }
+            let csq = t0[7].split(';').find_map(|x| x.strip_prefix("CSQ=")).unwrap_or("");
+            vec![t0[0], t0[1], t0[3], t0[4], csq]
+        } else {
+            t0
+        };
         if t.len() < 5 {
             continue;
         }
@@ -128,7 +150,12 @@ fn main() {
             if f.len() < 20 || f[F_FTYPE] != "Transcript" {
                 continue;
             }
-            let ti = match by_id.get(f[F_FEATURE]) {
+            // VEP mit --gtf schreibt die Version an die ID (ENST...N.4).
+            let fid = match f[F_FEATURE].split_once('.') {
+                Some((x, v)) if v.bytes().all(|c| c.is_ascii_digit()) => x,
+                _ => f[F_FEATURE],
+            };
+            let ti = match by_id.get(fid) {
                 Some(&i) => i,
                 None => {
                     nur_vep += 1;
@@ -150,9 +177,9 @@ fn main() {
                 ours_cons.join("&"),
                 s(&o.exon),
                 s(&o.intron),
-                gnomad_pos(&s(&o.cdna_pos)),
-                gnomad_pos(&s(&o.cds_pos)),
-                gnomad_pos(&s(&o.prot_pos)),
+                pos_norm(&s(&o.cdna_pos)),
+                pos_norm(&s(&o.cds_pos)),
+                pos_norm(&s(&o.prot_pos)),
                 s(&o.amino_acids),
                 s(&o.codons),
                 o.distance.map(|d| d.to_string()).unwrap_or_default(),
@@ -169,8 +196,8 @@ fn main() {
                 f[F_AA].to_string(),
                 f[F_CODONS].to_string(),
                 f[F_DIST].to_string(),
-                f[F_HGVSC].to_string(),
-                f[F_HGVSP].to_string(),
+                vcf_unescape(f[F_HGVSC]),
+                vcf_unescape(f[F_HGVSP]),
             ];
             for k in 0..11 {
                 if wir[k] == vep[k] {

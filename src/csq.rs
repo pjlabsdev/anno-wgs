@@ -215,6 +215,10 @@ pub struct Ctx<'a> {
     pub(crate) c_ins_del_start: Option<bool>,
     pub(crate) c_inv_start: Option<bool>,
     pub(crate) c_ins_del_stop: Option<bool>,
+    // Nur VEP 116.
+    pub(crate) c_snp_start: Option<bool>,
+    pub(crate) c_ov_stop_cil: Option<bool>,
+    pub(crate) c_ins_del_stop_cil: Option<bool>,
     /// Alternatives Allel nach der Drehung für HGVSp (`shift_feature_seqs`).
     pub(crate) hgvs_alt: Option<Vec<u8>>,
     pub(crate) hgvs_cds_sh: Option<(Option<i64>, Option<i64>)>,
@@ -226,10 +230,6 @@ pub(crate) fn is_unambiguous(s: &[u8]) -> bool {
 
 fn is_dna(s: &[u8]) -> bool {
     s.iter().all(|c| b"ACGTUMRWSYKVHDBXN-".contains(c))
-}
-
-fn contains(h: &[u8], n: &[u8]) -> bool {
-    n.is_empty() || h.windows(n.len()).any(|w| w == n)
 }
 
 /// Perl `$h =~ /\*/`.
@@ -269,6 +269,9 @@ impl<'a> Ctx<'a> {
             c_ins_del_start: None,
             c_inv_start: None,
             c_ins_del_stop: None,
+            c_snp_start: None,
+            c_ov_stop_cil: None,
+            c_ins_del_stop_cil: None,
             hgvs_alt: None,
             hgvs_cds_sh: None,
         };
@@ -456,6 +459,11 @@ impl<'a> Ctx<'a> {
     }
 
     /// Codon und Peptid eines Allels (`TranscriptVariationAllele::codon/peptide`).
+    /// Regelsatz von VEP 116 aktiv.
+    pub(crate) fn v116(&self) -> bool {
+        self.rules == Regeln::V116
+    }
+
     fn compute_codon(&self, al: &mut Allel) {
         let vf_seq: &[u8] = if al.is_ref { &self.v.r } else { &self.v.a };
         let (c, p) = codon_pep(self.tx, vf_seq, &al.feature_seq, (self.tl_start, self.tl_end), (self.cds_start, self.cds_end));
@@ -537,9 +545,19 @@ impl<'a> Ctx<'a> {
             (Some(a), Some(b)) if a != 0 && b != 0 => (a, b),
             _ => return false,
         };
-        let tr = &self.tx.translateable;
+        let tx = self.tx;
+        let tr = &tx.translateable;
         let mut u = self.utr5_and_tr();
         perl_substr_replace(&mut u, cs - 1, ce - cs + 1, &self.alt.feature_seq);
+        // VEP 116: Startcodon und 5'-UTR unverändert, dann nicht verändert.
+        if self.v116() {
+            if let Some(utr) = tx.utr5() {
+                let ul = utr.len() as i64;
+                if perl_substr(&u, 0, ul) == utr && perl_substr(&u, ul, 3) == b"ATG" {
+                    return false;
+                }
+            }
+        }
         let r = if u.len() < tr.len() { true } else { &u[u.len() - tr.len()..] != tr.as_slice() };
         self.c_ins_del_start = Some(r);
         r
@@ -563,6 +581,9 @@ impl<'a> Ctx<'a> {
         };
         let mut u = self.utr5_and_tr();
         let atg = utr.len() as i64;
+        if self.v116() && ce > u.len() as i64 {
+            return false;
+        }
         perl_substr_replace(&mut u, cs - 1, ce - cs + 1, &self.alt.feature_seq);
         let r = perl_substr(&u, atg, 3) != b"ATG";
         self.c_inv_start = Some(r);
@@ -600,13 +621,46 @@ impl<'a> Ctx<'a> {
         if r.is_empty() {
             return false;
         }
+        if self.v116() && (a.is_empty() || a == b"X") {
+            return false;
+        }
         let x = self.tl_start == Some(1) && !a.ends_with(&r) && !a.starts_with(&r);
         self.c_start_lost = Some(x);
         x
     }
 
     fn start_retained(&mut self) -> bool {
+        if self.v116() {
+            if !self.overlaps_start_codon() {
+                return false;
+            }
+            return if self.pre.snp { !self.snp_start_altered() } else { !self.ins_del_start_altered() };
+        }
         (self.pre.insertion || self.pre.deletion) && self.overlaps_start_codon() && !self.ins_del_start_altered()
+    }
+
+    /// `_snp_start_altered` (VEP 116). Der Zwischenspeicher steht vorab auf 1,
+    /// die frühen Ausstiege liefern aber 0: Wie in Perl liefert ein zweiter
+    /// Aufruf dann 1.
+    fn snp_start_altered(&mut self) -> bool {
+        if let Some(x) = self.c_snp_start {
+            return x;
+        }
+        self.c_snp_start = Some(true);
+        if !is_unambiguous(&self.alt_vf_dash()) {
+            return false;
+        }
+        let (cs, ce) = match (self.cdna_start, self.cdna_end) {
+            (Some(a), Some(b)) if a != 0 && b != 0 => (a, b),
+            _ => return false,
+        };
+        let tl = self.tx.translateable.len() as i64;
+        let mut u = self.utr5_and_tr();
+        perl_substr_replace(&mut u, cs - 1, ce - cs + 1, &self.alt.feature_seq);
+        if tl <= u.len() as i64 && perl_substr(&u, -tl, 3) == b"ATG" {
+            self.c_snp_start = Some(false);
+        }
+        self.c_snp_start.unwrap()
     }
 
     fn synonymous(&mut self) -> bool {
@@ -617,7 +671,7 @@ impl<'a> Ctx<'a> {
         if r.is_empty() {
             return false;
         }
-        a == r && !self.stop_retained() && !a.contains(&b'X') && !r.contains(&b'X')
+        a == r && !self.stop_retained() && !(self.v116() && self.start_retained()) && !a.contains(&b'X') && !r.contains(&b'X')
     }
 
     fn missense(&mut self) -> bool {
@@ -626,6 +680,9 @@ impl<'a> Ctx<'a> {
             None => return false,
         };
         if self.start_lost() || self.stop_lost() || self.stop_gained() || self.partial_codon() {
+            return false;
+        }
+        if self.v116() && self.stop_retained() {
             return false;
         }
         r != a && r.len() == a.len()
@@ -650,6 +707,9 @@ impl<'a> Ctx<'a> {
         if self.start_retained() && a.ends_with(&r) {
             return false;
         }
+        if self.v116() && r == b"*" && a == b"*" {
+            return false;
+        }
         // $alt_pep =~ s/\*.+/\*/;
         if let Some(p) = a.iter().position(|&c| c == b'*') {
             if p + 1 < a.len() {
@@ -670,6 +730,9 @@ impl<'a> Ctx<'a> {
         if ac.len() >= rc.len() {
             return false;
         }
+        if self.v116() && self.pep_alleles().map(|x| x.0 == b"*").unwrap_or(false) {
+            return false;
+        }
         if rc.starts_with(&ac) || rc.ends_with(&ac) {
             return true;
         }
@@ -685,6 +748,9 @@ impl<'a> Ctx<'a> {
         if self.stop_retained() {
             return false;
         }
+        if self.v116() && self.stop_lost() {
+            return false;
+        }
         let (r, a) = match self.pep_alleles() {
             Some(x) => x,
             None => return false,
@@ -695,19 +761,26 @@ impl<'a> Ctx<'a> {
     }
 
     pub(crate) fn stop_lost(&mut self) -> bool {
+        let v116 = self.v116();
+        if v116 && self.partial_codon() {
+            return false;
+        }
         if let Some(x) = self.c_stop_lost {
             return x;
         }
         self.c_stop_lost = Some(false);
         let x = match self.pep_alleles() {
-            Some((r, a)) => !has_star(&a) && has_star(&r),
-            None => self.ins_del_stop_altered(),
+            Some((r, a)) if !(v116 && a.contains(&b'X')) => !has_star(&a) && has_star(&r),
+            _ => self.ins_del_stop_altered(),
         };
         self.c_stop_lost = Some(x);
         x
     }
 
     fn stop_retained(&mut self) -> bool {
+        if self.v116() {
+            return self.stop_retained_116();
+        }
         if let Some(x) = self.c_stop_retained {
             return x;
         }
@@ -735,6 +808,117 @@ impl<'a> Ctx<'a> {
         x
     }
 
+    /// `stop_retained` aus VEP 116.
+    fn stop_retained_116(&mut self) -> bool {
+        if self.partial_codon() || self.stop_lost() {
+            return false;
+        }
+        if let Some(x) = self.c_stop_retained {
+            return x;
+        }
+        self.c_stop_retained = Some(false);
+        let x = match self.pep_alleles() {
+            Some((r, a)) if !a.is_empty() && !a.contains(&b'X') => self.ref_eq_alt_sequence(&r, &a),
+            _ => (self.pre.insertion || self.pre.deletion) && self.overlaps_stop_codon_cil() && !self.ins_del_stop_altered_cil(),
+        };
+        self.c_stop_retained = Some(x);
+        x
+    }
+
+    /// `ref_eq_alt_sequence` (VEP 116).
+    fn ref_eq_alt_sequence(&self, r: &[u8], a: &[u8]) -> bool {
+        if r == b"X" && a == b"X" {
+            return false;
+        }
+        let pep = &self.tx.peptide;
+        let (ts, te) = match (self.tl_start, self.tl_end) {
+            (Some(s), Some(e)) => (s, e),
+            _ => (0, 0),
+        };
+        if ts > pep.len() as i64 && a.first() == Some(&b'*') {
+            return true;
+        }
+        let mut m = pep.clone();
+        perl_substr_replace(&mut m, ts - 1, te - ts + 1, a);
+        let n = pep.len();
+        let first = m.len() >= n && &m[..n] == pep.as_slice() && m.len() > n && m[n] == b'*';
+        let ir = r.iter().position(|&c| c == b'*');
+        let second = ir.is_some() && ir == a.iter().position(|&c| c == b'*');
+        first || second
+    }
+
+    /// `_overlaps_stop_codon_cil` (VEP 116): Überlappung mit dem Stoppcodon in
+    /// genomischen Koordinaten, Insertionen um ihre Länge verlängert.
+    fn overlaps_stop_codon_cil(&mut self) -> bool {
+        if let Some(x) = self.c_ov_stop_cil {
+            return x;
+        }
+        self.c_ov_stop_cil = Some(false);
+        let tx = self.tx;
+        if tx.cds_end_nf {
+            return false;
+        }
+        let (mut vs, ve) = (self.v.start, self.v.end);
+        if vs == 0 || ve == 0 {
+            return false;
+        }
+        let fs = &self.alt.feature_seq;
+        if ve < vs && !fs.is_empty() && fs.iter().all(|c| matches!(c, b'A' | b'C' | b'T' | b'G' | b'N')) {
+            if tx.strand > 0 {
+                vs += fs.len() as i64;
+            } else {
+                vs -= fs.len() as i64;
+            }
+        }
+        let (crs, cre) = match tx.coding {
+            Some(x) => x,
+            None => return false,
+        };
+        let (s, e) = if tx.strand > 0 { (cre - 2, cre) } else { (crs, crs + 2) };
+        let x = overlap(vs, ve, s, e);
+        self.c_ov_stop_cil = Some(x);
+        x
+    }
+
+    /// `_ins_del_stop_altered_cil` (VEP 116).
+    fn ins_del_stop_altered_cil(&mut self) -> bool {
+        if let Some(x) = self.c_ins_del_stop_cil {
+            return x;
+        }
+        self.c_ins_del_stop_cil = Some(false);
+        if !is_unambiguous(&self.alt_vf_dash()) || !self.overlaps_stop_codon_cil() {
+            return false;
+        }
+        if !(self.pre.insertion || self.pre.deletion) {
+            return false;
+        }
+        let (cs, ce, cds_s) = match (self.cdna_start, self.cdna_end, self.cds_start) {
+            (Some(a), Some(b), Some(c)) if a != 0 && b != 0 && c != 0 => (a, b, c),
+            _ => return false,
+        };
+        let r = self.stop_altered_at(cs, ce, cds_s);
+        self.c_ins_del_stop_cil = Some(r);
+        r
+    }
+
+    /// Gemeinsamer Kern von `_ins_del_stop_altered` und `..._cil`: Allel ins
+    /// CDS+3'-UTR einsetzen und prüfen, ob am alten Stoppende noch ein Stopp steht.
+    fn stop_altered_at(&self, cs: i64, ce: i64, cds_s: i64) -> bool {
+        let tr = &self.tx.translateable;
+        let mut u = tr.clone();
+        if let Some(x) = self.tx.utr3() {
+            u.extend_from_slice(x);
+        }
+        perl_substr_replace(&mut u, cds_s - 1, ce - cs + 1, &self.alt.feature_seq);
+        if u.len() < tr.len() {
+            true
+        } else {
+            let c = perl_substr(&u, tr.len() as i64 - 3, 3);
+            let p = CodonTable(self.tx.table).translate(&c);
+            !(p == b"*")
+        }
+    }
+
     fn ins_del_stop_altered(&mut self) -> bool {
         if let Some(x) = self.c_ins_del_stop {
             return x;
@@ -750,19 +934,7 @@ impl<'a> Ctx<'a> {
             (Some(a), Some(b), Some(c)) if a != 0 && b != 0 && c != 0 => (a, b, c),
             _ => return false,
         };
-        let tr = &self.tx.translateable;
-        let mut u = tr.clone();
-        if let Some(x) = self.tx.utr3() {
-            u.extend_from_slice(x);
-        }
-        perl_substr_replace(&mut u, cds_s - 1, ce - cs + 1, &self.alt.feature_seq);
-        let r = if u.len() < tr.len() {
-            true
-        } else {
-            let c = perl_substr(&u, tr.len() as i64 - 3, 3);
-            let p = CodonTable(self.tx.table).translate(&c);
-            !(p == b"*")
-        };
+        let r = self.stop_altered_at(cs, ce, cds_s);
         self.c_ins_del_stop = Some(r);
         r
     }
@@ -771,10 +943,17 @@ impl<'a> Ctx<'a> {
         if self.partial_codon() {
             return false;
         }
+        if self.v116() && self.stop_retained() {
+            return false;
+        }
         let (cs, ce) = match (self.cds_start, self.cds_end) {
             (Some(a), Some(b)) => (a, b),
             _ => return false,
         };
+        // VEP 116: Beginnt der betroffene Bereich mit dem Stopp, bleibt der Leserahmen.
+        if self.v116() && self.pep_alleles().map(|x| x.0.first() == Some(&b'*')).unwrap_or(false) {
+            return false;
+        }
         let var_len = ce - cs + 1;
         let al = self.v.a.len() as i64;
         (al - var_len).abs() % 3 != 0
@@ -873,6 +1052,9 @@ impl<'a> Ctx<'a> {
     }
 
     fn coding_unknown(&mut self) -> bool {
+        if self.v116() && self.pre.complete_overlap {
+            return false;
+        }
         if !self.within_cds() {
             return false;
         }
@@ -896,7 +1078,7 @@ impl<'a> Ctx<'a> {
     }
 
     fn non_coding_exon(&self) -> bool {
-        if self.tx.is_coding() {
+        if self.tx.is_coding() || (self.v116() && self.pre.complete_overlap) {
             return false;
         }
         self.ov_exons.iter().any(|&i| {
@@ -973,7 +1155,8 @@ impl<'a> Ctx<'a> {
         }
         if p.intron {
             let ppt = if strand > 0 { self.ie.ppt } else { self.ie.ppt_rev };
-            if ppt {
+            // VEP 116: nur ohne Exon-Überlappung (include exon => 0).
+            if ppt && !(self.v116() && p.exon) {
                 out.push("splice_polypyrimidine_tract_variant");
             }
             if self.ie.intronic {
@@ -1034,6 +1217,10 @@ impl<'a> Ctx<'a> {
         }
         if p.nmd {
             out.push("NMD_transcript_variant");
+        }
+        // VEP 116: coding_transcript_variant (include protein_coding, within_feature).
+        if self.v116() && p.protein_coding && !self.coding_unknown() && p.complete_overlap && self.tx.is_coding() {
+            out.push("coding_transcript_variant");
         }
         if !p.protein_coding {
             let ncev = p.exon && self.non_coding_exon();
