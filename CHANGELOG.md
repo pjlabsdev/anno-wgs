@@ -47,6 +47,9 @@
 - Ungesehen (eingefrorene Version f68331f, einmal gemessen): chr13 24.200.188
   Paare, chr17 115.179.000 Paare. Alle Felder 100 % außer Consequence
   (657 und 3.877, alle reife miRNA).
+- ClinVar 2025-05-04, chr21, VEP 116.3 mit `--hgvsg` an derselben Wahrheit:
+  396 Abweichungen (99,031 %), anno-wgs 17 (99,958 %), also 23-mal weniger
+  (`validation/results/clinvar_hgvsg`, Modus `anno-wgs-validate hgvsg-vep`).
 - ClinVar 2025-05-04, chr21: HGVSg 40.870 von 40.887 gleich (99,958 %). Die 17
   übrigen sind zusammengesetzte Wiederholungsangaben von ClinVar bei langen
   Einfügungen; unsere Angabe (`ins`) beschreibt dieselbe Variante.

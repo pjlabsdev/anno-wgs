@@ -286,8 +286,55 @@ fn run_vergleich(a: &[String]) {
     }
 }
 
+/// HGVSg von VEP (`--hgvsg`) gegen ClinVar CLNHGVS zählen. Eingabe: VEP-VCF aus
+/// einer ClinVar-Eingabe, die CLNHGVS im INFO-Feld mitführt (`skripte/vep116_hgvsg.sh`).
+/// Verglichen wird der Teil nach dem Doppelpunkt (VEP nennt im GTF-Modus das
+/// Chromosom statt der RefSeq-Kennung).
+fn run_hgvsg_vep(a: &[String]) {
+    let f = File::open(&a[2]).expect("VEP-Datei");
+    let rdr: Box<dyn BufRead> = if a[2].ends_with(".gz") {
+        Box::new(BufReader::with_capacity(1 << 20, MultiGzDecoder::new(f)))
+    } else {
+        Box::new(BufReader::with_capacity(1 << 20, f))
+    };
+    let mut out: Box<dyn Write> = match a.get(3) {
+        Some(p) => Box::new(BufWriter::new(File::create(p).expect("Ausgabe"))),
+        None => Box::new(std::io::sink()),
+    };
+    let (mut n, mut gleich, mut ohne) = (0u64, 0u64, 0u64);
+    for l in rdr.lines() {
+        let l = l.expect("Lesen");
+        if l.starts_with('#') {
+            continue;
+        }
+        let t: Vec<&str> = l.split('\t').collect();
+        if t.len() < 8 {
+            continue;
+        }
+        let info = |k: &str| t[7].split(';').find_map(|x| x.strip_prefix(k)).unwrap_or("");
+        let cv = info("CLNHGVS=");
+        let vep = info("CSQ=").split(',').next().and_then(|e| e.split('|').nth(2)).map(vcf_unescape).unwrap_or_default();
+        if cv.is_empty() {
+            ohne += 1;
+            continue;
+        }
+        n += 1;
+        let teil = |x: &str| x.split_once(':').map(|y| y.1.to_string()).unwrap_or_default();
+        if teil(cv) == teil(&vep) {
+            gleich += 1;
+        } else {
+            let _ = writeln!(out, "{}\t{}\t{}\t{}\t{}", t[1], t[3], t[4], cv, vep);
+        }
+    }
+    println!("VEP HGVSg gegen ClinVar: {gleich} von {n} gleich ({:.3} %), {} ungleich, {ohne} ohne CLNHGVS", 100.0 * gleich as f64 / n.max(1) as f64, n - gleich);
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
+    if a.len() >= 3 && a[1] == "hgvsg-vep" {
+        run_hgvsg_vep(&a);
+        return;
+    }
     if a.len() >= 4 && a[1] == "vergleich" {
         run_vergleich(&a);
         return;
