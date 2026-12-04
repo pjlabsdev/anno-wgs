@@ -140,6 +140,23 @@ fn annotate_allele(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln, out: 
     }
 }
 
+/// Entfernt ein altes INFO/CSQ aus einer Zeile, die keine neue Annotation bekommt
+/// (sonst passte es nicht mehr zum neuen CSQ-Kopf). Mit `ANNO_CSQ_ERSETZEN=0` unverändert.
+fn ohne_csq(line: &str) -> String {
+    if !schalter_csq_ersetzen() || !line.contains("CSQ=") {
+        return line.to_string();
+    }
+    let t: Vec<&str> = line.splitn(9, '\t').collect();
+    if t.len() < 8 {
+        return line.to_string();
+    }
+    let rest: Vec<&str> = t[7].split(';').filter(|x| !x.starts_with("CSQ=")).collect();
+    let info = if rest.is_empty() { ".".to_string() } else { rest.join(";") };
+    let mut o: Vec<&str> = t.clone();
+    o[7] = &info;
+    o.join("\t")
+}
+
 /// Eine VCF-Datenzeile annotieren; liefert die Zeile mit CSQ im INFO-Feld.
 fn annotate_line(ch: &Chrom, line: &str, regeln: Regeln, z: &mut Zaehler) -> String {
     let t: Vec<&str> = line.splitn(9, '\t').collect();
@@ -148,7 +165,7 @@ fn annotate_line(ch: &Chrom, line: &str, regeln: Regeln, z: &mut Zaehler) -> Str
     }
     let pos: i64 = match t[1].parse() {
         Ok(p) => p,
-        Err(_) => return line.to_string(),
+        Err(_) => return ohne_csq(line),
     };
     let r = t[3].to_ascii_uppercase();
     let mut csq = Vec::new();
@@ -166,7 +183,7 @@ fn annotate_line(ch: &Chrom, line: &str, regeln: Regeln, z: &mut Zaehler) -> Str
     }
     z.eintraege += csq.len() as u64;
     if csq.is_empty() {
-        return line.to_string();
+        return ohne_csq(line);
     }
     // Eine vorhandene CSQ-Angabe wird ersetzt, nicht verdoppelt.
     let info = if !schalter_csq_ersetzen() {
@@ -293,7 +310,7 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
             }
             None => {
                 for l in block.iter() {
-                    w.write_line(l.as_bytes())?;
+                    w.write_line(ohne_csq(l).as_bytes())?;
                 }
             }
         }
@@ -355,7 +372,7 @@ fn run_text(o: &Optionen) -> std::io::Result<Zaehler> {
             }
             None => {
                 for l in block.iter() {
-                    w.write_all(l.as_bytes())?;
+                    w.write_all(ohne_csq(l).as_bytes())?;
                     w.write_all(b"\n")?;
                 }
             }
@@ -403,4 +420,16 @@ fn run_text(o: &Optionen) -> std::io::Result<Zaehler> {
     flush(&cur, &mut block, &mut w, &mut z)?;
     w.flush()?;
     Ok(z)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ohne_csq;
+
+    #[test]
+    fn altes_csq_faellt_weg() {
+        assert_eq!(ohne_csq("chr1\t5\t.\tA\t<DEL>\t.\tPASS\tSVTYPE=DEL;CSQ=x|y"), "chr1\t5\t.\tA\t<DEL>\t.\tPASS\tSVTYPE=DEL");
+        assert_eq!(ohne_csq("chr1\t5\t.\tA\t*\t.\tPASS\tCSQ=x|y\tGT\t0/1"), "chr1\t5\t.\tA\t*\t.\tPASS\t.\tGT\t0/1");
+        assert_eq!(ohne_csq("chr1\t5\t.\tA\tC\t.\tPASS\tDP=3"), "chr1\t5\t.\tA\tC\t.\tPASS\tDP=3");
+    }
 }

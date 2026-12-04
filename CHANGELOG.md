@@ -15,7 +15,9 @@
   2.188.842 Zeilen); der Kopf bekommt wie bei htslib `##FILTER=<ID=PASS>`.
   Alter Weg mit `ANNO_GCIO=0`.
 - Vorhandenes `INFO/CSQ` wird beim Annotieren ersetzt statt doppelt geschrieben
-  (Kopf und Datensätze); zweimal annotieren ergibt dieselbe Datei. Alter Weg
+  (Kopf und Datensätze); zweimal annotieren ergibt dieselbe Datei. Zeilen ohne
+  neue Annotation (symbolische Allele, Chromosom fehlt in der Referenz) verlieren
+  ein altes CSQ, damit es nicht unter dem neuen Kopf falsch gelesen wird. Alter Weg
   mit `ANNO_CSQ_ERSETZEN=0` (chr21-Ausschnitt byte-gleich geprüft).
 - Validator: `vergleich` bricht ab, wenn eine Datei mehr Zeilen hat (vorher
   schnitt `zip` still ab); `vcf` trennt mehrere ALT je Zeile und ordnet die
