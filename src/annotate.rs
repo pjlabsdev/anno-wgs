@@ -36,6 +36,8 @@ pub struct Zaehler {
     pub eintraege: u64,
     /// Allele mit Treffer im gnomAD-Paket.
     pub gnomad_treffer: u64,
+    /// HCSQ-Angaben (Codon mit mehreren Varianten auf einem Haplotyp).
+    pub hcsq: u64,
 }
 
 /// Wirkung je Folge (VEP Constants, IMPACT).
@@ -317,6 +319,10 @@ fn gnomad_anhaengen(pk: &mut crate::paket::Paket, line: String, z: &mut Zaehler)
     Ok(o)
 }
 
+fn pos_von(l: &str) -> i64 {
+    l.split('\t').nth(1).and_then(|x| x.parse().ok()).unwrap_or(0)
+}
+
 fn open_reader(p: &str) -> std::io::Result<Box<dyn BufRead>> {
     let f = File::open(p)?;
     Ok(if p.ends_with(".gz") || p.ends_with(".bgz") {
@@ -404,6 +410,14 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
         header.lines.retain(|l| !(l.key == "INFO" && l.id() == Some("CSQ")));
     }
     header.push_meta(&csq_header(o))?;
+    let haplo = crate::haplo::schalter() && !header.samples.is_empty();
+    if haplo {
+        header.lines.retain(|l| !(l.key == "INFO" && l.id() == Some("HCSQ")));
+        header.push_meta(&format!(
+            "INFO=<ID=HCSQ,Number=.,Type=String,Description=\"Combined effect of SNVs in the same codon on the same haplotype (first sample; homozygous or same phase). Format: {}\">",
+            crate::haplo::HCSQ_FIELDS
+        ))?;
+    }
     let mut pk = match &o.gnomad {
         Some(p) => {
             header.lines.retain(|l| !(l.key == "INFO" && l.id().is_some_and(|i| i.starts_with("gnomAD_"))));
@@ -428,7 +442,13 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
             return Ok(());
         }
         let zeilen = match cur {
-            Some(ch) => run_block(ch, block, o.regeln, o.threads, z),
+            Some(ch) => {
+                let mut v = run_block(ch, block, o.regeln, o.threads, z);
+                if haplo {
+                    z.hcsq += crate::haplo::anhaengen(&ch.idx, &mut v);
+                }
+                v
+            }
             None => block.iter().map(|l| ohne_csq(l)).collect(),
         };
         for l in zeilen {
@@ -456,10 +476,12 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
                 cur = Some(Chrom { name: c, seq, idx: Index::new(txs) });
             }
         }
-        block.push(line);
-        if block.len() >= BLOCK {
+        // Ein Block endet nicht innerhalb eines Codons (HCSQ braucht beide Partner):
+        // geleert wird erst vor einer Zeile, die mehr als 2 Basen hinter der letzten liegt.
+        if block.len() >= BLOCK && (!haplo || pos_von(&line) > block.last().map(|l| pos_von(l)).unwrap_or(0) + 2) {
             flush(&cur, &mut block, &mut w, &mut z)?;
         }
+        block.push(line);
     }
     flush(&cur, &mut block, &mut w, &mut z)?;
     w.finish()?;

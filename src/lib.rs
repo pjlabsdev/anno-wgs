@@ -3,6 +3,7 @@
 pub mod annotate;
 pub mod csq;
 pub mod fasta;
+pub mod haplo;
 pub mod hgvs;
 pub mod index;
 pub mod paket;

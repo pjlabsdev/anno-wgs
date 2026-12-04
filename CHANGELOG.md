@@ -71,6 +71,12 @@
 - `anno-wgs annotate --gnomad <paket.agp>`: 15 INFO-Felder `gnomAD_*`
   (Number=A) je ALT, REF/ALT vorher wie gnomAD gekürzt; alte `gnomAD_*`-Felder
   werden ersetzt. Ohne die Option ist die Ausgabe unverändert.
+- INFO/HCSQ: Liegen SNVs der ersten Probe im selben Codon auf demselben
+  Haplotyp (homozygot oder gleich phasiert), schreibt anno-wgs die gemeinsame
+  Wirkung (Codons, Aminosäuren, Folge, HGVSp); CSQ bleibt wie VEP. GIAB HG002:
+  52 Fälle, anno-wgs HCSQ 52 richtig, VEP 116.3 0 richtig (Wahrheit aus
+  Referenz und genetischem Code, `anno-wgs-validate haplotyp`,
+  `validation/results/haplotyp_hg002`). Abschaltbar mit `ANNO_HAPLOTYP=0`.
 - Tempo (Cloud, 2 Threads, unter Last): chr21 mit 2.188.842 Varianten in 59 s.
   VEP 116.3 braucht dafür mit 4 Prozessen rund eine Stunde.
 - Regressionstests auf einem freien Ausschnitt von chr21 (GRCh38, GENCODE 39,
