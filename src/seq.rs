@@ -133,7 +133,7 @@ impl CodonTable {
 
     /// Ganze Sequenz übersetzen; ein Rest unter drei Basen fällt weg.
     pub fn translate(&self, s: &[u8]) -> Vec<u8> {
-        s.chunks_exact(3).map(|c| self.codon(c)).collect()
+        s.as_chunks::<3>().0.iter().map(|c| self.codon(c)).collect()
     }
 }
 

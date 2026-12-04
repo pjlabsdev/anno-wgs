@@ -338,11 +338,10 @@ impl<'a> Ctx<'a> {
         let (min, max) = (self.min, self.max);
         // Introns, Grenzen und Exons über das Intervallbaum-Verhalten von VEP
         // (Set::IntervalTree, halboffen): Intron = [is-3, ie+3].
-        for i in 0..tx.introns.len() {
+        for (i, &(is, ie)) in tx.introns.iter().enumerate() {
             if !self.intron_valid(i) {
                 continue;
             }
-            let (is, ie) = tx.introns[i];
             if overlap(min, max, is - 3, ie + 3) {
                 self.ov_introns.push(i);
             }
