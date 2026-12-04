@@ -124,6 +124,8 @@ fn annotate_allele(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln, out: 
             if tx.mane_plus_clinical { tx.id_v() } else { String::new() },
             tx.protein_id.clone(),
         ];
+        // Wie der VCF-Schreiber von VEP: ein Wert "-" bleibt leer (außer Allele).
+        let f: Vec<&str> = f.iter().enumerate().map(|(k, x)| if k > 0 && x == "-" { "" } else { x.as_str() }).collect();
         out.push(f.join("|"));
     }
     if !any {

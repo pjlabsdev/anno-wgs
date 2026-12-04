@@ -11,6 +11,7 @@
 use anno_wgs::csq::{Ctx, Regeln, Var};
 use anno_wgs::fasta::Fasta;
 use anno_wgs::hgvs::{grch38_accession, hgvsg};
+use anno_wgs::index::Index;
 use anno_wgs::tx::{read_gtf, Tx};
 use flate2::read::MultiGzDecoder;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -56,39 +57,6 @@ fn vcf_unescape(s: &str) -> String {
     s.replace("%3D", "=").replace("%3B", ";").replace("%2C", ",").replace("%7C", "|").replace("%20", " ").replace("%25", "%")
 }
 
-struct Index {
-    txs: Vec<Tx>,
-    bins: HashMap<i64, Vec<usize>>,
-}
-
-const BIN: i64 = 100_000;
-
-impl Index {
-    fn new(txs: Vec<Tx>) -> Index {
-        let mut bins: HashMap<i64, Vec<usize>> = HashMap::new();
-        for (i, t) in txs.iter().enumerate() {
-            let a = (t.start - 6000).max(0) / BIN;
-            let b = (t.end + 6000) / BIN;
-            for k in a..=b {
-                bins.entry(k).or_default().push(i);
-            }
-        }
-        Index { txs, bins }
-    }
-    fn near(&self, s: i64, e: i64) -> Vec<usize> {
-        let (lo, hi) = if s > e { (e, s) } else { (s, e) };
-        let mut out = Vec::new();
-        if let Some(v) = self.bins.get(&(lo / BIN)) {
-            for &i in v {
-                let t = &self.txs[i];
-                if hi >= t.start - 5000 && lo <= t.end + 5000 {
-                    out.push(i);
-                }
-            }
-        }
-        out
-    }
-}
 
 /// ClinVar-Begriffe (MC) auf die SO-Begriffe von VEP abbilden; leere Liste = nicht prüfbar.
 fn clinvar_terms(t: &str) -> Vec<&'static str> {
