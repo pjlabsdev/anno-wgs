@@ -1,4 +1,9 @@
 #!/bin/sh
+# VEP 116.3 aus den GitHub-Quellen, Zweig release/116:
+#   ensembl-vep cd02243, ensembl 0d85231, ensembl-variation 75b2304,
+#   ensembl-io 6afb5dc, ensembl-funcgen 90049ea.
+# VEP_DIR enthält diese Checkouts und in/ mit Eingabe, g39.chr21.gtf.gz
+# (GENCODE 39, nur chr21, sortiert, bgzip+tabix) und chr21.fa.
 cd ${VEP_DIR:?}/in
 export PERL5LIB=${VEP_DIR:?}/ensembl-vep/modules:${VEP_DIR:?}/ensembl/modules:${VEP_DIR:?}/ensembl-variation/modules:${VEP_DIR:?}/ensembl-io/modules:${VEP_DIR:?}/ensembl-funcgen/modules
 in=$1; out=$2
