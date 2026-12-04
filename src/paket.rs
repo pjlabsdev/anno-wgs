@@ -360,6 +360,13 @@ impl<W: Write> Schreiber<W> {
     }
 }
 
+/// Blöcke vor dem Nachschlagen gleichzeitig entpacken; `ANNO_VORLADEN=0` wie vorher
+/// (ein Block nach dem anderen). Die Ausgabe ist in beiden Fällen dieselbe.
+pub fn vorladen_an() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_VORLADEN").map(|v| v != "0").unwrap_or(true))
+}
+
 /// Schreibt Verzeichnis und Schluss; `pos` ist der Beginn des Verzeichnisses.
 pub fn verzeichnis_schreiben<W: Write>(w: &mut W, bloecke: &[BlockInfo], pos: u64) -> io::Result<()> {
     let mut v = Vec::new();
@@ -376,6 +383,9 @@ pub fn verzeichnis_schreiben<W: Write>(w: &mut W, bloecke: &[BlockInfo], pos: u6
     w.write_all(ENDE)
 }
 
+/// Ein entpackter Block mit seiner Nummer.
+type Entpackt = (usize, Vec<Eintrag>);
+
 /// Liest ein Paket; hält den zuletzt entpackten Block, damit sortierte
 /// Abfragen jeden Block nur einmal entpacken.
 pub struct Paket {
@@ -384,6 +394,8 @@ pub struct Paket {
     /// Blöcke je Chromosom (Beginn, Ende) im Verzeichnis.
     bereiche: std::collections::HashMap<String, (usize, usize)>,
     cache: Option<(usize, Vec<Eintrag>)>,
+    /// Gleichzeitig entpackte Blöcke für den nächsten Zeilenblock (`vorladen`).
+    vorrat: std::collections::HashMap<usize, Vec<Eintrag>>,
 }
 
 impl Paket {
@@ -435,10 +447,59 @@ impl Paket {
                 return Err(fehler("Paket: Blöcke nicht nach Position sortiert"));
             }
         }
-        Ok(Paket { f, bloecke, bereiche, cache: None })
+        Ok(Paket { f, bloecke, bereiche, cache: None, vorrat: Default::default() })
+    }
+
+    /// Blöcke, in denen eine Position stehen kann.
+    fn bloecke_bei(&self, chrom: &str, pos: u32) -> std::ops::Range<usize> {
+        let Some(&(a0, a1)) = self.bereiche.get(chrom) else { return 0..0 };
+        let erster = a0 + self.bloecke[a0..=a1].partition_point(|b| b.letzte < pos);
+        let n = self.bloecke[erster..=a1.max(erster.saturating_sub(1))].iter().take_while(|b| b.erste <= pos).count();
+        erster..erster + n
+    }
+
+    /// Entpackt alle Blöcke für diese Positionen gleichzeitig (LZMA2 ist der
+    /// teure Schritt: ein Thread schafft nur rund einen Block je 50 ms). Blöcke
+    /// aus früheren Aufrufen, die nicht mehr gebraucht werden, fallen weg.
+    pub fn vorladen(&mut self, stellen: &[(&str, u32)], threads: usize) -> io::Result<()> {
+        let mut idx: Vec<usize> = stellen.iter().flat_map(|(c, p)| self.bloecke_bei(c, *p)).collect();
+        idx.sort_unstable();
+        idx.dedup();
+        self.vorrat.retain(|i, _| idx.binary_search(i).is_ok());
+        let neu: Vec<usize> = idx.into_iter().filter(|i| !self.vorrat.contains_key(i) && self.cache.as_ref().map(|c| c.0) != Some(*i)).collect();
+        let mut roh = Vec::with_capacity(neu.len());
+        for &i in &neu {
+            let b = &self.bloecke[i];
+            let mut d = vec![0u8; b.laenge as usize];
+            self.f.seek(SeekFrom::Start(b.beginn))?;
+            self.f.read_exact(&mut d)?;
+            roh.push((i, d));
+        }
+        let t = threads.max(1).min(roh.len().max(1));
+        let teile: Vec<io::Result<Vec<Entpackt>>> = std::thread::scope(|sc| {
+            let h: Vec<_> = (0..t)
+                .map(|k| {
+                    let roh = &roh;
+                    sc.spawn(move || roh.iter().skip(k).step_by(t).map(|(i, d)| block_dekodieren(d).map(|es| (*i, es))).collect())
+                })
+                .collect();
+            h.into_iter().map(|x| x.join().unwrap()).collect()
+        });
+        for teil in teile {
+            for (i, es) in teil? {
+                if es.len() != self.bloecke[i].n as usize {
+                    return Err(fehler("Paket: Block hat falsche Anzahl"));
+                }
+                self.vorrat.insert(i, es);
+            }
+        }
+        Ok(())
     }
 
     pub fn block(&mut self, i: usize) -> io::Result<&[Eintrag]> {
+        if self.vorrat.contains_key(&i) {
+            return Ok(&self.vorrat[&i]);
+        }
         if self.cache.as_ref().map(|c| c.0) != Some(i) {
             let b = &self.bloecke[i];
             let mut d = vec![0u8; b.laenge as usize];
@@ -457,10 +518,7 @@ impl Paket {
     pub fn suche(&mut self, chrom: &str, pos: u32, r: &[u8], a: &[u8]) -> io::Result<Option<Eintrag>> {
         // Blöcke eines Chromosoms liegen hintereinander und sind nach Position sortiert;
         // eine Position kann an einer Blockgrenze in zwei Blöcken stehen.
-        let Some(&(a0, a1)) = self.bereiche.get(chrom) else { return Ok(None) };
-        let erster = a0 + self.bloecke[a0..=a1].partition_point(|b| b.letzte < pos);
-        let idx: Vec<usize> = (erster..=a1).take_while(|&i| self.bloecke[i].erste <= pos).collect();
-        for i in idx {
+        for i in self.bloecke_bei(chrom, pos) {
             let es = self.block(i)?;
             let s = es.partition_point(|e| e.pos < pos);
             for e in &es[s..] {

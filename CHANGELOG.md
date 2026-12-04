@@ -95,6 +95,12 @@
   Paket (Blöcke unverändert kopiert; ein Teil allein ergibt dieselbe Datei
   byte-gleich). `pruefen` beginnt je Chromosom an dessen erstem Block, damit
   sich Chromosomen getrennt und gleichzeitig prüfen lassen.
+- Ganzes Genom: gnomAD joint v4.1 mit 736.080.165 Varianten (AC>0) in 5,05 GB
+  (6,9 Byte je Variante), jede Variante zurückgelesen, 0 Abweichungen;
+  Grundpaket mit ClinVar und Transkripten 5,25 GB.
+- gnomAD-Blöcke werden vor dem Nachschlagen auf allen Threads entpackt (je
+  2.000 Zeilen). HG002 chr21 (55.210 Zeilen, ganzes GTF): 39,3 s auf 23,6 s,
+  ohne gnomAD 20,4 s; Ausgabe byte-gleich. Alter Weg mit `ANNO_VORLADEN=0`.
 - `anno-wgs annotate --paket <ordner>`: Transkripte (`*.gtf.gz`),
   `gnomad.agp` und `clinvar.awt` aus einem Ordner. `anno-wgs-paket transkripte`
   kürzt das GENCODE-GTF auf die Zeilen, die annotate liest (v49: 93 auf 84 MB).

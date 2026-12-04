@@ -548,16 +548,35 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
             }
             None => block.iter().map(|l| ohne_csq(l)).collect(),
         };
-        for l in zeilen {
-            let l = match pk.as_mut() {
-                Some(pk) => gnomad_anhaengen(pk, l, z)?,
-                None => l,
-            };
-            let l = match tb.as_mut() {
-                Some(tb) => clinvar_anhaengen(tb, l, z)?,
-                None => l,
-            };
-            w.write_line(l.as_bytes())?;
+        // In Stücken: die gleichzeitig entpackten gnomAD-Blöcke brauchen viel
+        // Speicher (rund 10 MB je Block), 2.000 Zeilen berühren meist wenige.
+        let mut zeilen = zeilen.into_iter().peekable();
+        while zeilen.peek().is_some() {
+            let stueck: Vec<String> = zeilen.by_ref().take(2000).collect();
+            if let Some(pk) = pk.as_mut() {
+                if crate::paket::vorladen_an() {
+                    let mut st: Vec<(&str, u32)> = Vec::new();
+                    for l in &stueck {
+                        let t: Vec<&str> = l.splitn(6, '\t').collect();
+                        let (Some(c), Some(Ok(pos)), Some(r), Some(alts)) = (t.first(), t.get(1).map(|p| p.parse::<u32>()), t.get(3), t.get(4)) else { continue };
+                        for a in alts.split(',') {
+                            st.push((c, crate::paket::minimal(pos, r.as_bytes(), a.as_bytes()).0));
+                        }
+                    }
+                    pk.vorladen(&st, o.threads)?;
+                }
+            }
+            for l in stueck {
+                let l = match pk.as_mut() {
+                    Some(pk) => gnomad_anhaengen(pk, l, z)?,
+                    None => l,
+                };
+                let l = match tb.as_mut() {
+                    Some(tb) => clinvar_anhaengen(tb, l, z)?,
+                    None => l,
+                };
+                w.write_line(l.as_bytes())?;
+            }
         }
         block.clear();
         Ok(())
