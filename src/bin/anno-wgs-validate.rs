@@ -1,0 +1,219 @@
+//! anno-wgs-validate: Abgleich der eigenen Folgen mit einer VEP-Annotation.
+//!
+//! Aufruf: anno-wgs-validate vep <gtf> <fasta> <vep.tsv.gz> <chrom> <rules 105|116> [unterschiede.tsv]
+//!
+//! Die TSV hat die Spalten CHROM POS REF ALT CSQ (CSQ im Format von gnomAD 4.1,
+//! Feldfolge siehe `F_*`). Verglichen wird je Variante und Transkript.
+
+use anno_wgs::csq::{Ctx, Regeln, Var};
+use anno_wgs::fasta::Fasta;
+use anno_wgs::tx::{read_gtf, Tx};
+use flate2::read::MultiGzDecoder;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs::File;
+use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::path::Path;
+
+const F_CONS: usize = 1;
+const F_FTYPE: usize = 5;
+const F_FEATURE: usize = 6;
+const F_EXON: usize = 8;
+const F_INTRON: usize = 9;
+const F_HGVSC: usize = 10;
+const F_HGVSP: usize = 11;
+const F_CDNA: usize = 12;
+const F_CDS: usize = 13;
+const F_PROT: usize = 14;
+const F_AA: usize = 15;
+const F_CODONS: usize = 16;
+const F_DIST: usize = 18;
+
+const FELDER: [&str; 11] = [
+    "Consequence", "EXON", "INTRON", "cDNA_position", "CDS_position", "Protein_position", "Amino_acids", "Codons", "DISTANCE", "HGVSc", "HGVSp",
+];
+
+/// gnomAD 4.1 hat VEP als JSON gelesen und die CSQ-Zeichenkette danach selbst
+/// gebaut: Ein Ende "?" fällt weg, ein Anfang "?" macht das Feld leer, "-" wird leer.
+fn gnomad_pos(s: &str) -> String {
+    if s == "-" || s.starts_with('?') {
+        return String::new();
+    }
+    match s.split_once('-') {
+        Some((a, "?")) => a.to_string(),
+        _ => s.to_string(),
+    }
+}
+
+struct Index {
+    txs: Vec<Tx>,
+    bins: HashMap<i64, Vec<usize>>,
+}
+
+const BIN: i64 = 100_000;
+
+impl Index {
+    fn new(txs: Vec<Tx>) -> Index {
+        let mut bins: HashMap<i64, Vec<usize>> = HashMap::new();
+        for (i, t) in txs.iter().enumerate() {
+            let a = (t.start - 6000).max(0) / BIN;
+            let b = (t.end + 6000) / BIN;
+            for k in a..=b {
+                bins.entry(k).or_default().push(i);
+            }
+        }
+        Index { txs, bins }
+    }
+    fn near(&self, s: i64, e: i64) -> Vec<usize> {
+        let (lo, hi) = if s > e { (e, s) } else { (s, e) };
+        let mut out = Vec::new();
+        if let Some(v) = self.bins.get(&(lo / BIN)) {
+            for &i in v {
+                let t = &self.txs[i];
+                if hi >= t.start - 5000 && lo <= t.end + 5000 {
+                    out.push(i);
+                }
+            }
+        }
+        out
+    }
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().collect();
+    if a.len() < 7 || a[1] != "vep" {
+        eprintln!("Aufruf: anno-wgs-validate vep <gtf> <fasta> <vep.tsv.gz> <chrom> <105|116> [unterschiede.tsv]");
+        std::process::exit(2);
+    }
+    let rules = if a[6] == "105" { Regeln::V105 } else { Regeln::V116 };
+    let chrom = a[5].clone();
+    let t0 = std::time::Instant::now();
+    let mut fa = Fasta::open(Path::new(&a[3])).expect("FASTA");
+    let seq = fa.chrom(&chrom).expect("Chromosom").to_vec();
+    let raws = read_gtf(Path::new(&a[2]), &[chrom.clone()]).expect("GTF");
+    let txs: Vec<Tx> = raws.into_iter().map(|r| r.build(&seq)).collect();
+    eprintln!("{} Transkripte geladen in {:.1} s", txs.len(), t0.elapsed().as_secs_f64());
+    let idx = Index::new(txs);
+    let by_id: HashMap<String, usize> = idx.txs.iter().enumerate().map(|(i, t)| (t.id.clone(), i)).collect();
+
+    let mut out: Box<dyn Write> = match a.get(7) {
+        Some(p) => Box::new(BufWriter::new(File::create(p).expect("Ausgabe"))),
+        None => Box::new(std::io::sink()),
+    };
+    let f = File::open(&a[4]).expect("VEP-Datei");
+    let rdr = BufReader::with_capacity(1 << 20, MultiGzDecoder::new(f));
+    let mut gleich = [0u64; 11];
+    let mut ungleich = [0u64; 11];
+    let mut nur_vep = 0u64;
+    let mut nur_wir = 0u64;
+    let mut paare = 0u64;
+    let mut varianten = 0u64;
+    let mut art: BTreeMap<String, u64> = BTreeMap::new();
+    for line in rdr.lines() {
+        let line = line.expect("Lesen");
+        if line.starts_with('#') {
+            continue;
+        }
+        let t: Vec<&str> = line.split('\t').collect();
+        if t.len() < 5 {
+            continue;
+        }
+        let pos: i64 = t[1].parse().unwrap();
+        let mut v = Var::from_vcf(pos, t[2].as_bytes(), t[3].as_bytes());
+        // gnomAD 4.1 lief mit `--minimal`.
+        v.minimise();
+        varianten += 1;
+        let mut seen: HashSet<usize> = HashSet::new();
+        for entry in t[4].split(',') {
+            let f: Vec<&str> = entry.split('|').collect();
+            if f.len() < 20 || f[F_FTYPE] != "Transcript" {
+                continue;
+            }
+            let ti = match by_id.get(f[F_FEATURE]) {
+                Some(&i) => i,
+                None => {
+                    nur_vep += 1;
+                    *art.entry("Transkript fehlt im GTF".into()).or_default() += 1;
+                    continue;
+                }
+            };
+            seen.insert(ti);
+            paare += 1;
+            let tx = &idx.txs[ti];
+            let mut c = Ctx::new(tx, &v, rules);
+            let o = c.output(Some(&seq));
+            let mut ours_cons: Vec<&str> = o.consequences.clone();
+            ours_cons.sort();
+            let mut vep_cons: Vec<&str> = f[F_CONS].split('&').collect();
+            vep_cons.sort();
+            let s = |x: &Option<String>| x.clone().unwrap_or_default();
+            let wir = [
+                ours_cons.join("&"),
+                s(&o.exon),
+                s(&o.intron),
+                gnomad_pos(&s(&o.cdna_pos)),
+                gnomad_pos(&s(&o.cds_pos)),
+                gnomad_pos(&s(&o.prot_pos)),
+                s(&o.amino_acids),
+                s(&o.codons),
+                o.distance.map(|d| d.to_string()).unwrap_or_default(),
+                s(&o.hgvsc),
+                s(&o.hgvsp),
+            ];
+            let vep = [
+                vep_cons.join("&"),
+                f[F_EXON].to_string(),
+                f[F_INTRON].to_string(),
+                f[F_CDNA].to_string(),
+                f[F_CDS].to_string(),
+                f[F_PROT].to_string(),
+                f[F_AA].to_string(),
+                f[F_CODONS].to_string(),
+                f[F_DIST].to_string(),
+                f[F_HGVSC].to_string(),
+                f[F_HGVSP].to_string(),
+            ];
+            for k in 0..11 {
+                if wir[k] == vep[k] {
+                    gleich[k] += 1;
+                } else {
+                    ungleich[k] += 1;
+                    let _ = writeln!(
+                        out,
+                        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        FELDER[k], chrom, pos, t[2], t[3], tx.id, tx.biotype, tx.strand, vep[k], wir[k]
+                    );
+                }
+            }
+        }
+        for ti in idx.near(v.start, v.end) {
+            if !seen.contains(&ti) {
+                let tx = &idx.txs[ti];
+                let mut c = Ctx::new(tx, &v, rules);
+                let o = c.output(None);
+                if o.consequences != ["intergenic_variant"] {
+                    nur_wir += 1;
+                    let _ = writeln!(
+                        out,
+                        "nur_wir\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t-\t{}",
+                        chrom, pos, t[2], t[3], tx.id, tx.biotype, tx.strand, o.consequences.join("&")
+                    );
+                }
+            }
+        }
+    }
+    println!("Varianten {varianten}, Paare Variante x Transkript {paare}, nur VEP {nur_vep}, nur anno-wgs {nur_wir}");
+    for (k, n) in art {
+        println!("  {k}: {n}");
+    }
+    for k in 0..11 {
+        let tot = gleich[k] + ungleich[k];
+        println!(
+            "{:18} gleich {:>9}  ungleich {:>7}  ({:.4} %)",
+            FELDER[k],
+            gleich[k],
+            ungleich[k],
+            100.0 * gleich[k] as f64 / tot.max(1) as f64
+        );
+    }
+    eprintln!("Laufzeit {:.1} s", t0.elapsed().as_secs_f64());
+}

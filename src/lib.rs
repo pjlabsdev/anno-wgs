@@ -1,0 +1,7 @@
+//! anno-wgs: Varianten-Annotation (Folgen auf Transkripte, HGVS, dbSNP, ClinVar, gnomAD).
+
+pub mod csq;
+pub mod fasta;
+pub mod hgvs;
+pub mod seq;
+pub mod tx;

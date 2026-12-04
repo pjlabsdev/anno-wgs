@@ -8,3 +8,19 @@ repository = "https://github.com/pjlabsdev/anno-wgs"
 authors = ["Peter Jungwirth <info@pjlabs.dev>"]
 
 [dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[lib]
+name = "anno_wgs"
+path = "src/lib.rs"
+
+[[bin]]
+name = "anno-wgs"
+path = "src/main.rs"
+
+[[bin]]
+name = "anno-wgs-validate"
+path = "src/bin/anno-wgs-validate.rs"
+
+[profile.release]
+debug = 1
