@@ -7,6 +7,7 @@
 //! anno-wgs-paket clinvar <clinvar.vcf.gz> <aus.awt>       (Format: src/tabelle.rs)
 //! anno-wgs-paket clinvar-pruefen <clinvar.awt> <clinvar.vcf.gz>
 //! anno-wgs-paket zusammenfuegen <aus.agp> <teil.agp>...   (gleichzeitig gepackte Teile)
+//! anno-wgs-paket dbsnp <dbsnp.vcf.bgz|-> <aus.awt>   (rsIDs je Allel, Zusatzpaket)
 //! anno-wgs-paket transkripte <gencode.gtf.gz> <aus.gtf.gz>  (nur die Zeilen, die annotate liest)
 
 use std::io::{BufWriter, Write};
@@ -217,6 +218,72 @@ fn zusammenfuegen(out: &str, teile: &[String]) -> std::io::Result<u64> {
     Ok(n)
 }
 
+/// RefSeq-Name eines GRCh38-Chromosoms (NC_000001.11) als chr-Name.
+fn refseq_chrom(c: &[u8]) -> Option<String> {
+    let s = std::str::from_utf8(c).ok()?;
+    let n: u32 = s.strip_prefix("NC_0000")?.split('.').next()?.parse().ok()?;
+    match n {
+        1..=22 => Some(format!("chr{n}")),
+        23 => Some("chrX".into()),
+        24 => Some("chrY".into()),
+        _ if s.starts_with("NC_012920") => Some("chrM".into()),
+        _ => None,
+    }
+}
+
+/// dbSNP-VCF (RefSeq-Namen) zu einer Tabelle mit einem Feld RS (Zahl ohne "rs",
+/// mehrere IDs mit ';'). Je ALT eine Zeile, REF/ALT minimal wie gnomAD.
+fn dbsnp(inp: &str, out: &str) -> std::io::Result<u64> {
+    use anno_wgs::tabelle::{Schreiber, Zeile};
+    let mut r = if inp == "-" { gc_io::vcf::Reader::new(std::io::stdin(), 3)? } else { gc_io::vcf::Reader::open(inp, 3)? };
+    let tmp = format!("{out}.tmp");
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut s = Schreiber::new(BufWriter::with_capacity(1 << 22, std::fs::File::create(&tmp)?), &["RS"])?.mit_threads(threads);
+    // Kürzen schiebt Positionen nur nach hinten: alles vor der aktuellen
+    // VCF-Position ist endgültig und kann sortiert geschrieben werden.
+    let mut puffer: Vec<Zeile> = Vec::new();
+    let mut chrom = String::new();
+    let mut n = 0u64;
+    let leeren = |s: &mut Schreiber<_>, puffer: &mut Vec<Zeile>, chrom: &str, bis: u32| -> std::io::Result<u64> {
+        puffer.sort_by_key(|z| z.pos);
+        let k = puffer.partition_point(|z| z.pos < bis);
+        let mut m = 0;
+        for z in puffer.drain(..k) {
+            s.add(chrom, z)?;
+            m += 1;
+        }
+        Ok(m)
+    };
+    let mut line = Vec::new();
+    while r.read_line(&mut line)? {
+        let t: Vec<&[u8]> = line.splitn(6, |&c| c == b'\t').collect();
+        if t.len() < 5 {
+            continue;
+        }
+        let Some(c) = refseq_chrom(t[0]) else { continue };
+        let Some(pos) = std::str::from_utf8(t[1]).ok().and_then(|p| p.parse::<u32>().ok()) else { continue };
+        if c != chrom {
+            n += leeren(&mut s, &mut puffer, &chrom, u32::MAX)?;
+            chrom = c;
+        } else if puffer.len() > 4096 {
+            n += leeren(&mut s, &mut puffer, &chrom, pos)?;
+        }
+        let rs: Vec<u8> = t[2].split(|&c| c == b';').map(|x| x.strip_prefix(b"rs").unwrap_or(x)).collect::<Vec<_>>().join(&b';');
+        let rf = t[3].to_ascii_uppercase();
+        for a in t[4].split(|&c| c == b',') {
+            if a == b"." || a.is_empty() {
+                continue;
+            }
+            let (p, rr, aa) = anno_wgs::paket::minimal(pos, &rf, &a.to_ascii_uppercase());
+            puffer.push(Zeile { pos: p, r#ref: rr, alt: aa, felder: vec![rs.clone()] });
+        }
+    }
+    n += leeren(&mut s, &mut puffer, &chrom, u32::MAX)?;
+    s.finish()?;
+    std::fs::rename(&tmp, out)?;
+    Ok(n)
+}
+
 fn memchr(c: u8, s: &[u8]) -> Option<usize> {
     s.iter().position(|&b| b == c)
 }
@@ -276,6 +343,13 @@ fn main() {
                 std::process::exit(1);
             }
         },
+        Some("dbsnp") if a.len() == 4 => match dbsnp(&a[2], &a[3]) {
+            Ok(n) => eprintln!("anno-wgs-paket: {n} Allele in {}", a[3]),
+            Err(e) => {
+                eprintln!("anno-wgs-paket: Fehler: {e}");
+                std::process::exit(1);
+            }
+        },
         Some("transkripte") if a.len() == 4 => match transkripte(&a[2], &a[3]) {
             Ok((n, b)) => eprintln!("anno-wgs-paket: {b} von {n} Zeilen in {}", a[3]),
             Err(e) => {
@@ -290,6 +364,7 @@ fn main() {
             eprintln!("       anno-wgs-paket clinvar <clinvar.vcf.gz> <aus.awt>");
             eprintln!("       anno-wgs-paket clinvar-pruefen <clinvar.awt> <clinvar.vcf.gz>");
             eprintln!("       anno-wgs-paket zusammenfuegen <aus.agp> <teil.agp>...");
+            eprintln!("       anno-wgs-paket dbsnp <dbsnp.vcf.bgz|-> <aus.awt>");
             eprintln!("       anno-wgs-paket transkripte <gencode.gtf.gz> <aus.gtf.gz>");
             std::process::exit(2);
         }

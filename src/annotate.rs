@@ -28,6 +28,8 @@ pub struct Optionen {
     pub gnomad: Option<String>,
     /// ClinVar-Tabelle (AWGTAB1 aus `anno-wgs-paket clinvar`), optional.
     pub clinvar: Option<String>,
+    /// rsID-Tabelle (AWGTAB1 aus `anno-wgs-paket dbsnp`), optional.
+    pub rsid: Option<String>,
 }
 
 #[derive(Default, Debug)]
@@ -40,6 +42,8 @@ pub struct Zaehler {
     pub gnomad_treffer: u64,
     /// Allele mit Treffer in der ClinVar-Tabelle.
     pub clinvar_treffer: u64,
+    /// Allele mit rsID.
+    pub rsid_treffer: u64,
     /// HCSQ-Angaben (Codon mit mehreren Varianten auf einem Haplotyp).
     pub hcsq: u64,
 }
@@ -348,6 +352,57 @@ fn clinvar_anhaengen(tb: &mut crate::tabelle::Tabelle, line: String, z: &mut Zae
     Ok(o.join("\t"))
 }
 
+const RSID_HEADER: &str = "INFO=<ID=dbSNP,Number=A,Type=String,Description=\"dbSNP rsID of the allele (REF/ALT trimmed as in gnomAD); several joined by '&'. Missing (.) if not in dbSNP. An empty ID column is filled with these rsIDs.\">";
+
+/// Schreibt INFO/dbSNP je ALT und füllt eine leere ID-Spalte; altes dbSNP= fällt weg.
+fn rsid_anhaengen(tb: &mut crate::tabelle::Tabelle, line: String, z: &mut Zaehler) -> std::io::Result<String> {
+    let t: Vec<&str> = line.splitn(9, '\t').collect();
+    if t.len() < 8 {
+        return Ok(line);
+    }
+    let Ok(pos) = t[1].parse::<u32>() else { return Ok(line) };
+    let r = t[3].to_ascii_uppercase();
+    let mut je: Vec<String> = Vec::new();
+    let mut alle: Vec<String> = Vec::new();
+    for alt in t[4].split(',') {
+        let a = alt.to_ascii_uppercase();
+        let zs = if r.bytes().all(|c| b"ACGTN".contains(&c)) && !a.is_empty() && a.bytes().all(|c| b"ACGTN".contains(&c)) {
+            let (p, rr, aa) = crate::paket::minimal(pos, r.as_bytes(), a.as_bytes());
+            tb.suche(t[0], p, &rr, &aa)?
+        } else {
+            Vec::new()
+        };
+        let mut ids: Vec<String> = Vec::new();
+        for zl in &zs {
+            for x in zl.felder[0].split(|&c| c == b';') {
+                let id = format!("rs{}", String::from_utf8_lossy(x));
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        if !ids.is_empty() {
+            z.rsid_treffer += 1;
+        }
+        for id in &ids {
+            if !alle.contains(id) {
+                alle.push(id.clone());
+            }
+        }
+        je.push(if ids.is_empty() { ".".into() } else { ids.join("&") });
+    }
+    let mut info: Vec<String> = t[7].split(';').filter(|x| !x.is_empty() && *x != "." && !x.starts_with("dbSNP=")).map(|x| x.to_string()).collect();
+    if !alle.is_empty() {
+        info.push(format!("dbSNP={}", je.join(",")));
+    }
+    let info = if info.is_empty() { ".".to_string() } else { info.join(";") };
+    let id = if t[2] == "." && !alle.is_empty() { alle.join(";") } else { t[2].to_string() };
+    let mut o: Vec<&str> = t.clone();
+    o[2] = &id;
+    o[7] = &info;
+    Ok(o.join("\t"))
+}
+
 /// Hängt die gnomAD-Felder an eine (schon annotierte) Zeile; alte gnomAD_-Felder fallen weg.
 fn gnomad_anhaengen(pk: &mut crate::paket::Paket, line: String, z: &mut Zaehler) -> std::io::Result<String> {
     let t: Vec<&str> = line.splitn(9, '\t').collect();
@@ -525,6 +580,14 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
         }
         None => None,
     };
+    let mut rs = match &o.rsid {
+        Some(p) => {
+            header.lines.retain(|l| !(l.key == "INFO" && l.id() == Some("dbSNP")));
+            header.push_meta(RSID_HEADER)?;
+            Some(crate::tabelle::Tabelle::open(p)?)
+        }
+        None => None,
+    };
     let mut w = if o.output == "-" {
         gc_io::vcf::Writer::new(Box::new(BufWriter::with_capacity(1 << 20, std::io::stdout())), header, gc_io::vcf::OutFmt::V, 1, 6)?
     } else {
@@ -575,6 +638,10 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
                     Some(tb) => clinvar_anhaengen(tb, l, z)?,
                     None => l,
                 };
+                let l = match rs.as_mut() {
+                    Some(rs) => rsid_anhaengen(rs, l, z)?,
+                    None => l,
+                };
                 w.write_line(l.as_bytes())?;
             }
         }
@@ -609,8 +676,8 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
 }
 
 fn run_text(o: &Optionen) -> std::io::Result<Zaehler> {
-    if o.gnomad.is_some() || o.clinvar.is_some() {
-        return Err(std::io::Error::other("--gnomad und --clinvar brauchen die Ein- und Ausgabe über gc-io (ANNO_GCIO=0 ist gesetzt)"));
+    if o.gnomad.is_some() || o.clinvar.is_some() || o.rsid.is_some() {
+        return Err(std::io::Error::other("--gnomad, --clinvar und --rsid brauchen die Ein- und Ausgabe über gc-io (ANNO_GCIO=0 ist gesetzt)"));
     }
     let mut fa = Fasta::open(Path::new(&o.fasta))?;
     // Alle Transkripte einmal lesen, je Chromosom erst bei Bedarf bauen.

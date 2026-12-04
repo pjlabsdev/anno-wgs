@@ -98,12 +98,21 @@ pub struct Schreiber<W: Write> {
     pub bloecke: Vec<BlockInfo>,
     chrom: String,
     puffer: Vec<Zeile>,
+    /// Volle Blöcke, die gemeinsam (gleichzeitig) gepackt werden; die Datei ist
+    /// bei jeder Thread-Zahl dieselbe.
+    warte: Vec<(String, Vec<Zeile>)>,
+    threads: usize,
 }
 
 impl<W: Write> Schreiber<W> {
+    /// Blöcke auf so vielen Threads packen (LZMA2 Stufe 9 ist der teure Schritt).
+    pub fn mit_threads(mut self, t: usize) -> Self {
+        self.threads = t.max(1);
+        self
+    }
     pub fn new(mut w: W, felder: &[&str]) -> io::Result<Self> {
         w.write_all(MAGIC)?;
-        Ok(Schreiber { w, pos: 8, felder: felder.iter().map(|s| s.to_string()).collect(), bloecke: Vec::new(), chrom: String::new(), puffer: Vec::new() })
+        Ok(Schreiber { w, pos: 8, felder: felder.iter().map(|s| s.to_string()).collect(), bloecke: Vec::new(), chrom: String::new(), puffer: Vec::new(), warte: Vec::new(), threads: 1 })
     }
     pub fn add(&mut self, chrom: &str, z: Zeile) -> io::Result<()> {
         if chrom != self.chrom {
@@ -114,6 +123,10 @@ impl<W: Write> Schreiber<W> {
             self.chrom = chrom.to_string();
         } else if let Some(l) = self.puffer.last() {
             if z.pos < l.pos {
+                return Err(fehler("Tabelle: Eingabe nicht nach Position sortiert"));
+            }
+        } else if let Some((c, w)) = self.warte.last() {
+            if c == chrom && z.pos < w.last().map_or(0, |x| x.pos) {
                 return Err(fehler("Tabelle: Eingabe nicht nach Position sortiert"));
             }
         } else if let Some(b) = self.bloecke.last() {
@@ -128,25 +141,32 @@ impl<W: Write> Schreiber<W> {
         Ok(())
     }
     fn leeren(&mut self) -> io::Result<()> {
-        if self.puffer.is_empty() {
-            return Ok(());
+        if !self.puffer.is_empty() {
+            self.warte.push((self.chrom.clone(), std::mem::take(&mut self.puffer)));
         }
-        let b = block_kodieren(&self.puffer, self.felder.len())?;
-        self.w.write_all(&b)?;
-        self.bloecke.push(BlockInfo {
-            chrom: self.chrom.clone(),
-            erste: self.puffer[0].pos,
-            letzte: self.puffer.last().unwrap().pos,
-            n: self.puffer.len() as u32,
-            beginn: self.pos,
-            laenge: b.len() as u64,
+        if self.warte.len() >= self.threads {
+            self.schreiben()?;
+        }
+        Ok(())
+    }
+    fn schreiben(&mut self) -> io::Result<()> {
+        let nf = self.felder.len();
+        let warte = std::mem::take(&mut self.warte);
+        let gepackt: Vec<io::Result<Vec<u8>>> = std::thread::scope(|sc| {
+            let h: Vec<_> = warte.iter().map(|(_, zs)| sc.spawn(move || block_kodieren(zs, nf))).collect();
+            h.into_iter().map(|x| x.join().unwrap()).collect()
         });
-        self.pos += b.len() as u64;
-        self.puffer.clear();
+        for ((chrom, zs), b) in warte.into_iter().zip(gepackt) {
+            let b = b?;
+            self.w.write_all(&b)?;
+            self.bloecke.push(BlockInfo { chrom, erste: zs[0].pos, letzte: zs.last().unwrap().pos, n: zs.len() as u32, beginn: self.pos, laenge: b.len() as u64 });
+            self.pos += b.len() as u64;
+        }
         Ok(())
     }
     pub fn finish(mut self) -> io::Result<W> {
         self.leeren()?;
+        self.schreiben()?;
         let mut v = Vec::new();
         vput(&mut v, self.felder.len() as u64);
         for f in &self.felder {
@@ -329,6 +349,13 @@ mod tests {
         }
         s.add("chr2", Zeile { pos: 5, r#ref: b"T".to_vec(), alt: b"A".to_vec(), felder: vec![b"1".to_vec(), Vec::new()] }).unwrap();
         let b = s.finish().unwrap();
+        // Gleichzeitig gepackt: dieselbe Datei.
+        let mut s4 = Schreiber::new(Vec::new(), &["ID", "INFO"]).unwrap().mit_threads(4);
+        for z in &soll {
+            s4.add("chr1", z.clone()).unwrap();
+        }
+        s4.add("chr2", Zeile { pos: 5, r#ref: b"T".to_vec(), alt: b"A".to_vec(), felder: vec![b"1".to_vec(), Vec::new()] }).unwrap();
+        assert_eq!(s4.finish().unwrap(), b);
         let p = std::env::temp_dir().join(format!("awgtab_{}.awt", std::process::id()));
         std::fs::write(&p, &b).unwrap();
         let mut t = Tabelle::open(p.to_str().unwrap()).unwrap();

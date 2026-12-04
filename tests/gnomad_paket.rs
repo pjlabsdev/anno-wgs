@@ -122,6 +122,7 @@ fn annotate_fragt_paket_ab() {
         threads: 2,
         gnomad: Some(pak.to_string_lossy().into_owned()),
         clinvar: None,
+        rsid: None,
     };
     let z = run(&o).unwrap();
     assert_eq!(z.gnomad_treffer as usize, snv.len() + 3);

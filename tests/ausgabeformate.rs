@@ -68,7 +68,7 @@ fn vcf_vcfgz_bcf_gleich() {
     let mut ergebnisse = Vec::new();
     for name in ["aus.vcf", "aus.vcf.gz", "aus.bcf"] {
         let out = dir.join(name).to_string_lossy().into_owned();
-        let o = Optionen { gtf: "tests/data/gencode39_ausschnitt.gtf.gz".into(), fasta: fa.clone(), input: vcf.clone(), output: out.clone(), regeln: Regeln::V116, threads: 2, gnomad: None, clinvar: None };
+        let o = Optionen { gtf: "tests/data/gencode39_ausschnitt.gtf.gz".into(), fasta: fa.clone(), input: vcf.clone(), output: out.clone(), regeln: Regeln::V116, threads: 2, gnomad: None, clinvar: None, rsid: None };
         let z = run(&o).unwrap();
         assert!(z.allele > 300, "zu wenige Allele: {}", z.allele);
         ergebnisse.push(lesen(&out));
@@ -78,7 +78,7 @@ fn vcf_vcfgz_bcf_gleich() {
     assert_eq!(ergebnisse[0], ergebnisse[2], "BCF anders als VCF");
     // Nochmal annotieren: CSQ wird ersetzt, nicht verdoppelt.
     let zweimal = dir.join("zweimal.vcf").to_string_lossy().into_owned();
-    let o = Optionen { gtf: "tests/data/gencode39_ausschnitt.gtf.gz".into(), fasta: fa.clone(), input: dir.join("aus.vcf").to_string_lossy().into_owned(), output: zweimal.clone(), regeln: Regeln::V116, threads: 2, gnomad: None, clinvar: None };
+    let o = Optionen { gtf: "tests/data/gencode39_ausschnitt.gtf.gz".into(), fasta: fa.clone(), input: dir.join("aus.vcf").to_string_lossy().into_owned(), output: zweimal.clone(), regeln: Regeln::V116, threads: 2, gnomad: None, clinvar: None, rsid: None };
     run(&o).unwrap();
     assert_eq!(std::fs::read(dir.join("aus.vcf")).unwrap(), std::fs::read(&zweimal).unwrap(), "zweites Annotieren ändert die Datei");
     let _ = std::fs::remove_dir_all(&dir);

@@ -101,8 +101,13 @@
 - gnomAD-Blöcke werden vor dem Nachschlagen auf allen Threads entpackt (je
   2.000 Zeilen). HG002 chr21 (55.210 Zeilen, ganzes GTF): 39,3 s auf 23,6 s,
   ohne gnomAD 20,4 s; Ausgabe byte-gleich. Alter Weg mit `ANNO_VORLADEN=0`.
+- rsID-Zusatzpaket: `anno-wgs-paket dbsnp` packt dbSNP (RefSeq-Chromosomnamen,
+  je ALT eine Zeile, REF/ALT wie gnomAD gekürzt) als AWGTAB1 mit Feld RS.
+  `annotate --rsid <rsid.awt>` schreibt INFO/dbSNP (Number=A, mehrere mit `&`)
+  und füllt eine leere ID-Spalte. AWGTAB1-Blöcke werden gleichzeitig gepackt,
+  die Datei bleibt byte-gleich (dbSNP-Ausschnitt 10 Mio. Allele: 71 s auf 23 s).
 - `anno-wgs annotate --paket <ordner>`: Transkripte (`*.gtf.gz`),
-  `gnomad.agp` und `clinvar.awt` aus einem Ordner. `anno-wgs-paket transkripte`
+  `gnomad.agp`, `clinvar.awt` und `rsid.awt` aus einem Ordner. `anno-wgs-paket transkripte`
   kürzt das GENCODE-GTF auf die Zeilen, die annotate liest (v49: 93 auf 84 MB).
 - `anno-wgs-validate cds-filtern`: Mehrproben-Datei auf MANE-CDS-Positionen kürzen.
 - Prüfcode `haplotyp`: Schlüssel Position und ALT (vorher las er bei

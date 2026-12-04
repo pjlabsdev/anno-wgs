@@ -5,7 +5,7 @@ use anno_wgs::csq::Regeln;
 
 fn usage() -> ! {
     eprintln!(
-        "anno-wgs {}\n\nAufruf:\n  anno-wgs annotate --gtf <gencode.gtf.gz> --fasta <ref.fa> -i <ein.vcf[.gz]|ein.bcf> -o <aus.vcf[.gz]|aus.bcf|-> [--paket <ordner>] [--gnomad <gnomad.agp>] [--clinvar <clinvar.awt>] [--regeln 116|105] [--threads N]\n  anno-wgs --version\n\nEingabe VCF, VCF.gz oder BCF; Ausgabe nach Endung (.bcf, .vcf.gz, sonst VCF).",
+        "anno-wgs {}\n\nAufruf:\n  anno-wgs annotate --gtf <gencode.gtf.gz> --fasta <ref.fa> -i <ein.vcf[.gz]|ein.bcf> -o <aus.vcf[.gz]|aus.bcf|-> [--paket <ordner>] [--gnomad <gnomad.agp>] [--clinvar <clinvar.awt>] [--rsid <rsid.awt>] [--regeln 116|105] [--threads N]\n  anno-wgs --version\n\nEingabe VCF, VCF.gz oder BCF; Ausgabe nach Endung (.bcf, .vcf.gz, sonst VCF).",
         env!("CARGO_PKG_VERSION")
     );
     std::process::exit(2);
@@ -25,6 +25,7 @@ fn main() {
                 threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
                 gnomad: None,
                 clinvar: None,
+                rsid: None,
             };
             let mut paket: Option<String> = None;
             let mut i = 2;
@@ -44,13 +45,14 @@ fn main() {
                     }
                     "--gnomad" => o.gnomad = Some(val),
                     "--clinvar" => o.clinvar = Some(val),
+                    "--rsid" => o.rsid = Some(val),
                     "--paket" | "--pack" => paket = Some(val),
                     "--threads" => o.threads = val.parse().unwrap_or_else(|_| usage()),
                     _ => usage(),
                 }
                 i += 2;
             }
-            // Datenpaket-Ordner: Transkripte (*.gtf.gz), gnomad.agp und clinvar.awt,
+            // Datenpaket-Ordner: Transkripte (*.gtf.gz), gnomad.agp, clinvar.awt und rsid.awt,
             // soweit nicht einzeln angegeben.
             if let Some(d) = &paket {
                 let d = std::path::Path::new(d);
@@ -66,7 +68,7 @@ fn main() {
                 if o.gtf.is_empty() {
                     o.gtf = gtf.pop().unwrap_or_default();
                 }
-                for (f, ziel) in [("gnomad.agp", &mut o.gnomad), ("clinvar.awt", &mut o.clinvar)] {
+                for (f, ziel) in [("gnomad.agp", &mut o.gnomad), ("clinvar.awt", &mut o.clinvar), ("rsid.awt", &mut o.rsid)] {
                     if ziel.is_none() && d.join(f).is_file() {
                         *ziel = Some(d.join(f).to_string_lossy().into_owned());
                     }
@@ -78,13 +80,14 @@ fn main() {
             let t0 = std::time::Instant::now();
             match run(&o) {
                 Ok(z) => eprintln!(
-                    "anno-wgs: {} Zeilen, {} Allele annotiert, {} übersprungen, {} CSQ-Einträge, {} gnomAD-Treffer, {} ClinVar-Treffer, {:.1} s",
+                    "anno-wgs: {} Zeilen, {} Allele annotiert, {} übersprungen, {} CSQ-Einträge, {} gnomAD-Treffer, {} ClinVar-Treffer, {} rsIDs, {:.1} s",
                     z.zeilen,
                     z.allele,
                     z.uebersprungen,
                     z.eintraege,
                     z.gnomad_treffer,
                     z.clinvar_treffer,
+                    z.rsid_treffer,
                     t0.elapsed().as_secs_f64()
                 ),
                 Err(e) => {
