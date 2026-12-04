@@ -91,6 +91,10 @@
   (ID, CLNSIG, CLNREVSTAT, CLNDN, CLNSIGCONF, ONC, ONCREVSTAT, SCI, SCIREVSTAT),
   Number=A je ALT, Komma im Wert als `%2C`, mehrere ClinVar-Einträge eines
   Allels mit `&`. Ohne die Option ist die Ausgabe unverändert.
+- `anno-wgs-paket zusammenfuegen`: gleichzeitig gepackte Teilpakete zu einem
+  Paket (Blöcke unverändert kopiert; ein Teil allein ergibt dieselbe Datei
+  byte-gleich). `pruefen` beginnt je Chromosom an dessen erstem Block, damit
+  sich Chromosomen getrennt und gleichzeitig prüfen lassen.
 - `anno-wgs annotate --paket <ordner>`: Transkripte (`*.gtf.gz`),
   `gnomad.agp` und `clinvar.awt` aus einem Ordner. `anno-wgs-paket transkripte`
   kürzt das GENCODE-GTF auf die Zeilen, die annotate liest (v49: 93 auf 84 MB).

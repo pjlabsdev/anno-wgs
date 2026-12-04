@@ -354,21 +354,26 @@ impl<W: Write> Schreiber<W> {
     }
     pub fn finish(mut self) -> io::Result<W> {
         self.leeren()?;
-        let mut v = Vec::new();
-        vput(&mut v, self.bloecke.len() as u64);
-        for b in &self.bloecke {
-            vput(&mut v, b.chrom.len() as u64);
-            v.extend(b.chrom.as_bytes());
-            for x in [b.erste as u64, b.letzte as u64, b.n as u64, b.beginn, b.laenge] {
-                vput(&mut v, x);
-            }
-        }
-        self.w.write_all(&v)?;
-        self.w.write_all(&self.pos.to_le_bytes())?;
-        self.w.write_all(ENDE)?;
+        verzeichnis_schreiben(&mut self.w, &self.bloecke, self.pos)?;
         self.w.flush()?;
         Ok(self.w)
     }
+}
+
+/// Schreibt Verzeichnis und Schluss; `pos` ist der Beginn des Verzeichnisses.
+pub fn verzeichnis_schreiben<W: Write>(w: &mut W, bloecke: &[BlockInfo], pos: u64) -> io::Result<()> {
+    let mut v = Vec::new();
+    vput(&mut v, bloecke.len() as u64);
+    for b in bloecke {
+        vput(&mut v, b.chrom.len() as u64);
+        v.extend(b.chrom.as_bytes());
+        for x in [b.erste as u64, b.letzte as u64, b.n as u64, b.beginn, b.laenge] {
+            vput(&mut v, x);
+        }
+    }
+    w.write_all(&v)?;
+    w.write_all(&pos.to_le_bytes())?;
+    w.write_all(ENDE)
 }
 
 /// Liest ein Paket; hält den zuletzt entpackten Block, damit sortierte

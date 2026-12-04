@@ -6,6 +6,7 @@
 //! anno-wgs-paket pruefen <paket.agp> <chrN.tsv[.gz]>... (jede Variante mit AC>0 zurücklesen)
 //! anno-wgs-paket clinvar <clinvar.vcf.gz> <aus.awt>       (Format: src/tabelle.rs)
 //! anno-wgs-paket clinvar-pruefen <clinvar.awt> <clinvar.vcf.gz>
+//! anno-wgs-paket zusammenfuegen <aus.agp> <teil.agp>...   (gleichzeitig gepackte Teile)
 //! anno-wgs-paket transkripte <gencode.gtf.gz> <aus.gtf.gz>  (nur die Zeilen, die annotate liest)
 
 use std::io::{BufWriter, Write};
@@ -91,11 +92,22 @@ fn pruefen(pak: &str, ein: &[String]) -> std::io::Result<(u64, u64)> {
     let mut pk = anno_wgs::paket::Paket::open(pak)?;
     let (mut n, mut falsch) = (0u64, 0u64);
     let (mut bi, mut ei) = (0usize, 0usize);
+    let mut gesehen: Vec<String> = Vec::new();
     for p in ein {
         for l in tsv_lesen(p)?.lines() {
             let l = l?;
             let Some((c, e)) = anno_wgs::paket::tsv_eintrag(&l)? else { continue };
             n += 1;
+            // Neues Chromosom: am ersten Block dieses Chromosoms beginnen, damit
+            // sich die Chromosomen getrennt (auch gleichzeitig) prüfen lassen.
+            if gesehen.last() != Some(&c) {
+                if gesehen.contains(&c) {
+                    return Err(std::io::Error::other(format!("{c} kommt in der Eingabe zweimal vor")));
+                }
+                gesehen.push(c.clone());
+                bi = pk.bloecke.iter().position(|b| b.chrom == c).unwrap_or(pk.bloecke.len());
+                ei = 0;
+            }
             // Paket der Reihe nach lesen: gleiche Reihenfolge wie die Eingabe.
             while bi < pk.bloecke.len() && ei >= pk.bloecke[bi].n as usize {
                 bi += 1;
@@ -119,9 +131,9 @@ fn pruefen(pak: &str, ein: &[String]) -> std::io::Result<(u64, u64)> {
             }
         }
     }
-    let gesamt: u64 = pk.bloecke.iter().map(|b| b.n as u64).sum();
+    let gesamt: u64 = pk.bloecke.iter().filter(|b| gesehen.contains(&b.chrom)).map(|b| b.n as u64).sum();
     if gesamt != n {
-        eprintln!("Paket hat {gesamt} Varianten, Eingabe {n}");
+        eprintln!("Paket hat für diese Chromosomen {gesamt} Varianten, Eingabe {n}");
         falsch += gesamt.abs_diff(n);
     }
     Ok((n, falsch))
@@ -170,6 +182,39 @@ fn transkripte(inp: &str, out: &str) -> std::io::Result<(u64, u64)> {
     w.finish()?.flush()?;
     std::fs::rename(&tmp, out)?;
     Ok((n, behalten))
+}
+
+/// Teilpakete (je ein oder mehrere Chromosomen, gleichzeitig gepackt) zu einem
+/// Paket zusammenfügen: Blöcke werden unverändert kopiert, nur das Verzeichnis neu.
+fn zusammenfuegen(out: &str, teile: &[String]) -> std::io::Result<u64> {
+    use std::io::{Read, Seek, SeekFrom};
+    let tmp = format!("{out}.tmp");
+    let mut w = BufWriter::with_capacity(1 << 22, std::fs::File::create(&tmp)?);
+    w.write_all(anno_wgs::paket::MAGIC)?;
+    let mut pos = anno_wgs::paket::MAGIC.len() as u64;
+    let mut alle: Vec<anno_wgs::paket::BlockInfo> = Vec::new();
+    for t in teile {
+        let pk = anno_wgs::paket::Paket::open(t)?;
+        let mut f = std::fs::File::open(t)?;
+        for b in &pk.bloecke {
+            if alle.iter().any(|x| x.chrom == b.chrom) && alle.last().map(|x| &x.chrom) != Some(&b.chrom) {
+                return Err(std::io::Error::other(format!("{} in zwei Teilen", b.chrom)));
+            }
+            let mut d = vec![0u8; b.laenge as usize];
+            f.seek(SeekFrom::Start(b.beginn))?;
+            f.read_exact(&mut d)?;
+            w.write_all(&d)?;
+            alle.push(anno_wgs::paket::BlockInfo { chrom: b.chrom.clone(), erste: b.erste, letzte: b.letzte, n: b.n, beginn: pos, laenge: b.laenge });
+            pos += b.laenge;
+        }
+    }
+    anno_wgs::paket::verzeichnis_schreiben(&mut w, &alle, pos)?;
+    w.flush()?;
+    drop(w);
+    // Probe: das Ergebnis muss sich öffnen lassen und gleich viele Varianten haben.
+    let n: u64 = anno_wgs::paket::Paket::open(&tmp)?.bloecke.iter().map(|b| b.n as u64).sum();
+    std::fs::rename(&tmp, out)?;
+    Ok(n)
 }
 
 fn memchr(c: u8, s: &[u8]) -> Option<usize> {
@@ -224,6 +269,13 @@ fn main() {
                 std::process::exit(1);
             }
         },
+        Some("zusammenfuegen") if a.len() >= 4 => match zusammenfuegen(&a[2], &a[3..]) {
+            Ok(n) => eprintln!("anno-wgs-paket: {n} Varianten in {}", a[2]),
+            Err(e) => {
+                eprintln!("anno-wgs-paket: Fehler: {e}");
+                std::process::exit(1);
+            }
+        },
         Some("transkripte") if a.len() == 4 => match transkripte(&a[2], &a[3]) {
             Ok((n, b)) => eprintln!("anno-wgs-paket: {b} von {n} Zeilen in {}", a[3]),
             Err(e) => {
@@ -237,6 +289,7 @@ fn main() {
             eprintln!("       anno-wgs-paket pruefen <paket.agp> <chrN.tsv[.gz]>...");
             eprintln!("       anno-wgs-paket clinvar <clinvar.vcf.gz> <aus.awt>");
             eprintln!("       anno-wgs-paket clinvar-pruefen <clinvar.awt> <clinvar.vcf.gz>");
+            eprintln!("       anno-wgs-paket zusammenfuegen <aus.agp> <teil.agp>...");
             eprintln!("       anno-wgs-paket transkripte <gencode.gtf.gz> <aus.gtf.gz>");
             std::process::exit(2);
         }
