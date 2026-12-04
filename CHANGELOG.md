@@ -57,8 +57,9 @@
   Einfügungen; unsere Angabe (`ins`) beschreibt dieselbe Variante.
 - `anno-wgs-validate namen`: HGVSc/HGVSp gegen die ClinVar-Namen auf dem
   MANE-Transkript (RefSeq über MANE 0.95 auf Ensembl abgebildet). chr21,
-  40.013 Namen: anno-wgs und VEP 116.3 gleich, HGVSc 99,854 %, HGVSp 99,189 %;
-  die Reste sind ClinVar-Schreibweisen und RefSeq-Transkriptunterschiede
+  40.013 Namen: anno-wgs und VEP 116.3 gleich, HGVSc 99,420 % (174 der 232
+  Reste: ClinVar-Wiederholungsschreibweise), HGVSp 99,189 %; die Reste sind
+  ClinVar-Schreibweisen und RefSeq-Transkriptunterschiede
   (`validation/results/clinvar_namen`).
 - Datenpaket gnomAD (Format AWGPAK1, `src/paket.rs`): gnomAD joint v4.1 exakt,
   nur Varianten mit AC>0, Spalten einzeln mit LZMA2 (reines Rust, lzma-rust2

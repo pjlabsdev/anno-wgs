@@ -418,10 +418,10 @@ fn run_namen(a: &[String]) {
         let wp = teil(f.get(11).copied().unwrap_or(""));
         // ClinVar schreibt Wiederholungen als c.699ATC[1]; VEP und wir nach HGVS als
         // del/dup mit 3'-Verschiebung. Gleiche Bedeutung ist so nicht prüfbar: eigene Klasse.
-        if c.contains('[') {
-            c_wdh += 1;
-        } else if &wc == c {
+        if &wc == c {
             c_gleich += 1;
+        } else if c.contains('[') && !wc.contains('[') {
+            c_wdh += 1;
         } else {
             let _ = writeln!(out, "HGVSc\t{}\t{}\t{}\t{}\t{}\t{}", t[1], t[3], t[4], nm, c, wc);
         }
@@ -438,9 +438,9 @@ fn run_namen(a: &[String]) {
         }
     }
     let m = n - ohne_mane - ohne_tx;
-    let mc = m - c_wdh;
+    let mc = m;
     println!("ClinVar-Namen {n}, ohne MANE-Paar {ohne_mane}, ENST-Version fehlt im VCF {ohne_tx}, verglichen {m}");
-    println!("HGVSc: Wiederholungsschreibweise (nicht vergleichbar) {c_wdh}; gleich {c_gleich} von {mc} ({:.3} %), ungleich {}", 100.0 * c_gleich as f64 / mc.max(1) as f64, mc - c_gleich);
+    println!("HGVSc: gleich {c_gleich} von {mc} ({:.3} %), ungleich {} (davon ClinVar mit Wiederholungsschreibweise, wir del/dup: {c_wdh})", 100.0 * c_gleich as f64 / mc.max(1) as f64, mc - c_gleich);
     println!(
         "HGVSp: gleich {} von {p_n} ({:.3} %; davon ClinVar-Kurzform fs {p_kurz}), ungleich {}",
         p_gleich + p_kurz,

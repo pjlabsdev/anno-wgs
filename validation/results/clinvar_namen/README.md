@@ -10,8 +10,8 @@
 | | anno-wgs | VEP 116.3 |
 |---|---|---|
 | ClinVar-Namen mit MANE-Paar | 40.013 | 40.013 |
-| HGVSc gleich | 39.781 von 39.839 (99,854 %) | 39.781 von 39.839 (99,854 %) |
-| HGVSc in ClinVar-Wiederholungsschreibweise `c.699ATC[1]` (nicht vergleichbar) | 174 | 174 |
+| HGVSc gleich | 39.781 von 40.013 (99,420 %) | 39.781 von 40.013 (99,420 %) |
+| davon ungleich, weil ClinVar `c.699ATC[1]` schreibt und wir `del`/`dup` | 174 | 174 |
 | HGVSp gleich | 30.688 von 30.939 (99,189 %) | 30.688 von 30.939 (99,189 %) |
 | davon ClinVar-Kurzform `p.Ile179fs` | 1.310 | 1.310 |
 
@@ -29,6 +29,11 @@ nicht Fehler eines der beiden Programme:
 - HGVSp 251: `p.Met1Val` statt `p.Met1?` (47; HGVS empfiehlt `p.Met1?`),
   Stopp-Verlust ohne `ext` (ClinVar), `insTer` statt `Ter`, Wiederholungen
   `p.224EQS[1]`, dazu der versetzte RefSeq-Transkript.
+
+Versuch Wiederholungsschreibweise auch in HGVSc (wie unser HGVSg): verworfen.
+Die eingereichten ClinVar-Namen sind darin nicht einheitlich (gleicher Trakt
+aus zwei Kopien einmal `del`, einmal `[1]`; Phase der Einheit vom 5'-Ende),
+die Übereinstimmung fiel von 99,420 % auf 99,353 %.
 
 Folgerung: ClinVar-Namen trennen anno-wgs nicht von VEP. Der Unterschied
 liegt in HGVSg (`../clinvar_hgvsg`: 17 gegen 396 Abweichungen).
