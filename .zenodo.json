@@ -1,0 +1,10 @@
+{
+  "title": "anno-wgs",
+  "description": "Varianten-Annotation: Folgen auf Transkripte, dbSNP, ClinVar und gnomAD-Häufigkeiten, lokal ohne Netz.",
+  "version": "0.1.0",
+  "license": "MIT",
+  "upload_type": "software",
+  "creators": [
+    {"name": "Jungwirth, Peter", "affiliation": "PJ Labs", "orcid": "0009-0001-3351-1179"}
+  ]
+}

@@ -1,0 +1,10 @@
+[package]
+name = "anno-wgs"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Varianten-Annotation: Folgen auf Transkripte, dbSNP, ClinVar und gnomAD-Häufigkeiten, lokal ohne Netz."
+repository = "https://github.com/pjlabsdev/anno-wgs"
+authors = ["Peter Jungwirth <info@pjlabs.dev>"]
+
+[dependencies]
