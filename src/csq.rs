@@ -224,6 +224,13 @@ pub struct Ctx<'a> {
     pub(crate) hgvs_cds_sh: Option<(Option<i64>, Option<i64>)>,
 }
 
+/// Schalter `ANNO_SEQEDITS=0`: Referenzpeptid ohne SeqEdits der Translation
+/// (Selenocystein, initial_met), Stand vor dem Prüfsatz chr22.
+pub(crate) fn schalter_seqedits() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_SEQEDITS").map(|x| x != "0").unwrap_or(true))
+}
+
 pub(crate) fn is_unambiguous(s: &[u8]) -> bool {
     s.iter().all(|c| matches!(c, b'A' | b'C' | b'G' | b'T' | b'U' | b'-'))
 }
@@ -469,6 +476,50 @@ impl<'a> Ctx<'a> {
         let (c, p) = codon_pep(self.tx, vf_seq, &al.feature_seq, (self.tl_start, self.tl_end), (self.cds_start, self.cds_end));
         al.codon = c;
         al.peptide = p;
+        if al.is_ref {
+            self.seq_edits(self.tl_start, self.tl_end, &mut al.peptide);
+        }
+    }
+
+    /// SeqEdits der Translation auf das Referenzpeptid anwenden wie `peptide`
+    /// in VEP (der Cache kennt sie): Selenocystein `U` an jeder Sec-Position,
+    /// `M` an Position 1 bei non_ATG_start (initial_met). Gefunden am Prüfsatz
+    /// chr22 (TXNRD2, CTG-/GTG-/ACG-Starts).
+    pub(crate) fn seq_edits(&self, tl_start: Option<i64>, tl_end: Option<i64>, peptide: &mut Option<Vec<u8>>) {
+        if (self.tx.seleno.is_empty() && !self.tx.non_atg_start) || !schalter_seqedits() {
+            return;
+        }
+        let (mut ts, mut te) = match (tl_start, tl_end) {
+            (Some(a), Some(b)) => (a, b),
+            _ => return,
+        };
+        if ts > te {
+            std::mem::swap(&mut ts, &mut te);
+        }
+        let pep = match peptide.as_mut() {
+            Some(p) => p,
+            None => return,
+        };
+        let mut hit = false;
+        let edits = self.tx.seleno.iter().map(|&p| (p, b'U')).chain(self.tx.non_atg_start.then_some((1i64, b'M')));
+        for (se, aa) in edits {
+            if se < ts || se > te {
+                continue;
+            }
+            if !hit && pep.as_slice() == b"-" {
+                pep.clear();
+            }
+            hit = true;
+            let i = (se - ts) as usize;
+            if i < pep.len() {
+                pep[i] = aa;
+            } else if i == pep.len() {
+                pep.push(aa);
+            }
+        }
+        if hit && pep.is_empty() {
+            pep.extend_from_slice(b"-");
+        }
     }
 
     // ------------------------------------------------------------------

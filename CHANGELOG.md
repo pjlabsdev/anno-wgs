@@ -3,3 +3,32 @@
 ## Unreleased
 
 - Grundgerüst: Rust-Crate, CI für macOS, Linux und Windows, Lizenz, Zitierangaben.
+- Folgen je Transkript nach den Regeln von Ensembl VEP 105 (`Regeln::V105`) und
+  VEP 116 (`Regeln::V116`, Vorgabe): alle SO-Begriffe für kurze Varianten,
+  EXON/INTRON, cDNA-/CDS-/Proteinposition, Aminosäuren, Codons, DISTANCE.
+- HGVSc und HGVSp mit 3'-Verschiebung wie VEP, HGVSg nach HGVS-Empfehlung mit
+  Wiederholungsschreibweise (`g.123CT[3]`), abschaltbar mit `ANNO_HGVSG_REPEAT=0`.
+- `anno-wgs annotate`: VCF rein, VCF mit `INFO/CSQ` im VEP-Format raus
+  (27 Felder, die ersten 22 wie VEP `--fields`), mehrere Threads.
+- `anno-wgs-validate` mit den Modi `vep` (gnomAD-CSQ), `vcf` (VEP-VCF),
+  `vergleich` (zwei annotierte VCFs) und `clinvar` (CLNHGVS, MC).
+- Abgleich gegen VEP 105 (gnomAD 4.1 Exome, GENCODE 39):
+  - chr21 (Entwicklung): 2.188.842 Varianten, 17.865.009 Paare aus Variante und
+    Transkript. Alle Felder 100 % gleich außer Consequence 99,9984 %: die 285
+    Abweichungen sind reife miRNA, deren Koordinaten im GENCODE-GTF fehlen.
+  - chr22 (Prüfsatz): 4.845.199 Varianten, 42.428.905 Paare. Alle Felder 100 %
+    außer Consequence 99,9968 % (1.339, alle reife miRNA).
+- Funde am Prüfsatz chr22, behoben, abschaltbar mit `ANNO_SEQEDITS=0` (vorher
+  zusammen 81 Folgen-, 97 Aminosäure- und 69 HGVSp-Abweichungen in 21 Transkripten):
+  - Selenocystein: Das Referenzpeptid trägt `U` an Sec-Positionen wie die
+    SeqEdits im VEP-Cache (TXNRD2, SELENOO), auch an verschobenen Stellen für HGVSp.
+  - Nicht-ATG-Start (GENCODE-Tag `non_ATG_start`): Met an Position 1 wie die
+    SeqEdit `initial_met`.
+  - `cds_start_NF` mit CTG/TTG an Codon 1: keine Umdeutung zu Met.
+- ClinVar 2025-05-04, chr21: HGVSg 40.870 von 40.887 gleich (99,958 %). Die 17
+  übrigen sind zusammengesetzte Wiederholungsangaben von ClinVar bei langen
+  Einfügungen; unsere Angabe (`ins`) beschreibt dieselbe Variante.
+- Tempo (Cloud, 2 Threads, unter Last): chr21 mit 2.188.842 Varianten in 59 s.
+  VEP 116.3 braucht dafür mit 4 Prozessen rund eine Stunde.
+- Regressionstests auf einem freien Ausschnitt von chr21 (GRCh38, GENCODE 39,
+  gnomAD/VEP 105 als Sollwerte, ClinVar-HGVSg).

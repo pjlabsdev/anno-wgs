@@ -40,6 +40,8 @@ pub struct Tx {
     pub ccds: String,
     pub cds_start_nf: bool,
     pub cds_end_nf: bool,
+    /// GENCODE-Tag non_ATG_start: Ensembl führt dafür die SeqEdit initial_met (Met an Position 1).
+    pub non_atg_start: bool,
     pub seleno: Vec<i64>,
     pub table: u8,
     pub spliced: Vec<u8>,
@@ -464,6 +466,7 @@ impl RawTxPub {
             tsl: r.attrs.get("transcript_support_level").cloned().unwrap_or_default(),
             ccds: r.ccds.clone(),
             cds_start_nf: has("cds_start_NF"),
+            non_atg_start: has("non_ATG_start"),
             cds_end_nf: has("cds_end_NF"),
             seleno: Vec::new(),
             table: if r.chrom == "chrM" || r.chrom == "MT" { 2 } else { 1 },
@@ -535,7 +538,14 @@ pub fn ensembl_translate(tx: &Tx) -> Vec<u8> {
     if table.is_stop(last) {
         p.pop();
     }
-    if !p.is_empty() && p[0] != b'M' && table.is_start(&m[..3]) {
+    // Alternativer Startcodon wird zu Met, aber nicht bei cds_start_NF: dort
+    // steht im VEP-Cache die echte Aminosäure (Prüfsatz chr22, 14 Transkripte
+    // mit CTG/TTG an Codon 1: alle NF zeigen L, alle non_ATG_start zeigen M).
+    let nf_echt = tx.cds_start_nf && crate::csq::schalter_seqedits();
+    if !p.is_empty() && p[0] != b'M' && table.is_start(&m[..3]) && !nf_echt {
+        p[0] = b'M';
+    }
+    if tx.non_atg_start && !p.is_empty() && crate::csq::schalter_seqedits() {
         p[0] = b'M';
     }
     for &pos in &tx.seleno {

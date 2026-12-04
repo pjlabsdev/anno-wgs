@@ -482,7 +482,10 @@ impl<'a> Ctx<'a> {
             // Fällen die verschobenen (Zwischenspeicher aus _get_alternate_cds).
             let (ref_vf, ref_cds) = if v.a.is_empty() { (sh.as_ref().unwrap().seq.clone(), cds_sh) } else { (v.r.clone(), cds_sh) };
             let ref_fs = if tx.strand < 0 { revcomp(&ref_vf) } else { ref_vf.clone() };
-            let (_, rp) = codon_pep(tx, &ref_vf, &ref_fs, (Some(ts), Some(te)), ref_cds);
+            let (_, mut rp) = codon_pep(tx, &ref_vf, &ref_fs, (Some(ts), Some(te)), ref_cds);
+            // Das Referenzpeptid bekommt auch hier die SeqEdits (VEP `peptide`
+            // für is_reference, an den verschobenen Proteinkoordinaten).
+            self.seq_edits(Some(ts), Some(te), &mut rp);
             ref_pep = rp;
         } else {
             alt_pep = self.alt.peptide.clone();
