@@ -25,6 +25,9 @@
   - Nicht-ATG-Start (GENCODE-Tag `non_ATG_start`): Met an Position 1 wie die
     SeqEdit `initial_met`.
   - `cds_start_NF` mit CTG/TTG an Codon 1: keine Umdeutung zu Met.
+- Ungesehen (eingefrorene Version f68331f, einmal gemessen): chr13 24.200.188
+  Paare, chr17 115.179.000 Paare. Alle Felder 100 % außer Consequence
+  (657 und 3.877, alle reife miRNA).
 - ClinVar 2025-05-04, chr21: HGVSg 40.870 von 40.887 gleich (99,958 %). Die 17
   übrigen sind zusammengesetzte Wiederholungsangaben von ClinVar bei langen
   Einfügungen; unsere Angabe (`ins`) beschreibt dieselbe Variante.

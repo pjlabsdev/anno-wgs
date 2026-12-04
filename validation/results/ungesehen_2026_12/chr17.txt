@@ -1,0 +1,15 @@
+14168 Transkripte geladen in 3.1 s
+Varianten 10744750, Paare Variante x Transkript 115179000, nur VEP 99742659, nur anno-wgs 0
+  Transkript fehlt im GTF: 99742659
+Consequence        gleich 115175123  ungleich    3877  (99.9966 %)
+EXON               gleich 115179000  ungleich       0  (100.0000 %)
+INTRON             gleich 115179000  ungleich       0  (100.0000 %)
+cDNA_position      gleich 115179000  ungleich       0  (100.0000 %)
+CDS_position       gleich 115179000  ungleich       0  (100.0000 %)
+Protein_position   gleich 115179000  ungleich       0  (100.0000 %)
+Amino_acids        gleich 115179000  ungleich       0  (100.0000 %)
+Codons             gleich 115179000  ungleich       0  (100.0000 %)
+DISTANCE           gleich 115179000  ungleich       0  (100.0000 %)
+HGVSc              gleich 115179000  ungleich       0  (100.0000 %)
+HGVSp              gleich 115179000  ungleich       0  (100.0000 %)
+Laufzeit 558.0 s
