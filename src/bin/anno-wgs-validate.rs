@@ -93,7 +93,7 @@ fn run_clinvar(a: &[String]) {
     let t0 = std::time::Instant::now();
     let mut fa = Fasta::open(Path::new(&a[3])).expect("FASTA");
     let seq = fa.chrom(&chrom).expect("Chromosom").to_vec();
-    let raws = read_gtf(Path::new(&a[2]), &[chrom.clone()]).expect("GTF");
+    let raws = read_gtf(Path::new(&a[2]), std::slice::from_ref(&chrom)).expect("GTF");
     let idx = Index::new(raws.into_iter().map(|r| r.build(&seq)).collect());
     let mut out: Box<dyn Write> = match a.get(7) {
         Some(p) => Box::new(BufWriter::new(File::create(p).expect("Ausgabe"))),
@@ -299,7 +299,7 @@ fn main() {
     let t0 = std::time::Instant::now();
     let mut fa = Fasta::open(Path::new(&a[3])).expect("FASTA");
     let seq = fa.chrom(&chrom).expect("Chromosom").to_vec();
-    let raws = read_gtf(Path::new(&a[2]), &[chrom.clone()]).expect("GTF");
+    let raws = read_gtf(Path::new(&a[2]), std::slice::from_ref(&chrom)).expect("GTF");
     let txs: Vec<Tx> = raws.into_iter().map(|r| r.build(&seq)).collect();
     eprintln!("{} Transkripte geladen in {:.1} s", txs.len(), t0.elapsed().as_secs_f64());
     let idx = Index::new(txs);

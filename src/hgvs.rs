@@ -204,11 +204,11 @@ fn clip(n: &mut Notation, protein: bool, v116: bool) {
             n.typ = "=".into();
             return;
         }
-        if cr == ca && cr.is_some() {
+        if let (Some(x), true) = (cr, cr == ca) {
             start += 1;
             r.remove(0);
             a.remove(0);
-            preseq.push(cr.unwrap());
+            preseq.push(x);
         } else if cr.is_none() && ca.is_none() {
             // Perl: substr("",0,1) eq substr("",0,1) -> beide leer, gleich.
             start += 1;
@@ -373,8 +373,8 @@ impl<'a> Ctx<'a> {
         }
         let same_pos = n.start == n.end;
         let (st, en): (String, String);
-        if v.r.len() == 1 && v.a.len() == 1 && self.pre.exon && self.cds_start.is_some() && self.cds_end.is_some() {
-            st = self.cds_start.unwrap().to_string();
+        if let (true, Some(cs), Some(_)) = (v.r.len() == 1 && v.a.len() == 1 && self.pre.exon, self.cds_start, self.cds_end) {
+            st = cs.to_string();
             en = st.clone();
         } else {
             st = self.cdna_position(n.start)?;
@@ -869,7 +869,7 @@ pub fn hgvsg(chrom: &[u8], acc: &str, v: &Var) -> Option<String> {
     // Wiederholungsschreibweise (HGVS, wie ClinVar): Einheit ab 2 Basen, Trakt
     // aus vollständigen Kopien, der am 3'-verschobenen Ende des Ereignisses endet.
     let repeat = |seqx: &[u8], last: i64| -> Option<(Vec<u8>, i64, i64)> {
-        let ul = (1..=seqx.len()).find(|&k| seqx.len() % k == 0 && seqx.chunks(k).all(|c| c == &seqx[..k]))?;
+        let ul = (1..=seqx.len()).find(|&k| seqx.len().is_multiple_of(k) && seqx.chunks(k).all(|c| c == &seqx[..k]))?;
         if ul < 2 || std::env::var("ANNO_HGVSG_REPEAT").map(|x| x == "0").unwrap_or(false) {
             return None;
         }

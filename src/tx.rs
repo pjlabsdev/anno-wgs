@@ -57,6 +57,10 @@ impl Tx {
         self.cdna_coding_start.is_some()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.spliced.is_empty()
+    }
+
     pub fn len(&self) -> i64 {
         self.spliced.len() as i64
     }
@@ -383,7 +387,7 @@ pub fn read_gtf(path: &Path, want: &[String]) -> std::io::Result<Vec<RawTxPub>> 
     }
     Ok(order
         .into_iter()
-        .filter_map(|id| txs.remove(&id).map(|r| RawTxPub(r)))
+        .filter_map(|id| txs.remove(&id).map(RawTxPub))
         .collect())
 }
 
@@ -505,7 +509,7 @@ impl RawTxPub {
             if let (Some(cs), Some(ce)) = (tx.cdna_coding_start, tx.cdna_coding_end) {
                 let mut t = Vec::new();
                 if tx.start_phase > 0 {
-                    t.extend(std::iter::repeat(b'N').take(tx.start_phase as usize));
+                    t.extend(std::iter::repeat_n(b'N', tx.start_phase as usize));
                 }
                 t.extend_from_slice(&tx.spliced[(cs - 1) as usize..ce as usize]);
                 tx.translateable = t;

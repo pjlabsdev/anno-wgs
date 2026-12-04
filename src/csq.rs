@@ -328,8 +328,7 @@ impl<'a> Ctx<'a> {
     fn compute_pre(&mut self) {
         let tx = self.tx;
         let v = self.v;
-        let mut p = Pre::default();
-        p.complete_overlap = v.start <= tx.start && v.end >= tx.end;
+        let mut p = Pre { complete_overlap: v.start <= tx.start && v.end >= tx.end, ..Default::default() };
         let rl = v.r.len();
         let al = v.a.len();
         p.snp = rl == al;
@@ -1292,8 +1291,7 @@ impl<'a> Ctx<'a> {
 
     /// Ausgabefelder je Transkript (OutputFactory).
     pub fn output(&mut self, chrom: Option<&[u8]>) -> TxOut {
-        let mut o = TxOut::default();
-        o.consequences = self.consequences();
+        let mut o = TxOut { consequences: self.consequences(), ..Default::default() };
         if let (true, Some(c)) = (self.pre.within_feature, chrom) {
             let sh = self.shift(c);
             o.hgvsc = self.hgvsc(c, &sh);
@@ -1479,7 +1477,7 @@ pub(crate) fn alternate_cds(tx: &Tx, seq: &[u8], cs: i64, ce: i64) -> Option<Vec
     Some(s)
 }
 
-fn num_string(nums: &mut Vec<usize>, total: usize) -> Option<String> {
+fn num_string(nums: &mut [usize], total: usize) -> Option<String> {
     if nums.is_empty() {
         return None;
     }
