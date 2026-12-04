@@ -20,7 +20,8 @@
 - Validator: `vergleich` bricht ab, wenn eine Datei mehr Zeilen hat (vorher
   schnitt `zip` still ab); `vcf` trennt mehrere ALT je Zeile und ordnet die
   CSQ-Einträge über ALLELE_NUM zu, liest auch unkomprimierte VCF und wertet „-“
-  wie der VCF-Schreiber von VEP als leer. Selbstprüfung an 300.000
+  wie der VCF-Schreiber von VEP als leer. `vep`/`vcf` werten nur Zeilen des
+  gewählten Chromosoms und zählen die übrigen. Selbstprüfung an 300.000
   chr21-Zeilen mit 100.878 mehrallelischen: alle Felder 100 %.
 - `anno-wgs-paket gnomad`: gnomAD joint v4.1 auf die Felder des Datenpakets
   kürzen (chr21: 12.719.368 Varianten).

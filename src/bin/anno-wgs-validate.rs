@@ -329,6 +329,7 @@ fn main() {
     let mut nur_wir = 0u64;
     let mut paare = 0u64;
     let mut varianten = 0u64;
+    let mut andere_chrom = 0u64;
     let mut art: BTreeMap<String, u64> = BTreeMap::new();
     for line in rdr.lines() {
         let line = line.expect("Lesen");
@@ -336,6 +337,11 @@ fn main() {
             continue;
         }
         let t0: Vec<&str> = line.split('\t').collect();
+        // Nur das gewählte Chromosom; Referenz und Transkripte sind nur dafür geladen.
+        if t0.first() != Some(&chrom.as_str()) {
+            andere_chrom += 1;
+            continue;
+        }
         // Je Allel ein Datensatz; im VCF mehrere ALT, CSQ-Einträge nach ALLELE_NUM.
         let mut recs: Vec<[String; 5]> = Vec::new();
         if vcf {
@@ -457,6 +463,9 @@ fn main() {
         }
     }
     println!("Varianten {varianten}, Paare Variante x Transkript {paare}, nur VEP {nur_vep}, nur anno-wgs {nur_wir}");
+    if andere_chrom > 0 {
+        println!("  Zeilen anderer Chromosomen übersprungen: {andere_chrom}");
+    }
     for (k, n) in art {
         println!("  {k}: {n}");
     }
