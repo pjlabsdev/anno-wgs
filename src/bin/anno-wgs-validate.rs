@@ -329,8 +329,140 @@ fn run_hgvsg_vep(a: &[String]) {
     println!("VEP HGVSg gegen ClinVar: {gleich} von {n} gleich ({:.3} %), {} ungleich, {ohne} ohne CLNHGVS", 100.0 * gleich as f64 / n.max(1) as f64, n - gleich);
 }
 
+/// HGVSc/HGVSp auf MANE-Transkripten gegen die ClinVar-Namen (`variant_summary`,
+/// Spalte Name, z. B. `NM_000059.4(BRCA2):c.68-7T>A (p.Xyz)`).
+/// NM und ENST werden über die MANE-Tabelle verbunden, nur bei gleicher Version
+/// des ENST im annotierten VCF (dann ist die Sequenz gleich). Verbunden wird über
+/// die ClinVar-VariationID (ID-Spalte des ClinVar-VCF).
+/// anno-wgs-validate namen <variant_summary.tsv.gz> <MANE.summary.txt.gz> <annotiert.vcf> [unterschiede.tsv]
+fn run_namen(a: &[String]) {
+    let gz = |p: &str| -> Box<dyn BufRead> {
+        let f = File::open(p).expect(p);
+        if p.ends_with(".gz") {
+            Box::new(BufReader::with_capacity(1 << 20, MultiGzDecoder::new(f)))
+        } else {
+            Box::new(BufReader::with_capacity(1 << 20, f))
+        }
+    };
+    // MANE: NM.v -> ENST.v
+    let mut nm2enst: HashMap<String, String> = HashMap::new();
+    let mut kopf: Vec<String> = Vec::new();
+    for l in gz(&a[3]).lines() {
+        let l = l.expect("MANE");
+        let t: Vec<&str> = l.split('\t').collect();
+        if l.starts_with('#') {
+            kopf = t.iter().map(|x| x.trim_start_matches('#').to_string()).collect();
+            continue;
+        }
+        let i = |n: &str| kopf.iter().position(|k| k == n).expect(n);
+        nm2enst.insert(t[i("RefSeq_nuc")].to_string(), t[i("Ensembl_nuc")].to_string());
+    }
+    // ClinVar-Namen je VariationID: (NM, c., p.)
+    let mut namen: HashMap<String, (String, String, String)> = HashMap::new();
+    let mut kopf: Vec<String> = Vec::new();
+    for l in gz(&a[2]).lines() {
+        let l = l.expect("variant_summary");
+        let t: Vec<&str> = l.split('\t').collect();
+        if l.starts_with('#') {
+            kopf = t.iter().map(|x| x.trim_start_matches('#').to_string()).collect();
+            continue;
+        }
+        let i = |n: &str| kopf.iter().position(|k| k == n).expect(n);
+        if t[i("Assembly")] != "GRCh38" {
+            continue;
+        }
+        let name = t[i("Name")];
+        let Some((nm, rest)) = name.split_once('(') else { continue };
+        if !nm.starts_with("NM_") {
+            continue;
+        }
+        let Some((_, hg)) = rest.split_once("):") else { continue };
+        let (c, p) = match hg.split_once(" (") {
+            Some((c, p)) => (c.to_string(), p.trim_end_matches(')').to_string()),
+            None => (hg.to_string(), String::new()),
+        };
+        if !c.starts_with("c.") {
+            continue;
+        }
+        namen.insert(t[i("VariationID")].to_string(), (nm.to_string(), c, p));
+    }
+    let mut out: Box<dyn Write> = match a.get(5) {
+        Some(p) => Box::new(BufWriter::new(File::create(p).expect("Ausgabe"))),
+        None => Box::new(std::io::sink()),
+    };
+    let (mut n, mut ohne_mane, mut ohne_tx, mut c_gleich, mut p_n, mut p_gleich) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    let (mut c_wdh, mut p_kurz) = (0u64, 0u64);
+    let teil = |x: &str| x.split_once(':').map(|y| vcf_unescape(y.1)).unwrap_or_default();
+    for l in gz(&a[4]).lines() {
+        let l = l.expect("VCF");
+        if l.starts_with('#') {
+            continue;
+        }
+        let t: Vec<&str> = l.splitn(9, '\t').collect();
+        if t.len() < 8 || t[4].contains(',') {
+            continue;
+        }
+        let Some((nm, c, p)) = namen.get(t[2]) else { continue };
+        n += 1;
+        let Some(enst) = nm2enst.get(nm) else {
+            ohne_mane += 1;
+            continue;
+        };
+        let csq = t[7].split(';').find_map(|x| x.strip_prefix("CSQ=")).unwrap_or("");
+        let e = csq.split(',').map(|e| e.split('|').collect::<Vec<_>>()).find(|f| f.get(6) == Some(&enst.as_str()));
+        let Some(f) = e else {
+            ohne_tx += 1;
+            continue;
+        };
+        let wc = teil(f.get(10).copied().unwrap_or(""));
+        let wp = teil(f.get(11).copied().unwrap_or(""));
+        // ClinVar schreibt Wiederholungen als c.699ATC[1]; VEP und wir nach HGVS als
+        // del/dup mit 3'-Verschiebung. Gleiche Bedeutung ist so nicht prüfbar: eigene Klasse.
+        if c.contains('[') {
+            c_wdh += 1;
+        } else if &wc == c {
+            c_gleich += 1;
+        } else {
+            let _ = writeln!(out, "HGVSc\t{}\t{}\t{}\t{}\t{}\t{}", t[1], t[3], t[4], nm, c, wc);
+        }
+        if !p.is_empty() {
+            p_n += 1;
+            if &wp == p {
+                p_gleich += 1;
+            } else if fs_kurz_gleich(p, &wp) {
+                // ClinVar kürzt Leserasterverschiebungen (p.Ile179fs); Anfang gleich.
+                p_kurz += 1;
+            } else {
+                let _ = writeln!(out, "HGVSp\t{}\t{}\t{}\t{}\t{}\t{}", t[1], t[3], t[4], nm, p, wp);
+            }
+        }
+    }
+    let m = n - ohne_mane - ohne_tx;
+    let mc = m - c_wdh;
+    println!("ClinVar-Namen {n}, ohne MANE-Paar {ohne_mane}, ENST-Version fehlt im VCF {ohne_tx}, verglichen {m}");
+    println!("HGVSc: Wiederholungsschreibweise (nicht vergleichbar) {c_wdh}; gleich {c_gleich} von {mc} ({:.3} %), ungleich {}", 100.0 * c_gleich as f64 / mc.max(1) as f64, mc - c_gleich);
+    println!(
+        "HGVSp: gleich {} von {p_n} ({:.3} %; davon ClinVar-Kurzform fs {p_kurz}), ungleich {}",
+        p_gleich + p_kurz,
+        100.0 * (p_gleich + p_kurz) as f64 / p_n.max(1) as f64,
+        p_n - p_gleich - p_kurz
+    );
+}
+
+/// "p.Ile179fs" (ClinVar) passt zu "p.Ile179AsnfsTer5": gleicher Anfang, dann eine
+/// Aminosäure im Dreibuchstabencode und "fs".
+fn fs_kurz_gleich(cv: &str, wir: &str) -> bool {
+    let Some(kopf) = cv.strip_suffix("fs") else { return false };
+    let Some(rest) = wir.strip_prefix(kopf) else { return false };
+    rest.len() > 5 && rest.is_char_boundary(3) && rest[..3].bytes().all(|b| b.is_ascii_alphabetic()) && rest[3..].starts_with("fs")
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
+    if a.len() >= 5 && a[1] == "namen" {
+        run_namen(&a);
+        return;
+    }
     if a.len() >= 3 && a[1] == "hgvsg-vep" {
         run_hgvsg_vep(&a);
         return;

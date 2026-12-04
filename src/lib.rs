@@ -5,5 +5,6 @@ pub mod csq;
 pub mod fasta;
 pub mod hgvs;
 pub mod index;
+pub mod paket;
 pub mod seq;
 pub mod tx;

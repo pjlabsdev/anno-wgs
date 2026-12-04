@@ -5,7 +5,7 @@ use anno_wgs::csq::Regeln;
 
 fn usage() -> ! {
     eprintln!(
-        "anno-wgs {}\n\nAufruf:\n  anno-wgs annotate --gtf <gencode.gtf.gz> --fasta <ref.fa> -i <ein.vcf[.gz]|ein.bcf> -o <aus.vcf[.gz]|aus.bcf|-> [--regeln 116|105] [--threads N]\n  anno-wgs --version\n\nEingabe VCF, VCF.gz oder BCF; Ausgabe nach Endung (.bcf, .vcf.gz, sonst VCF).",
+        "anno-wgs {}\n\nAufruf:\n  anno-wgs annotate --gtf <gencode.gtf.gz> --fasta <ref.fa> -i <ein.vcf[.gz]|ein.bcf> -o <aus.vcf[.gz]|aus.bcf|-> [--gnomad <gnomad.agp>] [--regeln 116|105] [--threads N]\n  anno-wgs --version\n\nEingabe VCF, VCF.gz oder BCF; Ausgabe nach Endung (.bcf, .vcf.gz, sonst VCF).",
         env!("CARGO_PKG_VERSION")
     );
     std::process::exit(2);
@@ -23,6 +23,7 @@ fn main() {
                 output: "-".into(),
                 regeln: Regeln::V116,
                 threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
+                gnomad: None,
             };
             let mut i = 2;
             while i < a.len() {
@@ -39,6 +40,7 @@ fn main() {
                             _ => usage(),
                         }
                     }
+                    "--gnomad" => o.gnomad = Some(val),
                     "--threads" => o.threads = val.parse().unwrap_or_else(|_| usage()),
                     _ => usage(),
                 }
@@ -50,11 +52,12 @@ fn main() {
             let t0 = std::time::Instant::now();
             match run(&o) {
                 Ok(z) => eprintln!(
-                    "anno-wgs: {} Zeilen, {} Allele annotiert, {} übersprungen, {} CSQ-Einträge, {:.1} s",
+                    "anno-wgs: {} Zeilen, {} Allele annotiert, {} übersprungen, {} CSQ-Einträge, {} gnomAD-Treffer, {:.1} s",
                     z.zeilen,
                     z.allele,
                     z.uebersprungen,
                     z.eintraege,
+                    z.gnomad_treffer,
                     t0.elapsed().as_secs_f64()
                 ),
                 Err(e) => {

@@ -2,6 +2,8 @@
 //! des Pakets kürzen (TSV), gelesen als VCF/VCF.gz/BCF über gc-io.
 //!
 //! anno-wgs-paket gnomad <joint.vcf.bgz|-> <aus.tsv>
+//! anno-wgs-paket packen <aus.agp> <chrN.tsv[.gz]>...   (Format: src/paket.rs)
+//! anno-wgs-paket pruefen <paket.agp> <chrN.tsv[.gz]>... (jede Variante mit AC>0 zurücklesen)
 
 use std::io::{BufWriter, Write};
 
@@ -52,6 +54,76 @@ fn gnomad(inp: &str, out: &str) -> std::io::Result<u64> {
     Ok(n)
 }
 
+fn tsv_lesen(p: &str) -> std::io::Result<Box<dyn std::io::BufRead>> {
+    let f = std::fs::File::open(p)?;
+    Ok(if p.ends_with(".gz") {
+        Box::new(std::io::BufReader::with_capacity(1 << 20, flate2::read::MultiGzDecoder::new(f)))
+    } else {
+        Box::new(std::io::BufReader::with_capacity(1 << 20, f))
+    })
+}
+
+fn packen(out: &str, ein: &[String]) -> std::io::Result<u64> {
+    use std::io::BufRead;
+    let tmp = format!("{out}.tmp");
+    let mut s = anno_wgs::paket::Schreiber::new(BufWriter::with_capacity(1 << 22, std::fs::File::create(&tmp)?))?;
+    let mut n = 0u64;
+    for p in ein {
+        for l in tsv_lesen(p)?.lines() {
+            if let Some((c, e)) = anno_wgs::paket::tsv_eintrag(&l?)? {
+                s.add(&c, e)?;
+                n += 1;
+            }
+        }
+        eprintln!("anno-wgs-paket: {p} gepackt, {n} Varianten bisher");
+    }
+    s.finish()?;
+    // Erst nach vollständigem Schreiben umbenennen: halbfertige Pakete gelten nie als fertig.
+    std::fs::rename(&tmp, out)?;
+    Ok(n)
+}
+
+fn pruefen(pak: &str, ein: &[String]) -> std::io::Result<(u64, u64)> {
+    use std::io::BufRead;
+    let mut pk = anno_wgs::paket::Paket::open(pak)?;
+    let (mut n, mut falsch) = (0u64, 0u64);
+    let (mut bi, mut ei) = (0usize, 0usize);
+    for p in ein {
+        for l in tsv_lesen(p)?.lines() {
+            let l = l?;
+            let Some((c, e)) = anno_wgs::paket::tsv_eintrag(&l)? else { continue };
+            n += 1;
+            // Paket der Reihe nach lesen: gleiche Reihenfolge wie die Eingabe.
+            while bi < pk.bloecke.len() && ei >= pk.bloecke[bi].n as usize {
+                bi += 1;
+                ei = 0;
+            }
+            let ok = bi < pk.bloecke.len() && pk.bloecke[bi].chrom == c && {
+                let z = &pk.block(bi)?[ei];
+                let soll = anno_wgs::paket::tsv_zeile(&c, &e);
+                let ist = anno_wgs::paket::tsv_zeile(&c, z);
+                // Gegen die Originalzeile: alle Spalten gleich außer nicht gespeicherter Gruppen-AN.
+                let orig: Vec<&str> = l.split('\t').collect();
+                let neu: Vec<&str> = ist.split('\t').collect();
+                soll == ist && orig.len() == neu.len() && orig.iter().zip(&neu).all(|(a, b)| a == b || *b == "-")
+            };
+            ei += 1;
+            if !ok {
+                falsch += 1;
+                if falsch <= 10 {
+                    eprintln!("anders: {l}");
+                }
+            }
+        }
+    }
+    let gesamt: u64 = pk.bloecke.iter().map(|b| b.n as u64).sum();
+    if gesamt != n {
+        eprintln!("Paket hat {gesamt} Varianten, Eingabe {n}");
+        falsch += gesamt.abs_diff(n);
+    }
+    Ok((n, falsch))
+}
+
 fn memchr(c: u8, s: &[u8]) -> Option<usize> {
     s.iter().position(|&b| b == c)
 }
@@ -66,8 +138,29 @@ fn main() {
                 std::process::exit(1);
             }
         },
+        Some("packen") if a.len() >= 4 => match packen(&a[2], &a[3..]) {
+            Ok(n) => eprintln!("anno-wgs-paket: {n} Varianten in {}", a[2]),
+            Err(e) => {
+                eprintln!("anno-wgs-paket: Fehler: {e}");
+                std::process::exit(1);
+            }
+        },
+        Some("pruefen") if a.len() >= 4 => match pruefen(&a[2], &a[3..]) {
+            Ok((n, f)) => {
+                println!("geprüft {n} Varianten, abweichend {f}");
+                if f > 0 {
+                    std::process::exit(1);
+                }
+            }
+            Err(e) => {
+                eprintln!("anno-wgs-paket: Fehler: {e}");
+                std::process::exit(1);
+            }
+        },
         _ => {
             eprintln!("Aufruf: anno-wgs-paket gnomad <joint.vcf.bgz|-> <aus.tsv>");
+            eprintln!("       anno-wgs-paket packen <aus.agp> <chrN.tsv[.gz]>...");
+            eprintln!("       anno-wgs-paket pruefen <paket.agp> <chrN.tsv[.gz]>...");
             std::process::exit(2);
         }
     }

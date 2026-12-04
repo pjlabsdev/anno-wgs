@@ -24,6 +24,8 @@ pub struct Optionen {
     pub output: String,
     pub regeln: Regeln,
     pub threads: usize,
+    /// Datenpaket gnomAD (AWGPAK1), optional.
+    pub gnomad: Option<String>,
 }
 
 #[derive(Default, Debug)]
@@ -32,6 +34,8 @@ pub struct Zaehler {
     pub allele: u64,
     pub uebersprungen: u64,
     pub eintraege: u64,
+    /// Allele mit Treffer im gnomAD-Paket.
+    pub gnomad_treffer: u64,
 }
 
 /// Wirkung je Folge (VEP Constants, IMPACT).
@@ -202,6 +206,117 @@ fn annotate_line(ch: &Chrom, line: &str, regeln: Regeln, z: &mut Zaehler) -> Str
     o
 }
 
+/// INFO-Felder aus dem gnomAD-Paket (Number=A, "." ohne Treffer).
+const GNOMAD_FELDER: [(&str, &str, &str); 15] = [
+    ("gnomAD_AC", "Integer", "Alternate allele count, gnomAD joint v4.1 (exomes + genomes)"),
+    ("gnomAD_AN", "Integer", "Total number of alleles, gnomAD joint v4.1"),
+    ("gnomAD_AF", "Float", "Alternate allele frequency AC/AN, gnomAD joint v4.1"),
+    ("gnomAD_nhomalt", "Integer", "Number of homozygous individuals, gnomAD joint v4.1"),
+    ("gnomAD_FAF95", "Float", "Filtering allele frequency (95% CI), fafmax_faf95_max_joint, gnomAD joint v4.1"),
+    ("gnomAD_grpmax", "String", "Genetic ancestry group with the highest AF, gnomAD joint v4.1"),
+    ("gnomAD_FILTER", "String", "FILTER of gnomAD joint v4.1 (PASS, EXOMES_FILTERED, GENOMES_FILTERED, BOTH_FILTERED)"),
+    ("gnomAD_AF_afr", "Float", "AF African/African American, gnomAD joint v4.1"),
+    ("gnomAD_AF_amr", "Float", "AF Admixed American, gnomAD joint v4.1"),
+    ("gnomAD_AF_asj", "Float", "AF Ashkenazi Jewish, gnomAD joint v4.1"),
+    ("gnomAD_AF_eas", "Float", "AF East Asian, gnomAD joint v4.1"),
+    ("gnomAD_AF_fin", "Float", "AF Finnish, gnomAD joint v4.1"),
+    ("gnomAD_AF_mid", "Float", "AF Middle Eastern, gnomAD joint v4.1"),
+    ("gnomAD_AF_nfe", "Float", "AF Non-Finnish European, gnomAD joint v4.1"),
+    ("gnomAD_AF_sas", "Float", "AF South Asian, gnomAD joint v4.1"),
+];
+
+fn gnomad_header() -> Vec<String> {
+    GNOMAD_FELDER
+        .iter()
+        .map(|(id, t, d)| format!("INFO=<ID={id},Number=A,Type={t},Description=\"{d}. Missing (.) if not in gnomAD with AC>0.\">"))
+        .collect()
+}
+
+/// AF wie gnomAD mit sechs gültigen Stellen; 0 bei AC 0.
+fn af_text(ac: u64, an: u64) -> String {
+    if ac == 0 {
+        "0".into()
+    } else if an == 0 {
+        ".".into()
+    } else {
+        crate::paket::fmt6(ac as f64 / an as f64)
+    }
+}
+
+/// Werte der gnomAD-Felder für einen Eintrag, Reihenfolge wie GNOMAD_FELDER.
+fn gnomad_werte(e: &crate::paket::Eintrag) -> [String; 15] {
+    let mut v: [String; 15] = Default::default();
+    v[0] = e.ac.to_string();
+    v[1] = e.an.to_string();
+    v[2] = af_text(e.ac, e.an);
+    v[3] = e.nhomalt.to_string();
+    v[4] = e.faf_text();
+    v[5] = e.grpmax_text().to_string();
+    v[6] = e.filter.split('|').next().unwrap_or(".").to_string();
+    for g in 0..8 {
+        v[7 + g] = af_text(e.gac[g], e.gan[g]);
+    }
+    v
+}
+
+/// Hängt die gnomAD-Felder an eine (schon annotierte) Zeile; alte gnomAD_-Felder fallen weg.
+fn gnomad_anhaengen(pk: &mut crate::paket::Paket, line: String, z: &mut Zaehler) -> std::io::Result<String> {
+    let t: Vec<&str> = line.splitn(9, '\t').collect();
+    if t.len() < 8 {
+        return Ok(line);
+    }
+    let Ok(pos) = t[1].parse::<u32>() else { return Ok(line) };
+    let r = t[3].to_ascii_uppercase();
+    let alts: Vec<&str> = t[4].split(',').collect();
+    let mut spalten: Vec<Vec<String>> = vec![Vec::with_capacity(alts.len()); GNOMAD_FELDER.len()];
+    let mut treffer = false;
+    for alt in &alts {
+        let a = alt.to_ascii_uppercase();
+        let gefunden = if r.bytes().all(|c| b"ACGTN".contains(&c)) && !a.is_empty() && a.bytes().all(|c| b"ACGTN".contains(&c)) {
+            let (p, rr, aa) = crate::paket::minimal(pos, r.as_bytes(), a.as_bytes());
+            pk.suche(t[0], p, &rr, &aa)?
+        } else {
+            None
+        };
+        match gefunden {
+            Some(e) => {
+                treffer = true;
+                z.gnomad_treffer += 1;
+                for (k, w) in gnomad_werte(&e).into_iter().enumerate() {
+                    spalten[k].push(w);
+                }
+            }
+            None => spalten.iter_mut().for_each(|s| s.push(".".into())),
+        }
+    }
+    let alt_info: Vec<&str> = t[7].split(';').filter(|x| !x.is_empty() && *x != "." && !x.starts_with("gnomAD_")).collect();
+    let mut info = alt_info.join(";");
+    if treffer {
+        for (k, (id, _, _)) in GNOMAD_FELDER.iter().enumerate() {
+            if !info.is_empty() {
+                info.push(';');
+            }
+            info.push_str(id);
+            info.push('=');
+            info.push_str(&spalten[k].join(","));
+        }
+    }
+    if info.is_empty() {
+        info.push('.');
+    }
+    if info == t[7] {
+        return Ok(line);
+    }
+    let mut o = String::with_capacity(line.len() + info.len());
+    for (k, x) in t.iter().enumerate() {
+        if k > 0 {
+            o.push('\t');
+        }
+        o.push_str(if k == 7 { &info } else { x });
+    }
+    Ok(o)
+}
+
 fn open_reader(p: &str) -> std::io::Result<Box<dyn BufRead>> {
     let f = File::open(p)?;
     Ok(if p.ends_with(".gz") || p.ends_with(".bgz") {
@@ -289,6 +404,16 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
         header.lines.retain(|l| !(l.key == "INFO" && l.id() == Some("CSQ")));
     }
     header.push_meta(&csq_header(o))?;
+    let mut pk = match &o.gnomad {
+        Some(p) => {
+            header.lines.retain(|l| !(l.key == "INFO" && l.id().is_some_and(|i| i.starts_with("gnomAD_"))));
+            for h in gnomad_header() {
+                header.push_meta(&h)?;
+            }
+            Some(crate::paket::Paket::open(p)?)
+        }
+        None => None,
+    };
     let mut w = if o.output == "-" {
         gc_io::vcf::Writer::new(Box::new(BufWriter::with_capacity(1 << 20, std::io::stdout())), header, gc_io::vcf::OutFmt::V, 1, 6)?
     } else {
@@ -298,21 +423,20 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
     let mut cur: Option<Chrom> = None;
     let mut block: Vec<String> = Vec::new();
     const BLOCK: usize = 20_000;
-    let flush = |cur: &Option<Chrom>, block: &mut Vec<String>, w: &mut gc_io::vcf::Writer, z: &mut Zaehler| -> std::io::Result<()> {
+    let mut flush = |cur: &Option<Chrom>, block: &mut Vec<String>, w: &mut gc_io::vcf::Writer, z: &mut Zaehler| -> std::io::Result<()> {
         if block.is_empty() {
             return Ok(());
         }
-        match cur {
-            Some(ch) => {
-                for l in run_block(ch, block, o.regeln, o.threads, z) {
-                    w.write_line(l.as_bytes())?;
-                }
-            }
-            None => {
-                for l in block.iter() {
-                    w.write_line(ohne_csq(l).as_bytes())?;
-                }
-            }
+        let zeilen = match cur {
+            Some(ch) => run_block(ch, block, o.regeln, o.threads, z),
+            None => block.iter().map(|l| ohne_csq(l)).collect(),
+        };
+        for l in zeilen {
+            let l = match pk.as_mut() {
+                Some(pk) => gnomad_anhaengen(pk, l, z)?,
+                None => l,
+            };
+            w.write_line(l.as_bytes())?;
         }
         block.clear();
         Ok(())
@@ -343,6 +467,9 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
 }
 
 fn run_text(o: &Optionen) -> std::io::Result<Zaehler> {
+    if o.gnomad.is_some() {
+        return Err(std::io::Error::other("--gnomad braucht die Ein- und Ausgabe über gc-io (ANNO_GCIO=0 ist gesetzt)"));
+    }
     let mut fa = Fasta::open(Path::new(&o.fasta))?;
     // Alle Transkripte einmal lesen, je Chromosom erst bei Bedarf bauen.
     let mut raw: HashMap<String, Vec<RawTxPub>> = HashMap::new();

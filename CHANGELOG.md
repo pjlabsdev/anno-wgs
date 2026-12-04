@@ -55,6 +55,21 @@
 - ClinVar 2025-05-04, chr21: HGVSg 40.870 von 40.887 gleich (99,958 %). Die 17
   übrigen sind zusammengesetzte Wiederholungsangaben von ClinVar bei langen
   Einfügungen; unsere Angabe (`ins`) beschreibt dieselbe Variante.
+- `anno-wgs-validate namen`: HGVSc/HGVSp gegen die ClinVar-Namen auf dem
+  MANE-Transkript (RefSeq über MANE 0.95 auf Ensembl abgebildet). chr21,
+  40.013 Namen: anno-wgs und VEP 116.3 gleich, HGVSc 99,854 %, HGVSp 99,189 %;
+  die Reste sind ClinVar-Schreibweisen und RefSeq-Transkriptunterschiede
+  (`validation/results/clinvar_namen`).
+- Datenpaket gnomAD (Format AWGPAK1, `src/paket.rs`): gnomAD joint v4.1 exakt,
+  nur Varianten mit AC>0, Spalten einzeln mit LZMA2 (reines Rust, lzma-rust2
+  0.26.0). chr21: 9.825.090 Varianten in 70,3 MB (7,15 Byte je Variante),
+  `anno-wgs-paket pruefen` liest jede Variante zurück, 0 Abweichungen.
+  FAF95 wird als Abstand zu einer Näherung gespeichert (gnomAD rechnet sie mit
+  einem anderen AN, nicht nachrechenbar), grpmax nachgerechnet mit Ausnahmen.
+  Gruppen-AN nur bei Gruppen-AC>0.
+- `anno-wgs annotate --gnomad <paket.agp>`: 15 INFO-Felder `gnomAD_*`
+  (Number=A) je ALT, REF/ALT vorher wie gnomAD gekürzt; alte `gnomAD_*`-Felder
+  werden ersetzt. Ohne die Option ist die Ausgabe unverändert.
 - Tempo (Cloud, 2 Threads, unter Last): chr21 mit 2.188.842 Varianten in 59 s.
   VEP 116.3 braucht dafür mit 4 Prozessen rund eine Stunde.
 - Regressionstests auf einem freien Ausschnitt von chr21 (GRCh38, GENCODE 39,
