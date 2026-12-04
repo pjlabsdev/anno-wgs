@@ -25,6 +25,10 @@
   - Nicht-ATG-Start (GENCODE-Tag `non_ATG_start`): Met an Position 1 wie die
     SeqEdit `initial_met`.
   - `cds_start_NF` mit CTG/TTG an Codon 1: keine Umdeutung zu Met.
+- Abgleich gegen VEP 116.3 (GTF-Modus, chr21, 17.867.266 Paare): alle Felder
+  außer FLAGS ≥ 99,985 % gleich; 2.747 der 2.763 Abweichungen in Consequence,
+  HGVSp und Amino_acids stimmen bei uns mit dem VEP-Cache überein, der Rest
+  hängt an der UTR-Sequenz im GTF-Modus (`validation/results/vep116_chr21`).
 - Ungesehen (eingefrorene Version f68331f, einmal gemessen): chr13 24.200.188
   Paare, chr17 115.179.000 Paare. Alle Felder 100 % außer Consequence
   (657 und 3.877, alle reife miRNA).
