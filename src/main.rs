@@ -1,15 +1,68 @@
-//! anno-wgs: Varianten-Annotation: Folgen auf Transkripte, dbSNP, ClinVar und gnomAD-Häufigkeiten, lokal ohne Netz.
-//!
-//! Grundgerüst. Die Verfahren entstehen zuerst in Genome 4 (pjlabsdev/Genome4)
-//! und werden hierher ausgegliedert, sobald sie gegen ihr Original gemessen sind.
+//! anno-wgs: Varianten-Annotation: Folgen auf Transkripte, HGVS, dbSNP, ClinVar und gnomAD-Häufigkeiten, lokal ohne Netz.
+
+use anno_wgs::annotate::{run, Optionen};
+use anno_wgs::csq::Regeln;
+
+fn usage() -> ! {
+    eprintln!(
+        "anno-wgs {}\n\nAufruf:\n  anno-wgs annotate --gtf <gencode.gtf.gz> --fasta <ref.fa> -i <ein.vcf[.gz]> -o <aus.vcf|-> [--regeln 116|105] [--threads N]\n  anno-wgs --version",
+        env!("CARGO_PKG_VERSION")
+    );
+    std::process::exit(2);
+}
 
 fn main() {
-    let arg = std::env::args().nth(1);
-    match arg.as_deref() {
+    let a: Vec<String> = std::env::args().collect();
+    match a.get(1).map(|s| s.as_str()) {
         Some("--version") | Some("-V") => println!("anno-wgs {}", env!("CARGO_PKG_VERSION")),
-        _ => {
-            println!("anno-wgs {}: Varianten-Annotation: Folgen auf Transkripte, dbSNP, ClinVar und gnomAD-Häufigkeiten, lokal ohne Netz.", env!("CARGO_PKG_VERSION"));
-            println!("Noch in Entwicklung, siehe README.");
+        Some("annotate") => {
+            let mut o = Optionen {
+                gtf: String::new(),
+                fasta: String::new(),
+                input: String::new(),
+                output: "-".into(),
+                regeln: Regeln::V116,
+                threads: std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
+            };
+            let mut i = 2;
+            while i < a.len() {
+                let val = a.get(i + 1).cloned().unwrap_or_else(|| usage());
+                match a[i].as_str() {
+                    "--gtf" => o.gtf = val,
+                    "--fasta" => o.fasta = val,
+                    "-i" | "--input" => o.input = val,
+                    "-o" | "--output" => o.output = val,
+                    "--regeln" | "--rules" => {
+                        o.regeln = match val.as_str() {
+                            "105" => Regeln::V105,
+                            "116" => Regeln::V116,
+                            _ => usage(),
+                        }
+                    }
+                    "--threads" => o.threads = val.parse().unwrap_or_else(|_| usage()),
+                    _ => usage(),
+                }
+                i += 2;
+            }
+            if o.gtf.is_empty() || o.fasta.is_empty() || o.input.is_empty() {
+                usage();
+            }
+            let t0 = std::time::Instant::now();
+            match run(&o) {
+                Ok(z) => eprintln!(
+                    "anno-wgs: {} Zeilen, {} Allele annotiert, {} übersprungen, {} CSQ-Einträge, {:.1} s",
+                    z.zeilen,
+                    z.allele,
+                    z.uebersprungen,
+                    z.eintraege,
+                    t0.elapsed().as_secs_f64()
+                ),
+                Err(e) => {
+                    eprintln!("anno-wgs: Fehler: {e}");
+                    std::process::exit(1);
+                }
+            }
         }
+        _ => usage(),
     }
 }

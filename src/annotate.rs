@@ -1,0 +1,294 @@
+//! VCF annotieren: Folgen je Transkript als INFO/CSQ im Format von VEP.
+//!
+//! Die ersten 22 CSQ-Felder entsprechen `--fields` aus validation/ (gleiche
+//! Reihenfolge wie die gnomAD-4.1-Annotation), damit die Ausgabe direkt mit
+//! VEP verglichen werden kann.
+
+use crate::csq::{rank, Ctx, Regeln, Var};
+use crate::fasta::Fasta;
+use crate::hgvs::{grch38_accession, hgvsg};
+use crate::index::Index;
+use crate::tx::{read_gtf, RawTxPub};
+use flate2::read::MultiGzDecoder;
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::path::Path;
+
+pub const CSQ_FIELDS: &str = "Allele|Consequence|IMPACT|SYMBOL|Gene|Feature_type|Feature|BIOTYPE|EXON|INTRON|HGVSc|HGVSp|cDNA_position|CDS_position|Protein_position|Amino_acids|Codons|ALLELE_NUM|DISTANCE|STRAND|FLAGS|VARIANT_CLASS|HGVSg|CANONICAL|MANE_SELECT|MANE_PLUS_CLINICAL|ENSP";
+
+pub struct Optionen {
+    pub gtf: String,
+    pub fasta: String,
+    pub input: String,
+    pub output: String,
+    pub regeln: Regeln,
+    pub threads: usize,
+}
+
+#[derive(Default, Debug)]
+pub struct Zaehler {
+    pub zeilen: u64,
+    pub allele: u64,
+    pub uebersprungen: u64,
+    pub eintraege: u64,
+}
+
+/// Wirkung je Folge (VEP Constants, IMPACT).
+pub fn impact(term: &str) -> &'static str {
+    match term {
+        "transcript_ablation" | "splice_acceptor_variant" | "splice_donor_variant" | "stop_gained" | "frameshift_variant" | "stop_lost" | "start_lost"
+        | "transcript_amplification" | "feature_elongation" | "feature_truncation" => "HIGH",
+        "inframe_insertion" | "inframe_deletion" | "missense_variant" | "protein_altering_variant" => "MODERATE",
+        "splice_donor_5th_base_variant" | "splice_region_variant" | "splice_donor_region_variant" | "splice_polypyrimidine_tract_variant"
+        | "incomplete_terminal_codon_variant" | "start_retained_variant" | "stop_retained_variant" | "synonymous_variant" => "LOW",
+        _ => "MODIFIER",
+    }
+}
+
+/// Zeichen, die VEP in VCF-Werten maskiert (`;` `=` `,` `|` Leerzeichen).
+fn esc(s: &str) -> String {
+    if !s.bytes().any(|c| matches!(c, b';' | b'=' | b',' | b'|' | b' ' | b'%')) {
+        return s.to_string();
+    }
+    let mut o = String::with_capacity(s.len() + 6);
+    for c in s.chars() {
+        match c {
+            '%' => o.push_str("%25"),
+            ';' => o.push_str("%3B"),
+            '=' => o.push_str("%3D"),
+            ',' => o.push_str("%2C"),
+            '|' => o.push_str("%7C"),
+            ' ' => o.push_str("%20"),
+            _ => o.push(c),
+        }
+    }
+    o
+}
+
+struct Chrom {
+    name: String,
+    seq: Vec<u8>,
+    idx: Index,
+}
+
+/// CSQ-Einträge für ein Allel.
+fn annotate_allele(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln, out: &mut Vec<String>) {
+    let allele = if v.a.is_empty() { "-".to_string() } else { String::from_utf8_lossy(&v.a).to_string() };
+    let class = v.class();
+    let g = grch38_accession(&ch.name).and_then(|acc| hgvsg(&ch.seq, acc, v)).unwrap_or_default();
+    let mut any = false;
+    for ti in ch.idx.near(v.start, v.end) {
+        let tx = &ch.idx.txs[ti];
+        let mut c = Ctx::new(tx, v, regeln);
+        let o = c.output(Some(&ch.seq));
+        if o.consequences == ["intergenic_variant"] {
+            continue;
+        }
+        any = true;
+        let worst = o.consequences.iter().min_by_key(|t| rank(t)).copied().unwrap_or("");
+        let mut flags = Vec::new();
+        if tx.cds_start_nf {
+            flags.push("cds_start_NF");
+        }
+        if tx.cds_end_nf {
+            flags.push("cds_end_NF");
+        }
+        let s = |x: &Option<String>| esc(x.as_deref().unwrap_or(""));
+        let f: [String; 27] = [
+            allele.clone(),
+            o.consequences.join("&"),
+            impact(worst).to_string(),
+            tx.gene_name.clone(),
+            tx.gene_id.clone(),
+            "Transcript".to_string(),
+            tx.id_v(),
+            tx.biotype.clone(),
+            s(&o.exon),
+            s(&o.intron),
+            s(&o.hgvsc),
+            s(&o.hgvsp),
+            s(&o.cdna_pos),
+            s(&o.cds_pos),
+            s(&o.prot_pos),
+            s(&o.amino_acids),
+            s(&o.codons),
+            allele_num.to_string(),
+            o.distance.map(|d| d.to_string()).unwrap_or_default(),
+            tx.strand.to_string(),
+            flags.join("&"),
+            class.to_string(),
+            esc(&g),
+            if tx.canonical { "YES".into() } else { String::new() },
+            if tx.mane_select { tx.id_v() } else { String::new() },
+            if tx.mane_plus_clinical { tx.id_v() } else { String::new() },
+            tx.protein_id.clone(),
+        ];
+        out.push(f.join("|"));
+    }
+    if !any {
+        let mut f = vec![String::new(); 27];
+        f[0] = allele;
+        f[1] = "intergenic_variant".into();
+        f[2] = "MODIFIER".into();
+        f[17] = allele_num.to_string();
+        f[21] = class.to_string();
+        f[22] = esc(&g);
+        out.push(f.join("|"));
+    }
+}
+
+/// Eine VCF-Datenzeile annotieren; liefert die Zeile mit CSQ im INFO-Feld.
+fn annotate_line(ch: &Chrom, line: &str, regeln: Regeln, z: &mut Zaehler) -> String {
+    let t: Vec<&str> = line.splitn(9, '\t').collect();
+    if t.len() < 8 {
+        return line.to_string();
+    }
+    let pos: i64 = match t[1].parse() {
+        Ok(p) => p,
+        Err(_) => return line.to_string(),
+    };
+    let r = t[3].to_ascii_uppercase();
+    let mut csq = Vec::new();
+    for (i, alt) in t[4].split(',').enumerate() {
+        let a = alt.to_ascii_uppercase();
+        if !r.bytes().all(|c| b"ACGTN".contains(&c)) || !a.bytes().all(|c| b"ACGTN".contains(&c)) || a.is_empty() {
+            // Symbolische Allele (<DEL>, *, .) sind (noch) nicht Teil der Annotation.
+            z.uebersprungen += 1;
+            continue;
+        }
+        z.allele += 1;
+        let mut v = Var::from_vcf(pos, r.as_bytes(), a.as_bytes());
+        v.minimise();
+        annotate_allele(ch, &v, i + 1, regeln, &mut csq);
+    }
+    z.eintraege += csq.len() as u64;
+    if csq.is_empty() {
+        return line.to_string();
+    }
+    let info = if t[7] == "." || t[7].is_empty() { format!("CSQ={}", csq.join(",")) } else { format!("{};CSQ={}", t[7], csq.join(",")) };
+    let mut o = String::with_capacity(line.len() + info.len());
+    for (k, x) in t.iter().enumerate() {
+        if k > 0 {
+            o.push('\t');
+        }
+        o.push_str(if k == 7 { &info } else { x });
+    }
+    o
+}
+
+fn open_reader(p: &str) -> std::io::Result<Box<dyn BufRead>> {
+    let f = File::open(p)?;
+    Ok(if p.ends_with(".gz") || p.ends_with(".bgz") {
+        Box::new(BufReader::with_capacity(1 << 20, MultiGzDecoder::new(f)))
+    } else {
+        Box::new(BufReader::with_capacity(1 << 20, f))
+    })
+}
+
+/// Zeilen eines Blocks parallel annotieren, Reihenfolge bleibt erhalten.
+fn run_block(ch: &Chrom, lines: &[String], regeln: Regeln, threads: usize, z: &mut Zaehler) -> Vec<String> {
+    let n = threads.max(1);
+    if n == 1 || lines.len() < 64 {
+        return lines.iter().map(|l| annotate_line(ch, l, regeln, z)).collect();
+    }
+    let chunk = lines.len().div_ceil(n);
+    let parts: Vec<(Vec<String>, Zaehler)> = std::thread::scope(|s| {
+        let hs: Vec<_> = lines
+            .chunks(chunk)
+            .map(|c| {
+                s.spawn(move || {
+                    let mut zz = Zaehler::default();
+                    let v: Vec<String> = c.iter().map(|l| annotate_line(ch, l, regeln, &mut zz)).collect();
+                    (v, zz)
+                })
+            })
+            .collect();
+        hs.into_iter().map(|h| h.join().expect("Thread")).collect()
+    });
+    let mut out = Vec::with_capacity(lines.len());
+    for (v, zz) in parts {
+        z.allele += zz.allele;
+        z.uebersprungen += zz.uebersprungen;
+        z.eintraege += zz.eintraege;
+        out.extend(v);
+    }
+    out
+}
+
+pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
+    let mut fa = Fasta::open(Path::new(&o.fasta))?;
+    // Alle Transkripte einmal lesen, je Chromosom erst bei Bedarf bauen.
+    let mut raw: HashMap<String, Vec<RawTxPub>> = HashMap::new();
+    for r in read_gtf(Path::new(&o.gtf), &[])? {
+        raw.entry(r.chrom().to_string()).or_default().push(r);
+    }
+    let rdr = open_reader(&o.input)?;
+    let mut w: Box<dyn Write> = if o.output == "-" {
+        Box::new(BufWriter::with_capacity(1 << 20, std::io::stdout()))
+    } else {
+        Box::new(BufWriter::with_capacity(1 << 20, File::create(&o.output)?))
+    };
+    let mut z = Zaehler::default();
+    let mut cur: Option<Chrom> = None;
+    let mut block: Vec<String> = Vec::new();
+    const BLOCK: usize = 20_000;
+    let flush = |cur: &Option<Chrom>, block: &mut Vec<String>, w: &mut Box<dyn Write>, z: &mut Zaehler| -> std::io::Result<()> {
+        if block.is_empty() {
+            return Ok(());
+        }
+        match cur {
+            Some(ch) => {
+                for l in run_block(ch, block, o.regeln, o.threads, z) {
+                    w.write_all(l.as_bytes())?;
+                    w.write_all(b"\n")?;
+                }
+            }
+            None => {
+                for l in block.iter() {
+                    w.write_all(l.as_bytes())?;
+                    w.write_all(b"\n")?;
+                }
+            }
+        }
+        block.clear();
+        Ok(())
+    };
+    for line in rdr.lines() {
+        let line = line?;
+        if line.starts_with("##") {
+            writeln!(w, "{line}")?;
+            continue;
+        }
+        if line.starts_with('#') {
+            writeln!(
+                w,
+                "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from anno-wgs {} (rules VEP {}). Format: {}\">",
+                env!("CARGO_PKG_VERSION"),
+                if o.regeln == Regeln::V105 { "105" } else { "116" },
+                CSQ_FIELDS
+            )?;
+            writeln!(w, "{line}")?;
+            continue;
+        }
+        z.zeilen += 1;
+        let c = line.split('\t').next().unwrap_or("").to_string();
+        if cur.as_ref().map(|x| x.name != c).unwrap_or(true) {
+            flush(&cur, &mut block, &mut w, &mut z)?;
+            cur = None;
+            if fa.has(&c) {
+                fa.keep_only(&c);
+                let seq = fa.chrom(&c)?.to_vec();
+                let txs = raw.get(&c).cloned().unwrap_or_default().into_iter().map(|r| r.build(&seq)).collect();
+                cur = Some(Chrom { name: c, seq, idx: Index::new(txs) });
+            }
+        }
+        block.push(line);
+        if block.len() >= BLOCK {
+            flush(&cur, &mut block, &mut w, &mut z)?;
+        }
+    }
+    flush(&cur, &mut block, &mut w, &mut z)?;
+    w.flush()?;
+    Ok(z)
+}

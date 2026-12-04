@@ -264,7 +264,7 @@ pub fn first_last(v: &[Seg]) -> (Option<i64>, Option<i64>) {
     (s, e)
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct RawTx {
     attrs: HashMap<String, String>,
     tags: Vec<String>,
@@ -385,6 +385,7 @@ pub fn read_gtf(path: &Path, want: &[String]) -> std::io::Result<Vec<RawTxPub>> 
         .collect())
 }
 
+#[derive(Clone)]
 pub struct RawTxPub(RawTx);
 
 impl RawTxPub {

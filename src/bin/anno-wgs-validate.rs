@@ -216,8 +216,106 @@ fn run_clinvar(a: &[String]) {
     eprintln!("Laufzeit {:.1} s", t0.elapsed().as_secs_f64());
 }
 
+fn strip_version(x: &str) -> &str {
+    match x.split_once('.') {
+        Some((a, v)) if v.bytes().all(|c| c.is_ascii_digit()) && a.starts_with("ENS") => a,
+        _ => x,
+    }
+}
+
+/// Zwei annotierte VCFs aus derselben Eingabe Zeile für Zeile vergleichen
+/// (Ausgabe von `anno-wgs annotate` gegen VEP `--vcf`), Feld für Feld je
+/// Allel und Transkript. Prüft die echte Ausgabe des Tools.
+fn run_vergleich(a: &[String]) {
+    const NAMEN: [&str; 22] = [
+        "Allele", "Consequence", "IMPACT", "SYMBOL", "Gene", "Feature_type", "Feature", "BIOTYPE", "EXON", "INTRON", "HGVSc", "HGVSp",
+        "cDNA_position", "CDS_position", "Protein_position", "Amino_acids", "Codons", "ALLELE_NUM", "DISTANCE", "STRAND", "FLAGS", "VARIANT_CLASS",
+    ];
+    let open = |p: &str| -> Box<dyn BufRead> {
+        let f = File::open(p).expect("Datei");
+        if p.ends_with(".gz") {
+            Box::new(BufReader::with_capacity(1 << 20, MultiGzDecoder::new(f)))
+        } else {
+            Box::new(BufReader::with_capacity(1 << 20, f))
+        }
+    };
+    let mut out: Box<dyn Write> = match a.get(4) {
+        Some(p) => Box::new(BufWriter::new(File::create(p).expect("Ausgabe"))),
+        None => Box::new(std::io::sink()),
+    };
+    let ours = open(&a[2]).lines().map(|l| l.expect("Lesen")).filter(|l| !l.starts_with('#'));
+    let theirs = open(&a[3]).lines().map(|l| l.expect("Lesen")).filter(|l| !l.starts_with('#'));
+    let csq_of = |l: &str| -> (String, Vec<Vec<String>>) {
+        let t: Vec<&str> = l.splitn(9, '\t').collect();
+        let key = format!("{}\t{}\t{}\t{}", t[0], t[1], t[3], t[4]);
+        let c = t.get(7).and_then(|i| i.split(';').find_map(|x| x.strip_prefix("CSQ="))).unwrap_or("");
+        let e = c.split(',').filter(|x| !x.is_empty()).map(|x| x.split('|').map(|y| y.to_string()).collect()).collect();
+        (key, e)
+    };
+    let mut gleich = [0u64; 22];
+    let mut ungleich = [0u64; 22];
+    let (mut nur_wir, mut nur_vep, mut zeilen, mut paare) = (0u64, 0u64, 0u64, 0u64);
+    for (lo, lt) in ours.zip(theirs) {
+        zeilen += 1;
+        let (ko, eo) = csq_of(&lo);
+        let (kt, et) = csq_of(&lt);
+        assert_eq!(ko, kt, "Zeilen laufen auseinander");
+        let id = |e: &Vec<String>| format!("{}|{}|{}", e.get(17).map(|s| s.as_str()).unwrap_or(""), strip_version(e.get(6).map(|s| s.as_str()).unwrap_or("")), e.get(1).map(|s| if s == "intergenic_variant" { "ig" } else { "" }).unwrap_or(""));
+        let mo: HashMap<String, &Vec<String>> = eo.iter().map(|e| (id(e), e)).collect();
+        let mt: HashMap<String, &Vec<String>> = et.iter().map(|e| (id(e), e)).collect();
+        for (k, e) in &mt {
+            let o = match mo.get(k) {
+                Some(o) => o,
+                None => {
+                    nur_vep += 1;
+                    let _ = writeln!(out, "nur_vep\t{}\t{}", ko, e.join("|"));
+                    continue;
+                }
+            };
+            paare += 1;
+            for f in 0..22 {
+                let mut x = o.get(f).cloned().unwrap_or_default();
+                let mut y = e.get(f).cloned().unwrap_or_default();
+                if f == 1 {
+                    let mut p: Vec<&str> = x.split('&').collect();
+                    p.sort();
+                    x = p.join("&");
+                    let mut q: Vec<&str> = y.split('&').collect();
+                    q.sort();
+                    y = q.join("&");
+                }
+                if f == 4 || f == 6 {
+                    x = strip_version(&x).to_string();
+                    y = strip_version(&y).to_string();
+                }
+                if x == y {
+                    gleich[f] += 1;
+                } else {
+                    ungleich[f] += 1;
+                    let _ = writeln!(out, "{}\t{}\t{}\t{}\t{}", NAMEN[f], ko, e.get(6).map(|s| s.as_str()).unwrap_or(""), y, x);
+                }
+            }
+        }
+        for (k, e) in &mo {
+            if !mt.contains_key(k) {
+                nur_wir += 1;
+                let _ = writeln!(out, "nur_wir\t{}\t{}", ko, e.join("|"));
+            }
+        }
+    }
+    println!("Zeilen {zeilen}, Paare {paare}, nur VEP {nur_vep}, nur anno-wgs {nur_wir}");
+    for f in 0..22 {
+        let tot = gleich[f] + ungleich[f];
+        println!("{:18} gleich {:>9}  ungleich {:>7}  ({:.4} %)", NAMEN[f], gleich[f], ungleich[f], 100.0 * gleich[f] as f64 / tot.max(1) as f64);
+    }
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
+    if a.len() >= 4 && a[1] == "vergleich" {
+        run_vergleich(&a);
+        return;
+    }
     if a.len() >= 7 && a[1] == "clinvar" {
         run_clinvar(&a);
         return;
