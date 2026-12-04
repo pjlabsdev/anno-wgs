@@ -8,6 +8,7 @@
 //! anno-wgs-paket clinvar-pruefen <clinvar.awt> <clinvar.vcf.gz>
 //! anno-wgs-paket zusammenfuegen <aus.agp> <teil.agp>...   (gleichzeitig gepackte Teile)
 //! anno-wgs-paket dbsnp <dbsnp.vcf.bgz|-> <aus.awt>   (rsIDs je Allel, Zusatzpaket)
+//! anno-wgs-paket dbsnp-pruefen <rsid.awt> <dbsnp.vcf.bgz>   (jedes Allel zurücklesen)
 //! anno-wgs-paket transkripte <gencode.gtf.gz> <aus.gtf.gz>  (nur die Zeilen, die annotate liest)
 
 use std::io::{BufWriter, Write};
@@ -284,6 +285,42 @@ fn dbsnp(inp: &str, out: &str) -> std::io::Result<u64> {
     Ok(n)
 }
 
+fn dbsnp_pruefen(tab: &str, inp: &str) -> std::io::Result<(u64, u64)> {
+    let mut t = anno_wgs::tabelle::Tabelle::open(tab)?;
+    let mut r = gc_io::vcf::Reader::open(inp, 3)?;
+    let (mut n, mut falsch) = (0u64, 0u64);
+    let mut line = Vec::new();
+    while r.read_line(&mut line)? {
+        let c: Vec<&[u8]> = line.splitn(6, |&c| c == b'\t').collect();
+        if c.len() < 5 {
+            continue;
+        }
+        let Some(chrom) = refseq_chrom(c[0]) else { continue };
+        let Some(pos) = std::str::from_utf8(c[1]).ok().and_then(|p| p.parse::<u32>().ok()) else { continue };
+        let rs: Vec<u8> = c[2].split(|&x| x == b';').map(|x| x.strip_prefix(b"rs").unwrap_or(x)).collect::<Vec<_>>().join(&b';');
+        let rf = c[3].to_ascii_uppercase();
+        for a in c[4].split(|&x| x == b',') {
+            if a == b"." || a.is_empty() {
+                continue;
+            }
+            n += 1;
+            let (p, rr, aa) = anno_wgs::paket::minimal(pos, &rf, &a.to_ascii_uppercase());
+            if !t.suche(&chrom, p, &rr, &aa)?.iter().any(|z| z.felder[0] == rs) {
+                falsch += 1;
+                if falsch <= 10 {
+                    eprintln!("fehlt: {}", String::from_utf8_lossy(&line[..line.len().min(100)]));
+                }
+            }
+        }
+    }
+    let gesamt: u64 = t.bloecke.iter().map(|b| b.n as u64).sum();
+    if gesamt != n {
+        eprintln!("Tabelle hat {gesamt} Zeilen, Eingabe {n}");
+        falsch += gesamt.abs_diff(n);
+    }
+    Ok((n, falsch))
+}
+
 fn memchr(c: u8, s: &[u8]) -> Option<usize> {
     s.iter().position(|&b| b == c)
 }
@@ -350,6 +387,18 @@ fn main() {
                 std::process::exit(1);
             }
         },
+        Some("dbsnp-pruefen") if a.len() == 4 => match dbsnp_pruefen(&a[2], &a[3]) {
+            Ok((n, f)) => {
+                println!("geprüft {n} Allele, abweichend {f}");
+                if f > 0 {
+                    std::process::exit(1);
+                }
+            }
+            Err(e) => {
+                eprintln!("anno-wgs-paket: Fehler: {e}");
+                std::process::exit(1);
+            }
+        },
         Some("transkripte") if a.len() == 4 => match transkripte(&a[2], &a[3]) {
             Ok((n, b)) => eprintln!("anno-wgs-paket: {b} von {n} Zeilen in {}", a[3]),
             Err(e) => {
@@ -365,6 +414,7 @@ fn main() {
             eprintln!("       anno-wgs-paket clinvar-pruefen <clinvar.awt> <clinvar.vcf.gz>");
             eprintln!("       anno-wgs-paket zusammenfuegen <aus.agp> <teil.agp>...");
             eprintln!("       anno-wgs-paket dbsnp <dbsnp.vcf.bgz|-> <aus.awt>");
+            eprintln!("       anno-wgs-paket dbsnp-pruefen <rsid.awt> <dbsnp.vcf.bgz>");
             eprintln!("       anno-wgs-paket transkripte <gencode.gtf.gz> <aus.gtf.gz>");
             std::process::exit(2);
         }

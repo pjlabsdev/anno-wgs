@@ -195,9 +195,54 @@ pub struct Tabelle {
     pub bloecke: Vec<BlockInfo>,
     bereiche: std::collections::HashMap<String, (usize, usize)>,
     cache: Option<(usize, Vec<Zeile>)>,
+    vorrat: std::collections::HashMap<usize, Vec<Zeile>>,
 }
 
+/// Ein entpackter Block mit seiner Nummer.
+type Entpackt = (usize, Vec<Zeile>);
+
 impl Tabelle {
+    fn bloecke_bei(&self, chrom: &str, pos: u32) -> std::ops::Range<usize> {
+        let Some(&(a0, a1)) = self.bereiche.get(chrom) else { return 0..0 };
+        let erster = a0 + self.bloecke[a0..=a1].partition_point(|b| b.letzte < pos);
+        let n = self.bloecke[erster..=a1.max(erster.saturating_sub(1))].iter().take_while(|b| b.erste <= pos).count();
+        erster..erster + n
+    }
+
+    /// Entpackt alle Blöcke für diese Positionen gleichzeitig (wie `Paket::vorladen`).
+    pub fn vorladen(&mut self, stellen: &[(&str, u32)], threads: usize) -> io::Result<()> {
+        let mut idx: Vec<usize> = stellen.iter().flat_map(|(c, p)| self.bloecke_bei(c, *p)).collect();
+        idx.sort_unstable();
+        idx.dedup();
+        self.vorrat.retain(|i, _| idx.binary_search(i).is_ok());
+        let neu: Vec<usize> = idx.into_iter().filter(|i| !self.vorrat.contains_key(i) && self.cache.as_ref().map(|c| c.0) != Some(*i)).collect();
+        let mut roh = Vec::with_capacity(neu.len());
+        for &i in &neu {
+            let b = &self.bloecke[i];
+            let mut d = vec![0u8; b.laenge as usize];
+            self.f.seek(SeekFrom::Start(b.beginn))?;
+            self.f.read_exact(&mut d)?;
+            roh.push((i, d, b.n as usize));
+        }
+        let nf = self.felder.len();
+        let t = threads.max(1).min(roh.len().max(1));
+        let teile: Vec<io::Result<Vec<Entpackt>>> = std::thread::scope(|sc| {
+            let h: Vec<_> = (0..t)
+                .map(|k| {
+                    let roh = &roh;
+                    sc.spawn(move || roh.iter().skip(k).step_by(t).map(|(i, d, n)| block_dekodieren(d, *n, nf).map(|zs| (*i, zs))).collect())
+                })
+                .collect();
+            h.into_iter().map(|x| x.join().unwrap()).collect()
+        });
+        for teil in teile {
+            for (i, zs) in teil? {
+                self.vorrat.insert(i, zs);
+            }
+        }
+        Ok(())
+    }
+
     pub fn open(pfad: &str) -> io::Result<Tabelle> {
         let mut f = File::open(pfad)?;
         let mut m = [0u8; 8];
@@ -252,10 +297,13 @@ impl Tabelle {
                 return Err(fehler("Tabelle: Blöcke nicht nach Position sortiert"));
             }
         }
-        Ok(Tabelle { f, felder, bloecke, bereiche, cache: None })
+        Ok(Tabelle { f, felder, bloecke, bereiche, cache: None, vorrat: Default::default() })
     }
 
     pub fn block(&mut self, i: usize) -> io::Result<&[Zeile]> {
+        if self.vorrat.contains_key(&i) {
+            return Ok(&self.vorrat[&i]);
+        }
         if self.cache.as_ref().map(|c| c.0) != Some(i) {
             let b = &self.bloecke[i];
             let mut d = vec![0u8; b.laenge as usize];
@@ -270,10 +318,7 @@ impl Tabelle {
     /// Alle Zeilen mit genau dieser Position, REF und ALT (in Dateireihenfolge).
     pub fn suche(&mut self, chrom: &str, pos: u32, r: &[u8], a: &[u8]) -> io::Result<Vec<Zeile>> {
         let mut out = Vec::new();
-        let Some(&(a0, a1)) = self.bereiche.get(chrom) else { return Ok(out) };
-        let erster = a0 + self.bloecke[a0..=a1].partition_point(|b| b.letzte < pos);
-        let idx: Vec<usize> = (erster..=a1).take_while(|&i| self.bloecke[i].erste <= pos).collect();
-        for i in idx {
+        for i in self.bloecke_bei(chrom, pos) {
             let zs = self.block(i)?;
             let s = zs.partition_point(|z| z.pos < pos);
             for z in &zs[s..] {

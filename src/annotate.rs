@@ -616,17 +616,23 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
         let mut zeilen = zeilen.into_iter().peekable();
         while zeilen.peek().is_some() {
             let stueck: Vec<String> = zeilen.by_ref().take(2000).collect();
-            if let Some(pk) = pk.as_mut() {
-                if crate::paket::vorladen_an() {
-                    let mut st: Vec<(&str, u32)> = Vec::new();
-                    for l in &stueck {
-                        let t: Vec<&str> = l.splitn(6, '\t').collect();
-                        let (Some(c), Some(Ok(pos)), Some(r), Some(alts)) = (t.first(), t.get(1).map(|p| p.parse::<u32>()), t.get(3), t.get(4)) else { continue };
-                        for a in alts.split(',') {
-                            st.push((c, crate::paket::minimal(pos, r.as_bytes(), a.as_bytes()).0));
-                        }
+            if crate::paket::vorladen_an() && (pk.is_some() || tb.is_some() || rs.is_some()) {
+                let mut st: Vec<(&str, u32)> = Vec::new();
+                for l in &stueck {
+                    let t: Vec<&str> = l.splitn(6, '\t').collect();
+                    let (Some(c), Some(Ok(pos)), Some(r), Some(alts)) = (t.first(), t.get(1).map(|p| p.parse::<u32>()), t.get(3), t.get(4)) else { continue };
+                    for a in alts.split(',') {
+                        st.push((c, crate::paket::minimal(pos, r.as_bytes(), a.as_bytes()).0));
                     }
+                }
+                if let Some(pk) = pk.as_mut() {
                     pk.vorladen(&st, o.threads)?;
+                }
+                if let Some(tb) = tb.as_mut() {
+                    tb.vorladen(&st, o.threads)?;
+                }
+                if let Some(rs) = rs.as_mut() {
+                    rs.vorladen(&st, o.threads)?;
                 }
             }
             for l in stueck {

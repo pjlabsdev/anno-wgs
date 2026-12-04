@@ -106,6 +106,10 @@
   `annotate --rsid <rsid.awt>` schreibt INFO/dbSNP (Number=A, mehrere mit `&`)
   und füllt eine leere ID-Spalte. AWGTAB1-Blöcke werden gleichzeitig gepackt,
   die Datei bleibt byte-gleich (dbSNP-Ausschnitt 10 Mio. Allele: 71 s auf 23 s).
+  dbSNP 156: 1.287.648.045 Allele in 5,92 GB; `dbsnp-pruefen` liest jedes Allel
+  zurück. ClinVar- und rsID-Blöcke werden wie gnomAD vorab gleichzeitig entpackt
+  (HG002 chr21 mit Grundpaket und rsIDs: 70,6 s auf 30,7 s, byte-gleich; 55.799
+  von 55.812 Allelen mit rsID).
 - `anno-wgs annotate --paket <ordner>`: Transkripte (`*.gtf.gz`),
   `gnomad.agp`, `clinvar.awt` und `rsid.awt` aus einem Ordner. `anno-wgs-paket transkripte`
   kürzt das GENCODE-GTF auf die Zeilen, die annotate liest (v49: 93 auf 84 MB).
