@@ -10,6 +10,10 @@
   Wiederholungsschreibweise (`g.123CT[3]`), abschaltbar mit `ANNO_HGVSG_REPEAT=0`.
 - `anno-wgs annotate`: VCF rein, VCF mit `INFO/CSQ` im VEP-Format raus
   (27 Felder, die ersten 22 wie VEP `--fields`), mehrere Threads.
+- Ein- und Ausgabe über gc-io: VCF, VCF.gz (BGZF) und BCF, Format der Ausgabe
+  nach Endung. Datensätze byte-gleich zur bisherigen Textausgabe (chr21,
+  2.188.842 Zeilen); der Kopf bekommt wie bei htslib `##FILTER=<ID=PASS>`.
+  Alter Weg mit `ANNO_GCIO=0`.
 - `anno-wgs-validate` mit den Modi `vep` (gnomAD-CSQ), `vcf` (VEP-VCF),
   `vergleich` (zwei annotierte VCFs) und `clinvar` (CLNHGVS, MC).
 - Abgleich gegen VEP 105 (gnomAD 4.1 Exome, GENCODE 39):

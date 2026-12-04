@@ -5,7 +5,7 @@ use anno_wgs::csq::Regeln;
 
 fn usage() -> ! {
     eprintln!(
-        "anno-wgs {}\n\nAufruf:\n  anno-wgs annotate --gtf <gencode.gtf.gz> --fasta <ref.fa> -i <ein.vcf[.gz]> -o <aus.vcf|-> [--regeln 116|105] [--threads N]\n  anno-wgs --version",
+        "anno-wgs {}\n\nAufruf:\n  anno-wgs annotate --gtf <gencode.gtf.gz> --fasta <ref.fa> -i <ein.vcf[.gz]|ein.bcf> -o <aus.vcf[.gz]|aus.bcf|-> [--regeln 116|105] [--threads N]\n  anno-wgs --version\n\nEingabe VCF, VCF.gz oder BCF; Ausgabe nach Endung (.bcf, .vcf.gz, sonst VCF).",
         env!("CARGO_PKG_VERSION")
     );
     std::process::exit(2);

@@ -218,7 +218,99 @@ fn run_block(ch: &Chrom, lines: &[String], regeln: Regeln, threads: usize, z: &m
     out
 }
 
+/// Schalter `ANNO_GCIO=0`: Ein- und Ausgabe nur als VCF-Text/gzip wie bis 0.1.0.
+fn schalter_gcio() -> bool {
+    std::env::var("ANNO_GCIO").map(|v| v != "0").unwrap_or(true)
+}
+
+fn csq_header(o: &Optionen) -> String {
+    format!(
+        "INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from anno-wgs {} (rules VEP {}). Format: {}\">",
+        env!("CARGO_PKG_VERSION"),
+        if o.regeln == Regeln::V105 { "105" } else { "116" },
+        CSQ_FIELDS
+    )
+}
+
+/// Ausgabeformat nach Dateiendung: .bcf, .vcf.gz/.bgz, sonst VCF-Text.
+fn out_fmt(p: &str) -> gc_io::vcf::OutFmt {
+    use gc_io::vcf::OutFmt;
+    if p.ends_with(".bcf") {
+        OutFmt::B
+    } else if p.ends_with(".gz") || p.ends_with(".bgz") {
+        OutFmt::Z
+    } else {
+        OutFmt::V
+    }
+}
+
 pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
+    if !schalter_gcio() {
+        return run_text(o);
+    }
+    let mut fa = Fasta::open(Path::new(&o.fasta))?;
+    let mut raw: HashMap<String, Vec<RawTxPub>> = HashMap::new();
+    for r in read_gtf(Path::new(&o.gtf), &[])? {
+        raw.entry(r.chrom().to_string()).or_default().push(r);
+    }
+    // VCF, VCF.gz und BCF; Datensätze kommen als VCF-Textzeilen.
+    let mut rdr = gc_io::vcf::Reader::open(&o.input, o.threads.clamp(1, 4))?;
+    let mut header = rdr.header.clone();
+    header.push_meta(&csq_header(o))?;
+    let mut w = if o.output == "-" {
+        gc_io::vcf::Writer::new(Box::new(BufWriter::with_capacity(1 << 20, std::io::stdout())), header, gc_io::vcf::OutFmt::V, 1, 6)?
+    } else {
+        gc_io::vcf::Writer::create(&o.output, header, out_fmt(&o.output), o.threads.clamp(1, 4))?
+    };
+    let mut z = Zaehler::default();
+    let mut cur: Option<Chrom> = None;
+    let mut block: Vec<String> = Vec::new();
+    const BLOCK: usize = 20_000;
+    let flush = |cur: &Option<Chrom>, block: &mut Vec<String>, w: &mut gc_io::vcf::Writer, z: &mut Zaehler| -> std::io::Result<()> {
+        if block.is_empty() {
+            return Ok(());
+        }
+        match cur {
+            Some(ch) => {
+                for l in run_block(ch, block, o.regeln, o.threads, z) {
+                    w.write_line(l.as_bytes())?;
+                }
+            }
+            None => {
+                for l in block.iter() {
+                    w.write_line(l.as_bytes())?;
+                }
+            }
+        }
+        block.clear();
+        Ok(())
+    };
+    let mut buf = Vec::new();
+    while rdr.read_line(&mut buf)? {
+        let line = String::from_utf8_lossy(&buf).into_owned();
+        z.zeilen += 1;
+        let c = line.split('\t').next().unwrap_or("").to_string();
+        if cur.as_ref().map(|x| x.name != c).unwrap_or(true) {
+            flush(&cur, &mut block, &mut w, &mut z)?;
+            cur = None;
+            if fa.has(&c) {
+                fa.keep_only(&c);
+                let seq = fa.chrom(&c)?.to_vec();
+                let txs = raw.get(&c).cloned().unwrap_or_default().into_iter().map(|r| r.build(&seq)).collect();
+                cur = Some(Chrom { name: c, seq, idx: Index::new(txs) });
+            }
+        }
+        block.push(line);
+        if block.len() >= BLOCK {
+            flush(&cur, &mut block, &mut w, &mut z)?;
+        }
+    }
+    flush(&cur, &mut block, &mut w, &mut z)?;
+    w.finish()?;
+    Ok(z)
+}
+
+fn run_text(o: &Optionen) -> std::io::Result<Zaehler> {
     let mut fa = Fasta::open(Path::new(&o.fasta))?;
     // Alle Transkripte einmal lesen, je Chromosom erst bei Bedarf bauen.
     let mut raw: HashMap<String, Vec<RawTxPub>> = HashMap::new();
