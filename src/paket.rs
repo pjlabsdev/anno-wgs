@@ -70,6 +70,43 @@ impl Eintrag {
 
 /// printf "%#.6g" (sechs gültige Stellen, Nullen bleiben stehen).
 pub fn fmt6(v: f64) -> String {
+    if !schalter_fmt6() {
+        return fmt6_alt(v);
+    }
+    // Die Ziffern aus "{:.5e}" sind dieselben, die "{:.*}" an derselben Stelle
+    // rundet; so reicht eine Formatierung (Test fmt6_wie_vorher).
+    let s = format!("{:.5e}", v);
+    let (m, ex) = s.split_once('e').unwrap();
+    let ex: i32 = ex.parse().unwrap();
+    if !(-4..6).contains(&ex) || v < 0.0 || !v.is_finite() {
+        return fmt6_alt(v);
+    }
+    let d: Vec<u8> = m.bytes().filter(|c| c.is_ascii_digit()).collect();
+    let mut o = String::with_capacity(12);
+    if ex >= 0 {
+        let k = ex as usize + 1;
+        o.push_str(std::str::from_utf8(&d[..k]).unwrap());
+        if k < d.len() {
+            o.push('.');
+            o.push_str(std::str::from_utf8(&d[k..]).unwrap());
+        }
+    } else {
+        o.push_str("0.");
+        for _ in 0..(-ex - 1) {
+            o.push('0');
+        }
+        o.push_str(std::str::from_utf8(&d).unwrap());
+    }
+    o
+}
+
+/// Schalter ANNO_FMT6=0: AF-Text wieder über zwei Formatierungen.
+fn schalter_fmt6() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_FMT6").map(|v| v != "0").unwrap_or(true))
+}
+
+fn fmt6_alt(v: f64) -> String {
     let s = format!("{:.5e}", v);
     let (m, ex) = s.split_once('e').unwrap();
     let ex: i32 = ex.parse().unwrap();
@@ -949,6 +986,22 @@ mod tests {
         for s in ["0.0151934", "4.41200e-05", "0.000697920", "6.51000e-06", "0.00795797", "0.100000", "1.00000"] {
             let v: f64 = s.parse().unwrap();
             assert_eq!(fmt6(((v * 1e8).round()) / 1e8), s);
+        }
+    }
+
+    #[test]
+    fn fmt6_wie_vorher() {
+        let mut z = 12345u64;
+        let mut xs: Vec<f64> = vec![1.0, 0.1, 0.999_999_5, 0.000_099_999_95, 0.000_1, 9.999_995e-5, 0.5, 1e-4, 1e-5];
+        for _ in 0..200_000 {
+            z = z.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let an = (z >> 40) % 2_000_000 + 1;
+            let ac = (z >> 8) % an + 1;
+            xs.push(ac as f64 / an as f64);
+            xs.push(((z >> 20) % 100_000_000) as f64 / 1e8);
+        }
+        for v in xs {
+            assert_eq!(fmt6(v), fmt6_alt(v), "{v}");
         }
     }
 

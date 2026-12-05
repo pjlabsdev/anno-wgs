@@ -204,7 +204,7 @@ fn snv_an() -> bool {
 #[allow(clippy::large_enum_variant)]
 enum Feld {
     Text(Vec<u8>, usize),
-    Rs { anz: crate::spalte::Strom, flag: Vec<u8>, kf: usize, neu: [Vec<u8>; 4], kn: usize, prev: u32, prev2: u32, praefix: bool },
+    Rs { anz: crate::spalte::Strom, flag: Vec<u8>, kf: usize, neu: [Vec<u8>; 4], kn: usize, prev: usize, prev2: usize, praefix: bool },
 }
 
 impl Feld {
@@ -221,27 +221,28 @@ impl Feld {
             Feld::Rs { anz, flag, kf, neu, kn, prev, prev2, praefix } => {
                 let n = anz.v()?;
                 let mut v = Vec::new();
+                // prev/prev2 sind Stellen in `neu` (usize::MAX = ID 0): die
+                // Kennung allein bestimmt, wie sie sich ändern (0: gleich wie
+                // vorige, 1: vorletzte, 2: neu und ungleich beiden), der Wert
+                // wird nur für gewollte Zeilen gelesen.
                 for j in 0..n {
                     let f = *flag.get(*kf).ok_or_else(|| fehler("Tabelle: rsID fehlt"))?;
                     *kf += 1;
-                    let id = match f {
-                        0 => *prev,
-                        1 => *prev2,
+                    match f {
+                        0 => {}
+                        1 => std::mem::swap(prev, prev2),
                         2 => {
-                            let mut b = [0u8; 4];
-                            for (q, x) in b.iter_mut().enumerate() {
-                                *x = *neu[q].get(*kn).ok_or_else(|| fehler("Tabelle: rsID fehlt"))?;
+                            if *kn >= neu[0].len() {
+                                return Err(fehler("Tabelle: rsID fehlt"));
                             }
+                            *prev2 = *prev;
+                            *prev = *kn;
                             *kn += 1;
-                            u32::from_be_bytes(b)
                         }
                         _ => return Err(fehler("Tabelle: rsID ungültig")),
-                    };
-                    if id != *prev {
-                        *prev2 = *prev;
                     }
-                    *prev = id;
                     if will {
+                        let id = if *prev == usize::MAX { 0 } else { u32::from_be_bytes([neu[0][*prev], neu[1][*prev], neu[2][*prev], neu[3][*prev]]) };
                         if j > 0 {
                             v.push(b';');
                         }
@@ -282,7 +283,15 @@ fn felder2(b: &[u8], nf: usize) -> io::Result<Felder> {
         i += 1;
         fs.push(match art {
             0 => Feld::Text(lesen(b, &mut i)?, 0),
-            1 | 2 => Feld::Rs { anz: ebenen_strom(b, &mut i)?, flag: lesen(b, &mut i)?, kf: 0, neu: [lesen(b, &mut i)?, lesen(b, &mut i)?, lesen(b, &mut i)?, lesen(b, &mut i)?], kn: 0, prev: 0, prev2: 0, praefix: art == 1 },
+            1 | 2 => {
+                let anz = ebenen_strom(b, &mut i)?;
+                let flag = lesen(b, &mut i)?;
+                let neu = [lesen(b, &mut i)?, lesen(b, &mut i)?, lesen(b, &mut i)?, lesen(b, &mut i)?];
+                if neu.iter().any(|q| q.len() != neu[0].len()) {
+                    return Err(fehler("Tabelle: rsID-Ströme ungleich lang"));
+                }
+                Feld::Rs { anz, flag, kf: 0, neu, kn: 0, prev: usize::MAX, prev2: usize::MAX, praefix: art == 1 }
+            }
             _ => return Err(fehler("Tabelle: unbekannte Feldart")),
         });
     }

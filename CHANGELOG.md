@@ -165,6 +165,14 @@
   statt über Zwischentext und Exons ohne Sortieren, wenn sie geordnet
   vorliegen (`ANNO_CDNA_ZAHL=0`). chr21 callgrind: 14,2 → 10,8 Mrd. Befehle in
   annotate_line (−24 %).
+- AF-Text mit einer Formatierung statt zwei (`ANNO_FMT6=0`: wie vorher; Test
+  an 400.000 Werten gleich). rsID-Listen: die ID wird nur für gesuchte Zeilen
+  gelesen (−6 % Befehle je Block).
+- Alle Pakete mit den neuen Blöcken umgepackt, jeder Block geprüft: gnomAD
+  5,01 → 5,22 GB, ClinVar 113 → 112 MB, rsIDs 5,39 → 5,44 GB; Grundpaket
+  5,40 GB. HG002 ganz mit Grundpaket und rsIDs (Cloud, 4 Kerne): 3 min 00 s →
+  1 min 56 s, byte-gleich. Rechenzeit über alle Threads: CSQ 153 s, gnomAD
+  213 → 126 s, rsID 183 → 68 s, ClinVar 41 → 19 s, Anhängen 77 → 51 s.
 - `anno-wgs-validate cds-filtern`: Mehrproben-Datei auf MANE-CDS-Positionen kürzen.
 - Prüfcode `haplotyp`: Schlüssel Position und ALT (vorher las er bei
   aufgeteilten mehrallelischen Stellen nur eine Zeile, 5 Fälle auf chr22 galten
