@@ -173,6 +173,12 @@
   5,40 GB. HG002 ganz mit Grundpaket und rsIDs (Cloud, 4 Kerne): 3 min 00 s →
   1 min 56 s, byte-gleich. Rechenzeit über alle Threads: CSQ 153 s, gnomAD
   213 → 126 s, rsID 183 → 68 s, ClinVar 41 → 19 s, Anhängen 77 → 51 s.
+- Eigener Speicherzuteiler (src/zuteiler.rs, reines Rust): kleine Blöcke bis
+  512 Bytes kommen nach dem Freigeben in einen Vorrat je Thread und
+  Größenklasse und werden von dort wieder ausgegeben, große gehen ans System
+  (`ANNO_ZUTEILER=0`: kein Vorrat). HG002 ganz, je dreimal im Wechsel, Median:
+  2 min 02 s → 1 min 54 s, Rechenzeit 7 min 16 s → 6 min 46 s (CSQ 159 → 129 s,
+  Anhängen 54 → 41 s), byte-gleich.
 - `anno-wgs-validate cds-filtern`: Mehrproben-Datei auf MANE-CDS-Positionen kürzen.
 - Prüfcode `haplotyp`: Schlüssel Position und ALT (vorher las er bei
   aufgeteilten mehrallelischen Stellen nur eine Zeile, 5 Fälle auf chr22 galten

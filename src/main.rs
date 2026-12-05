@@ -12,6 +12,7 @@ fn usage() -> ! {
 }
 
 fn main() {
+    anno_wgs::zuteiler::vorrat_setzen();
     let a: Vec<String> = std::env::args().collect();
     match a.get(1).map(|s| s.as_str()) {
         Some("--version") | Some("-V") => println!("anno-wgs {}", env!("CARGO_PKG_VERSION")),

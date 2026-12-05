@@ -12,3 +12,7 @@ pub mod seq;
 pub mod spalte;
 pub mod tabelle;
 pub mod tx;
+pub mod zuteiler;
+
+#[global_allocator]
+static ZUTEILER: zuteiler::Zuteiler = zuteiler::Zuteiler;
