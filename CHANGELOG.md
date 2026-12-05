@@ -109,7 +109,9 @@
   dbSNP 156: 1.287.648.045 Allele in 5,92 GB; `dbsnp-pruefen` liest jedes Allel
   zurück. ClinVar- und rsID-Blöcke werden wie gnomAD vorab gleichzeitig entpackt
   (HG002 chr21 mit Grundpaket und rsIDs: 70,6 s auf 30,7 s, byte-gleich; 55.799
-  von 55.812 Allelen mit rsID).
+  von 55.812 Allelen mit rsID). HG002 ganz (4.048.342 Zeilen, Cloud 4 Kerne):
+  Grundpaket und rsIDs 11 min 24 s; 4.094.024 von 4.095.611 Allelen mit rsID,
+  4.082.270 in gnomAD, 40.784 in ClinVar.
 - `anno-wgs annotate --paket <ordner>`: Transkripte (`*.gtf.gz`),
   `gnomad.agp`, `clinvar.awt` und `rsid.awt` aus einem Ordner. `anno-wgs-paket transkripte`
   kürzt das GENCODE-GTF auf die Zeilen, die annotate liest (v49: 93 auf 84 MB).
