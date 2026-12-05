@@ -118,7 +118,7 @@ pub(crate) fn vput(v: &mut Vec<u8>, mut x: u64) {
     }
     v.push(x as u8);
 }
-pub(crate) fn vget(b: &[u8], i: &mut usize) -> io::Result<u64> {
+pub fn vget(b: &[u8], i: &mut usize) -> io::Result<u64> {
     let mut x = 0u64;
     let mut s = 0;
     loop {
@@ -195,18 +195,21 @@ pub fn block_kodieren2(es: &[Eintrag]) -> io::Result<Vec<u8>> {
     let sp = spalten(es)?;
     let mut gac: Vec<Vec<u8>> = vec![Vec::new(); 8];
     let mut gan: Vec<Vec<u8>> = vec![Vec::new(); 8];
+    let mut maske: Vec<u8> = Vec::with_capacity(es.len());
     let (mut i8, mut i9) = (0usize, 0usize);
     for _ in es {
+        let mut m = 0u8;
         for g in 0..8 {
-            let a = i8;
             let x = vget(&sp[8], &mut i8)?;
-            gac[g].extend(&sp[8][a..i8]);
             if x > 0 {
+                m |= 1 << g;
+                vput(&mut gac[g], x - 1);
                 let a = i9;
                 vget(&sp[9], &mut i9)?;
                 gan[g].extend(&sp[9][a..i9]);
             }
         }
+        maske.push(m);
     }
     let mut out = Vec::new();
     vput(&mut out, es.len() as u64);
@@ -218,6 +221,7 @@ pub fn block_kodieren2(es: &[Eintrag]) -> io::Result<Vec<u8>> {
     for s in gac.iter().chain(&gan) {
         crate::spalte::ebenen_schreiben(&mut out, s)?;
     }
+    crate::spalte::schreiben(&mut out, &maske)?;
     Ok(out)
 }
 
@@ -240,7 +244,11 @@ fn stroeme2(b: &[u8]) -> io::Result<Stroeme> {
             _ => crate::spalte::ebenen_strom(b, &mut i)?,
         });
     }
-    let g: Vec<Strom> = (0..16).map(|_| crate::spalte::ebenen_strom(b, &mut i)).collect::<io::Result<_>>()?;
+    let mut g: Vec<Strom> = (0..16).map(|_| crate::spalte::ebenen_strom(b, &mut i)).collect::<io::Result<_>>()?;
+    // Blöcke mit Gruppen-Bitfeld (17. Strom); ältere Format-2-Blöcke ohne.
+    if i < b.len() {
+        g.push(Strom::flach(crate::spalte::lesen(b, &mut i)?));
+    }
     if i != b.len() {
         return Err(fehler("Paket: Block zu lang"));
     }
@@ -359,6 +367,7 @@ fn aus_spalten(n: usize, sp: &mut [Strom], gr: &mut [Strom], nur: Option<&[u32]>
     let (mut lpos, mut lan) = (0i64, 0i64);
     let mut ratio = [0.0f64; 8];
     let mut ni = 0usize;
+    let maske = gr.len() == 17;
     for _ in 0..n {
         lpos += unzz(sp[0].v()?);
         let pos = lpos as u32;
@@ -392,8 +401,16 @@ fn aus_spalten(n: usize, sp: &mut [Strom], gr: &mut [Strom], nur: Option<&[u32]>
         lan += unzz(sp[6].v()?);
         let nh = sp[7].v()?;
         let an = lan as u64;
+        let m = if maske {
+            let s = &mut gr[16];
+            let m = *s.p[0].get(s.k[0]).ok_or_else(|| fehler("Paket: Bitfeld abgeschnitten"))?;
+            s.k[0] += 1;
+            m
+        } else {
+            0xff
+        };
         for g in 0..8 {
-            e.gac[g] = gr[g].v()?;
+            e.gac[g] = if m >> g & 1 == 1 { gr[g].v()? + maske as u64 } else { 0 };
             if e.gac[g] > 0 {
                 let p = (an as f64 * ratio[g]).round() as i64;
                 e.gan[g] = (p + unzz(gr[8 + g].v()?)) as u64;

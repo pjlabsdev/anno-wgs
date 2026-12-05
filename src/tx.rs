@@ -91,6 +91,23 @@ impl Tx {
         }
     }
 
+    /// Wie `sorted_exons`, aber ohne Sortieren, wenn die Exons schon
+    /// aufsteigend oder streng absteigend gespeichert sind (fast immer).
+    /// chr21 callgrind: sorted_exons ~8 % der CSQ-Befehle.
+    pub fn exon_ord(&self) -> ExOrd {
+        let ex = &self.exons;
+        if !schalter_exon_ord() {
+            return ExOrd::V(self.sorted_exons());
+        }
+        if ex.windows(2).all(|w| w[0].0 <= w[1].0) {
+            ExOrd::Auf(ex.len())
+        } else if ex.windows(2).all(|w| w[0].0 > w[1].0) {
+            ExOrd::Ab(ex.len())
+        } else {
+            ExOrd::V(self.sorted_exons())
+        }
+    }
+
     /// Exons genomisch aufsteigend sortiert, mit Index in Transkriptrichtung.
     pub fn sorted_exons(&self) -> Vec<usize> {
         let mut v: Vec<usize> = (0..self.exons.len()).collect();
@@ -123,7 +140,9 @@ impl Tx {
         let mut start = start0;
         let mut used = false;
         let mut last_end = 0;
-        for &i in &self.sorted_exons() {
+        let ord = self.exon_ord();
+        for k in 0..ord.len() {
+            let i = ord.get(k);
             let (s, e) = self.exons[i];
             if e < start0 || s > end {
                 continue;
@@ -308,6 +327,19 @@ fn parse_attrs(s: &str) -> (HashMap<String, String>, Vec<String>) {
     (m, tags)
 }
 
+/// Erster Wert eines Attributs wie `parse_attrs` (ohne alle anzulegen).
+fn attr<'a>(s: &'a str, key: &str) -> Option<&'a str> {
+    for part in s.split(';') {
+        let part = part.trim();
+        if let Some((k, v)) = part.split_once(' ') {
+            if k == key && k != "tag" {
+                return Some(v.trim().trim_matches('"'));
+            }
+        }
+    }
+    None
+}
+
 fn split_version(id: &str) -> (String, String) {
     match id.rsplit_once('.') {
         Some((a, b)) if b.chars().all(|c| c.is_ascii_digit()) => (a.to_string(), b.to_string()),
@@ -408,9 +440,8 @@ fn gtf_zeilen<'a>(zeilen: impl Iterator<Item = &'a str>, want: &[String]) -> (Ha
         if !matches!(feat, "transcript" | "exon" | "CDS" | "stop_codon" | "Selenocysteine") {
             continue;
         }
-        let (attrs, tags) = parse_attrs(t[8]);
-        let tid = match attrs.get("transcript_id") {
-            Some(x) => x.clone(),
+        let tid = match attr(t[8], "transcript_id") {
+            Some(x) => x,
             None => continue,
         };
         // Pseudoautosomale Kopien auf chrY (GENCODE "_PAR_Y") kennt der
@@ -420,12 +451,14 @@ fn gtf_zeilen<'a>(zeilen: impl Iterator<Item = &'a str>, want: &[String]) -> (Ha
         }
         let s: i64 = t[3].parse().unwrap_or(0);
         let e: i64 = t[4].parse().unwrap_or(0);
-        let r = txs.entry(tid.clone()).or_insert_with(|| {
-            order.push(tid.clone());
-            RawTx::default()
-        });
+        if !txs.contains_key(tid) {
+            order.push(tid.to_string());
+            txs.insert(tid.to_string(), RawTx::default());
+        }
+        let r = txs.get_mut(tid).unwrap();
         match feat {
             "transcript" => {
+                let (attrs, tags) = parse_attrs(t[8]);
                 r.attrs = attrs;
                 r.tags = tags;
                 r.chrom = t[0].to_string();
@@ -434,17 +467,17 @@ fn gtf_zeilen<'a>(zeilen: impl Iterator<Item = &'a str>, want: &[String]) -> (Ha
                 r.end = e;
             }
             "exon" => {
-                let n: i64 = attrs.get("exon_number").and_then(|x| x.parse().ok()).unwrap_or(0);
+                let n: i64 = attr(t[8], "exon_number").and_then(|x| x.parse().ok()).unwrap_or(0);
                 r.exons.push((s, e, n));
             }
             "CDS" => {
                 let fr: i64 = t[7].parse().unwrap_or(0);
                 r.cds.push((s, e, fr));
-                if let Some(p) = attrs.get("protein_id") {
-                    r.protein_id = p.clone();
+                if let Some(p) = attr(t[8], "protein_id") {
+                    r.protein_id = p.to_string();
                 }
-                if let Some(c) = attrs.get("ccdsid") {
-                    r.ccds = c.clone();
+                if let Some(c) = attr(t[8], "ccdsid") {
+                    r.ccds = c.to_string();
                 }
             }
             "stop_codon" => r.stop.push((s, e)),
@@ -623,4 +656,40 @@ pub fn ensembl_translate(tx: &Tx) -> Vec<u8> {
         }
     }
     p
+}
+
+/// Exon-Reihenfolge genomisch aufsteigend (siehe `Tx::exon_ord`).
+pub enum ExOrd {
+    Auf(usize),
+    Ab(usize),
+    V(Vec<usize>),
+}
+
+impl ExOrd {
+    #[inline]
+    pub fn len(&self) -> usize {
+        match self {
+            ExOrd::Auf(n) | ExOrd::Ab(n) => *n,
+            ExOrd::V(v) => v.len(),
+        }
+    }
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    #[inline]
+    pub fn get(&self, k: usize) -> usize {
+        match self {
+            ExOrd::Auf(_) => k,
+            ExOrd::Ab(n) => n - 1 - k,
+            ExOrd::V(v) => v[k],
+        }
+    }
+}
+
+/// Schalter ANNO_CDNA_ZAHL=0: Exons wieder je Aufruf sortieren (und
+/// cDNA-Position über Zwischentext, src/hgvs.rs).
+pub(crate) fn schalter_exon_ord() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_CDNA_ZAHL").map(|v| v != "0").unwrap_or(true))
 }

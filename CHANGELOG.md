@@ -117,7 +117,7 @@
   kürzt das GENCODE-GTF auf die Zeilen, die annotate liest (v49: 93 auf 84 MB).
 - Paketformat 2 (AWGPAK2, AWGTAB2) mit eigenem Entropiecodierer (rANS, 4
   verschränkte Zustände, Ordnung 0 oder 1, reines Rust, src/rans.rs). Je
-  Teilstrom wird der schnellste Codierer genommen, der höchstens 10 % größer ist
+  Teilstrom wird der schnellste Codierer genommen, der höchstens 10 % (jetzt 60 %, siehe unten) größer ist
   als der kleinste (roh, rANS 0, rANS 1, LZMA2). gnomAD: Gruppen-AC/AN je Gruppe
   getrennt, varints in Byte-Ebenen; 41 Blöcke 1 % kleiner als AWGPAK1, Einträge
   gleich. rsID-Listen als Zahlen (Wiederholung der vorigen/vorletzten ID oder 4
@@ -144,6 +144,27 @@
   geprüft, 5,05 → 5,01 GB; Grundpaket 5,18 GB. HG002 ganz mit Grundpaket und
   rsIDs (Cloud, 4 Kerne): 11 min 24 s → 5 min 14 s, Ausgabe byte-gleich
   (rsIDs noch ohne Zahlen-Codierer, siehe oben).
+- rsIDs ins Format 2 mit Zahlen-Codierer umgepackt (1.287.648.045 Einträge,
+  jeder Block geprüft, 5,92 → 5,39 GB). HG002 ganz mit Grundpaket und rsIDs:
+  5 min 14 s → 3 min 00 s, byte-gleich. `ANNO_ZEIT=1` gibt die Rechenzeit je
+  Schritt aus (HG002: CSQ 162 s, gnomAD 212 s, rsID 183 s, ClinVar 41 s,
+  Anhängen 77 s, über alle Threads).
+- gnomAD, ClinVar und rsIDs werden in einem Durchgang an die Zeile gehängt
+  (vorher drei Mal zerlegt und neu gebaut), chr21 byte-gleich. ClinVar-Blöcke
+  werden je 5 Mb einmal entpackt und von allen Threads geteilt.
+- Format 2, Blöcke ab jetzt: gnomAD mit Gruppen-Bitfeld (nur Gruppen mit AC>0
+  stehen in den Gruppen-Strömen; 61 Blöcke −2,2 %, Auszug −8 %); rsID- und
+  ClinVar-Tabellen mit SNVs als ein Byte statt REF/ALT-Text (`ANNO_TAB_SNV=0`:
+  wie vorher). Ältere Format-2-Blöcke bleiben lesbar.
+- Codiererwahl mit Spielraum 1,6 statt 1,1 (mehr rANS, weniger LZMA2;
+  `ANNO_SPIELRAUM=1.1` packt wie vorher): 61 gnomAD-Blöcke +4,3 % Größe,
+  Auszug −32 %; 41 dbSNP-Blöcke mit SNV-Byte +1,5 % gegen vorher, Auszug
+  1,03 → 0,33 s.
+- CSQ schneller, byte-gleich (chr21): CSQ-Werte direkt in den Ausgabetext statt
+  über 27 Einzeltexte (`ANNO_CSQ_DIREKT=0`), cDNA-Position für HGVSc als Zahl
+  statt über Zwischentext und Exons ohne Sortieren, wenn sie geordnet
+  vorliegen (`ANNO_CDNA_ZAHL=0`). chr21 callgrind: 14,2 → 10,8 Mrd. Befehle in
+  annotate_line (−24 %).
 - `anno-wgs-validate cds-filtern`: Mehrproben-Datei auf MANE-CDS-Positionen kürzen.
 - Prüfcode `haplotyp`: Schlüssel Position und ALT (vorher las er bei
   aufgeteilten mehrallelischen Stellen nur eine Zeile, 5 Fälle auf chr22 galten

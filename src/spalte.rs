@@ -1,6 +1,10 @@
 //! Teilströme der Paketformate 2 (AWGPAK2, AWGTAB2): je Strom wird der
-//! schnellste Codierer genommen, dessen Ergebnis höchstens 10 % größer ist als
+//! schnellste Codierer genommen, dessen Ergebnis höchstens 60 % größer ist als
 //! das kleinste (roh, rANS Ordnung 0, rANS Ordnung 1, LZMA2 Stufe 9).
+//! Spielraum 1,6 statt 1,1 (ANNO_SPIELRAUM=1.1 packt wie vorher), gemessen an
+//! 61 gnomAD-Blöcken: +4,3 % Größe, Auszug −32 %; 41 dbSNP-Blöcke mit SNV-Code
+//! (src/tabelle.rs): +1,5 % gegen vorher, Auszug 1,03 → 0,33 s. Spielraum 2:
+//! gnomAD +16 %, Auszug nur −40 %.
 //!
 //! Gemessen an 41 gnomAD-Blöcken: LZMA2 entpackt rund 40 MB/s, rANS Ordnung 0
 //! rund 240 MB/s; bei Zahlenspalten ist rANS nach Aufteilung in Byte-Ebenen so
@@ -21,7 +25,8 @@ const R0: u8 = 2;
 const R1: u8 = 3;
 
 /// Spielraum, um den ein schnellerer Codierer größer sein darf.
-const SPIELRAUM: f64 = 1.10;
+const SPIELRAUM: f64 = 1.60;
+static SR: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
 
 /// Packt einen Strom (Codierer-Byte + Daten).
 pub fn packen(roh: &[u8]) -> io::Result<Vec<u8>> {
@@ -34,7 +39,8 @@ pub fn packen(roh: &[u8]) -> io::Result<Vec<u8>> {
     // Reihenfolge = Tempo beim Entpacken: roh, rANS 0, rANS 1, LZMA2.
     k.sort_by_key(|(c, _)| [0, 3, 1, 2][*c as usize]);
     let min = k.iter().map(|(_, d)| d.len()).min().unwrap();
-    let (c, d) = k.into_iter().find(|(_, d)| d.len() as f64 <= min as f64 * SPIELRAUM).unwrap();
+    let sr = *SR.get_or_init(|| std::env::var("ANNO_SPIELRAUM").ok().and_then(|v| v.parse().ok()).unwrap_or(SPIELRAUM));
+    let (c, d) = k.into_iter().find(|(_, d)| d.len() as f64 <= min as f64 * sr).unwrap();
     let mut o = Vec::with_capacity(d.len() + 1);
     o.push(c);
     o.extend(d);
