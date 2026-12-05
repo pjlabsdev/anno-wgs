@@ -399,6 +399,123 @@ fn gruppen_trennen(n: usize, sp: &[Vec<u8>]) -> io::Result<Vec<Vec<u8>>> {
 /// anzulegen), denn die Vorhersagen für AN und Gruppen-AN hängen von allen
 /// vorherigen Einträgen ab.
 fn aus_spalten(n: usize, sp: &mut [Strom], gr: &mut [Strom], nur: Option<&[u32]>) -> io::Result<Vec<Eintrag>> {
+    if let (Some(f), true) = (nur, schalter_springen()) {
+        return aus_spalten_springen(n, sp, gr, f);
+    }
+    aus_spalten_alt(n, sp, gr, nur)
+}
+
+/// Schalter ANNO_SPRINGEN=0: beim Auszug jede Spalte Eintrag für Eintrag lesen.
+fn schalter_springen() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_SPRINGEN").map(|v| v != "0").unwrap_or(true))
+}
+
+/// Wie `aus_spalten_alt` mit `nur`, aber Spalten ohne Zustand (Filter, AC,
+/// nhomalt, FAF, grpmax und bei Blöcken mit Bitfeld die Gruppen-AC) werden für
+/// nicht gesuchte Einträge nicht einzeln gelesen, sondern vor dem nächsten
+/// gesuchten in einem Zug übersprungen (`Strom::ueberspringen`). Gelesen
+/// werden je Eintrag nur Position, Allel-Code (und Allel-Text), AN und die
+/// Gruppen-AN, deren Vorhersage vom vorigen Eintrag abhängt.
+/// gnomAD-Auszug (callgrind): aus_spalten 525 Befehle je Eintrag.
+fn aus_spalten_springen(n: usize, sp: &mut [Strom], gr: &mut [Strom], f: &[u32]) -> io::Result<Vec<Eintrag>> {
+    let dict: Vec<String> = String::from_utf8_lossy(&sp[4].p[0]).split('\n').map(|s| s.to_string()).collect();
+    let mut out = Vec::new();
+    let (mut lpos, mut lan) = (0i64, 0i64);
+    let mut ratio = [0.0f64; 8];
+    let mut ni = 0usize;
+    let maske = gr.len() == 17;
+    // Noch zu überspringende Werte je Spalte ohne Zustand und je Gruppen-AC.
+    let mut offen = 0usize;
+    let mut g_offen = [0usize; 8];
+    for _ in 0..n {
+        lpos += unzz(sp[0].v()?);
+        let pos = lpos as u32;
+        while ni < f.len() && f[ni] < pos {
+            ni += 1;
+        }
+        let will = ni < f.len() && f[ni] == pos;
+        let c = sp[1].v()? as u8;
+        let (mut r, mut a) = (Vec::new(), Vec::new());
+        if c == 0 {
+            for z in [&mut r, &mut a] {
+                let s = &mut sp[2];
+                let l = vget(&s.p[0], &mut s.k[0])? as usize;
+                let x = s.p[0].get(s.k[0]..s.k[0] + l).ok_or_else(|| fehler("Paket: Allel abgeschnitten"))?;
+                if will {
+                    z.extend(x);
+                }
+                s.k[0] += l;
+            }
+        } else if will {
+            r = vec![BASEN[((c - 1) / 4) as usize]];
+            a = vec![BASEN[((c - 1) % 4) as usize]];
+        }
+        lan += unzz(sp[6].v()?);
+        let an = lan as u64;
+        let m = if maske {
+            let s = &mut gr[16];
+            let m = *s.p[0].get(s.k[0]).ok_or_else(|| fehler("Paket: Bitfeld abgeschnitten"))?;
+            s.k[0] += 1;
+            m
+        } else {
+            0xff
+        };
+        let mut gac = [0u64; 8];
+        let mut gan = [0u64; 8];
+        for g in 0..8 {
+            if m >> g & 1 == 0 {
+                continue;
+            }
+            let x = if maske {
+                if !will {
+                    g_offen[g] += 1;
+                    1
+                } else {
+                    gr[g].ueberspringen(g_offen[g])?;
+                    g_offen[g] = 0;
+                    gr[g].v()? + 1
+                }
+            } else {
+                gr[g].v()?
+            };
+            gac[g] = x;
+            if x > 0 {
+                let p = (an as f64 * ratio[g]).round() as i64;
+                gan[g] = (p + unzz(gr[8 + g].v()?)) as u64;
+                if an > 0 {
+                    ratio[g] = gan[g] as f64 / an as f64;
+                }
+            }
+        }
+        if !will {
+            offen += 1;
+            continue;
+        }
+        for k in [3, 5, 7, 10, 11] {
+            sp[k].ueberspringen(offen)?;
+        }
+        offen = 0;
+        let id = sp[3].v()? as usize;
+        let ac = sp[5].v()?;
+        let nh = sp[7].v()?;
+        let fv = sp[10].v()?;
+        let gv = sp[11].v()? as u8;
+        let mut e = Eintrag { pos, r#ref: r, alt: a, gac, gan, ..Default::default() };
+        e.filter = dict.get(id).cloned().ok_or_else(|| fehler("Paket: Filter fehlt"))?;
+        e.ac = ac;
+        e.an = an;
+        e.nhomalt = nh;
+        if fv > 0 {
+            e.faf = (faf_vorhersage(&e) - unzz(fv - 1)) as u64;
+        }
+        e.grpmax = if gv == 0 { grpmax_vorhersage(&e) } else { gv - 1 };
+        out.push(e);
+    }
+    Ok(out)
+}
+
+fn aus_spalten_alt(n: usize, sp: &mut [Strom], gr: &mut [Strom], nur: Option<&[u32]>) -> io::Result<Vec<Eintrag>> {
     let dict: Vec<String> = String::from_utf8_lossy(&sp[4].p[0]).split('\n').map(|s| s.to_string()).collect();
     let mut out = Vec::with_capacity(if nur.is_some() { 0 } else { n });
     let (mut lpos, mut lan) = (0i64, 0i64);
@@ -1025,6 +1142,24 @@ mod tests {
         let viele: Vec<Eintrag> = (0..3000).map(|k| { let mut e = es[k % 5].clone(); e.pos = 5_000_000 + k as u32 * 7; e }).collect();
         for x in [&es[..], &viele[..]] {
             assert_eq!(block_dekodieren2(&block_kodieren2(x).unwrap()).unwrap(), x);
+        }
+        // Auszug mit Überspringen gleich Auszug Eintrag für Eintrag, in allen
+        // drei Aufbauten (Format 1, Format 2 mit und ohne Bitfeld).
+        let nur: Vec<u32> = viele.iter().enumerate().filter(|(k, _)| k % 37 == 3 || k % 101 == 0).map(|(_, e)| e.pos).collect();
+        let soll: Vec<Eintrag> = viele.iter().filter(|e| nur.contains(&e.pos)).cloned().collect();
+        let b2 = block_kodieren2(&viele).unwrap();
+        let b1 = block_kodieren(&viele).unwrap();
+        for (b, v2) in [(&b1, false), (&b2, true)] {
+            for ohne_maske in [false, true] {
+                let (n, mut sp, mut g) = if v2 { stroeme2(b).unwrap() } else { stroeme1(b).unwrap() };
+                if ohne_maske && g.len() == 17 {
+                    continue;
+                }
+                let a = aus_spalten_springen(n, &mut sp, &mut g, &nur).unwrap();
+                assert_eq!(a, soll);
+                let (n, mut sp, mut g) = if v2 { stroeme2(b).unwrap() } else { stroeme1(b).unwrap() };
+                assert_eq!(aus_spalten_alt(n, &mut sp, &mut g, Some(&nur)).unwrap(), soll);
+            }
         }
     }
 

@@ -278,6 +278,45 @@ pub fn entpacken(b: &[u8]) -> io::Result<Vec<u8>> {
 /// Zustand k % N); eigene Schleife, damit die Zustände in Registern bleiben.
 #[inline(never)]
 fn o0(d: &[u8], tab: &[u32; M as usize], x: &mut [u32; N], out: &mut [u8], p: &mut usize) -> io::Result<()> {
+    if !schalter_o0_schnell() {
+        return o0_alt(d, tab, x, out, p);
+    }
+    // Je Gruppe von N Symbolen werden höchstens N Wörter (2·N Bytes)
+    // nachgeladen: ist so viel da, entfällt die Prüfung je Wort. Der Rest
+    // (Ende der Daten) läuft über den geprüften Weg; k bleibt ein Vielfaches
+    // von N, die Zuordnung Symbol → Zustand also gleich.
+    let n = out.len();
+    let mut q = *p;
+    let mut xs = *x;
+    let mut k = 0;
+    while k + N <= n && q + 2 * N <= d.len() {
+        for j in 0..N {
+            let r = xs[j] & (M - 1);
+            let e = tab[r as usize];
+            let mut xn = (((e >> 8) & 0xfff) + 1) * (xs[j] >> BITS) + r - (e >> 20);
+            if xn < L {
+                // SAFETY: q + 2 <= (Anfang der Gruppe) + 2·N <= d.len().
+                let w = unsafe { u16::from_le_bytes([*d.get_unchecked(q), *d.get_unchecked(q + 1)]) };
+                xn = (xn << 16) | w as u32;
+                q += 2;
+            }
+            xs[j] = xn;
+            out[k + j] = e as u8;
+        }
+        k += N;
+    }
+    *x = xs;
+    *p = q;
+    o0_alt(d, tab, x, &mut out[k..], p)
+}
+
+/// Schalter ANNO_RANS_SCHNELL=0: rANS Ordnung 0 mit Prüfung je Wort.
+fn schalter_o0_schnell() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_RANS_SCHNELL").map(|v| v != "0").unwrap_or(true))
+}
+
+fn o0_alt(d: &[u8], tab: &[u32; M as usize], x: &mut [u32; N], out: &mut [u8], p: &mut usize) -> io::Result<()> {
     for chunk in out.chunks_mut(N) {
         for (j, o) in chunk.iter_mut().enumerate() {
             let xs = x[j];

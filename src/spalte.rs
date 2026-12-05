@@ -121,6 +121,44 @@ impl Strom {
         self.k[e] += 1;
         Ok(c)
     }
+    /// Überspringt `c` varints (Ebenen: erstes Byte je Wert in Ebene 0, je
+    /// Fortsetzung eines in Ebene 1, ab dem dritten Byte Ebene 2).
+    pub fn ueberspringen(&mut self, c: usize) -> io::Result<()> {
+        if c == 0 {
+            return Ok(());
+        }
+        let ende = |s: &[u8], k: &mut usize, mut c: usize| -> io::Result<()> {
+            // c Werte enden je an einem Byte < 0x80.
+            for (j, &b) in s[*k..].iter().enumerate() {
+                if b < 0x80 {
+                    c -= 1;
+                    if c == 0 {
+                        *k += j + 1;
+                        return Ok(());
+                    }
+                }
+            }
+            Err(fehler("Strom: varint abgeschnitten"))
+        };
+        if !self.eben {
+            return ende(&self.p[0], &mut self.k[0], c);
+        }
+        let hoch = |s: &[u8]| s.iter().filter(|&&b| b >= 0x80).count();
+        let a = self.p[0].get(self.k[0]..self.k[0] + c).ok_or_else(|| fehler("Strom: varint abgeschnitten"))?;
+        let n1 = hoch(a);
+        self.k[0] += c;
+        if n1 == 0 {
+            return Ok(());
+        }
+        let b = self.p[1].get(self.k[1]..self.k[1] + n1).ok_or_else(|| fehler("Strom: varint abgeschnitten"))?;
+        let n2 = hoch(b);
+        self.k[1] += n1;
+        if n2 == 0 {
+            return Ok(());
+        }
+        ende(&self.p[2], &mut self.k[2], n2)
+    }
+
     #[inline]
     pub fn v(&mut self) -> io::Result<u64> {
         if !self.eben {
@@ -199,10 +237,30 @@ mod tests {
         ebenen_schreiben(&mut o, &w).unwrap();
         let mut i = 0;
         let mut st = ebenen_strom(&o, &mut i).unwrap();
-        let mut fl = Strom::flach(w);
+        let mut fl = Strom::flach(w.clone());
         for &x in &xs {
             assert_eq!(st.v().unwrap(), x);
             assert_eq!(fl.v().unwrap(), x);
         }
+        // Überspringen in Sprüngen beliebiger Länge.
+        let mut i = 0;
+        let mut st = ebenen_strom(&o, &mut i).unwrap();
+        let mut fl = Strom::flach(w.clone());
+        let mut j = 0;
+        let mut c = 0;
+        while j < xs.len() {
+            c = c.min(xs.len() - j);
+            st.ueberspringen(c).unwrap();
+            fl.ueberspringen(c).unwrap();
+            j += c;
+            if j >= xs.len() {
+                break;
+            }
+            assert_eq!(st.v().unwrap(), xs[j]);
+            assert_eq!(fl.v().unwrap(), xs[j]);
+            j += 1;
+            c = (c * 7 + 3) % 41;
+        }
+        assert!(st.ueberspringen(1).is_err() && fl.ueberspringen(1).is_err());
     }
 }

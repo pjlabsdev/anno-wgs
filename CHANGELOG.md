@@ -179,6 +179,13 @@
   (`ANNO_ZUTEILER=0`: kein Vorrat). HG002 ganz, je dreimal im Wechsel, Median:
   2 min 02 s → 1 min 54 s, Rechenzeit 7 min 16 s → 6 min 46 s (CSQ 159 → 129 s,
   Anhängen 54 → 41 s), byte-gleich.
+- gnomAD-Auszug: Spalten ohne Zustand (Filter, AC, nhomalt, FAF, grpmax,
+  Gruppen-AC bei Blöcken mit Bitfeld) werden für nicht gesuchte Einträge in
+  einem Zug übersprungen statt einzeln gelesen (`ANNO_SPRINGEN=0`: wie
+  vorher), 60 Blöcke −15 % Befehle. rANS Ordnung 0 ohne Prüfung je Wort, wenn
+  genug Daten da sind (`ANNO_RANS_SCHNELL=0`), −6 % Befehle. HG002 ganz, je
+  zweimal im Wechsel: gnomAD 141/133 → 121/118 s Rechenzeit, gesamt
+  2:01/1:53 → 1:52/1:50, byte-gleich.
 - `anno-wgs-validate cds-filtern`: Mehrproben-Datei auf MANE-CDS-Positionen kürzen.
 - Prüfcode `haplotyp`: Schlüssel Position und ALT (vorher las er bei
   aufgeteilten mehrallelischen Stellen nur eine Zeile, 5 Fälle auf chr22 galten
