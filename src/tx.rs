@@ -7,7 +7,7 @@ use crate::seq::{revcomp, CodonTable};
 use flate2::read::MultiGzDecoder;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
 #[derive(Clone, Debug, Default)]
@@ -91,6 +91,23 @@ impl Tx {
         }
     }
 
+    /// Wie `sorted_exons`, aber ohne Sortieren, wenn die Exons schon
+    /// aufsteigend oder streng absteigend gespeichert sind (fast immer).
+    /// chr21 callgrind: sorted_exons ~8 % der CSQ-Befehle.
+    pub fn exon_ord(&self) -> ExOrd {
+        let ex = &self.exons;
+        if !schalter_exon_ord() {
+            return ExOrd::V(self.sorted_exons());
+        }
+        if ex.windows(2).all(|w| w[0].0 <= w[1].0) {
+            ExOrd::Auf(ex.len())
+        } else if ex.windows(2).all(|w| w[0].0 > w[1].0) {
+            ExOrd::Ab(ex.len())
+        } else {
+            ExOrd::V(self.sorted_exons())
+        }
+    }
+
     /// Exons genomisch aufsteigend sortiert, mit Index in Transkriptrichtung.
     pub fn sorted_exons(&self) -> Vec<usize> {
         let mut v: Vec<usize> = (0..self.exons.len()).collect();
@@ -123,7 +140,9 @@ impl Tx {
         let mut start = start0;
         let mut used = false;
         let mut last_end = 0;
-        for &i in &self.sorted_exons() {
+        let ord = self.exon_ord();
+        for k in 0..ord.len() {
+            let i = ord.get(k);
             let (s, e) = self.exons[i];
             if e < start0 || s > end {
                 continue;
@@ -308,6 +327,19 @@ fn parse_attrs(s: &str) -> (HashMap<String, String>, Vec<String>) {
     (m, tags)
 }
 
+/// Erster Wert eines Attributs wie `parse_attrs` (ohne alle anzulegen).
+fn attr<'a>(s: &'a str, key: &str) -> Option<&'a str> {
+    for part in s.split(';') {
+        let part = part.trim();
+        if let Some((k, v)) = part.split_once(' ') {
+            if k == key && k != "tag" {
+                return Some(v.trim().trim_matches('"'));
+            }
+        }
+    }
+    None
+}
+
 fn split_version(id: &str) -> (String, String) {
     match id.rsplit_once('.') {
         Some((a, b)) if b.chars().all(|c| c.is_ascii_digit()) => (a.to_string(), b.to_string()),
@@ -316,17 +348,84 @@ fn split_version(id: &str) -> (String, String) {
 }
 
 /// GTF lesen (gz oder Text). `want` filtert Chromosomen (leer = alle).
+/// Die Zeilen werden je Gruppe von Chromosomen gleichzeitig gelesen
+/// (`ANNO_GTF_PARALLEL=0`: nacheinander wie bisher; gleiches Ergebnis).
 pub fn read_gtf(path: &Path, want: &[String]) -> std::io::Result<Vec<RawTxPub>> {
-    let f = File::open(path)?;
-    let rdr: Box<dyn BufRead> = if path.extension().map(|e| e == "gz").unwrap_or(false) {
+    let mut f = File::open(path)?;
+    // BGZF (z. B. das Paket-GTF) wird auf mehreren Threads entpackt.
+    let mut kopf = [0u8; 14];
+    let bgzf = {
+        use std::io::{Read as _, Seek, SeekFrom};
+        let n = f.read(&mut kopf)?;
+        f.seek(SeekFrom::Start(0))?;
+        n == 14 && kopf[..2] == [0x1f, 0x8b] && kopf[3] & 4 != 0 && &kopf[12..14] == b"BC"
+    };
+    let mut rdr: Box<dyn BufRead> = if bgzf {
+        let t = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
+        Box::new(gc_io::bgzf::MtReader::new(f, t))
+    } else if path.extension().map(|e| e == "gz").unwrap_or(false) {
         Box::new(BufReader::with_capacity(1 << 20, MultiGzDecoder::new(f)))
     } else {
         Box::new(BufReader::with_capacity(1 << 20, f))
     };
+    if std::env::var("ANNO_GTF_PARALLEL").is_ok_and(|v| v == "0") {
+        let zeilen: Vec<String> = rdr.lines().collect::<std::io::Result<_>>()?;
+        let (mut txs, order) = gtf_zeilen(zeilen.iter().map(|s| s.as_str()), want);
+        return Ok(order.into_iter().filter_map(|id| txs.remove(&id).map(RawTxPub)).collect());
+    }
+    let mut text = String::new();
+    rdr.read_to_string(&mut text)?;
+    // In Stücke an Chromosomengrenzen teilen.
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16);
+    let ziel = text.len() / (threads * 4) + 1;
+    let mut stuecke: Vec<&str> = Vec::new();
+    let (mut beginn, mut i) = (0usize, 0usize);
+    let mut letztes: &str = "";
+    while i < text.len() {
+        let ende = text[i..].find('\n').map_or(text.len(), |k| i + k + 1);
+        let chrom = text[i..ende].split('\t').next().unwrap_or("");
+        if !text[i..].starts_with('#') && chrom != letztes {
+            if i - beginn >= ziel {
+                stuecke.push(&text[beginn..i]);
+                beginn = i;
+            }
+            letztes = chrom;
+        }
+        i = ende;
+    }
+    stuecke.push(&text[beginn..]);
+    let teile: Vec<(HashMap<String, RawTx>, Vec<String>)> = std::thread::scope(|sc| {
+        let mut h = Vec::new();
+        for k in 0..threads.min(stuecke.len()) {
+            let stuecke = &stuecke;
+            h.push(sc.spawn(move || stuecke.iter().skip(k).step_by(threads).map(|t| gtf_zeilen(t.lines(), want)).collect::<Vec<_>>()));
+        }
+        let mut je: Vec<Vec<_>> = h.into_iter().map(|x| x.join().unwrap()).collect();
+        // Zurück in Dateireihenfolge.
+        let mut out = Vec::with_capacity(stuecke.len());
+        for q in 0..stuecke.len() {
+            out.push(std::mem::take(&mut je[q % threads][q / threads]));
+        }
+        out
+    });
+    // Ein Transkript in zwei Stücken (gleiche ID auf zwei Chromosomen) wird
+    // nacheinander zusammengeführt wie bisher: dann den alten Weg nehmen.
+    let mut gesehen = std::collections::HashSet::new();
+    if !teile.iter().all(|(_, o)| o.iter().all(|id| gesehen.insert(id.as_str()))) {
+        let (mut txs, order) = gtf_zeilen(text.lines(), want);
+        return Ok(order.into_iter().filter_map(|id| txs.remove(&id).map(RawTxPub)).collect());
+    }
+    let mut out = Vec::new();
+    for (mut txs, order) in teile {
+        out.extend(order.into_iter().filter_map(|id| txs.remove(&id).map(RawTxPub)));
+    }
+    Ok(out)
+}
+
+fn gtf_zeilen<'a>(zeilen: impl Iterator<Item = &'a str>, want: &[String]) -> (HashMap<String, RawTx>, Vec<String>) {
     let mut txs: HashMap<String, RawTx> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
-    for line in rdr.lines() {
-        let line = line?;
+    for line in zeilen {
         if line.starts_with('#') {
             continue;
         }
@@ -341,9 +440,8 @@ pub fn read_gtf(path: &Path, want: &[String]) -> std::io::Result<Vec<RawTxPub>> 
         if !matches!(feat, "transcript" | "exon" | "CDS" | "stop_codon" | "Selenocysteine") {
             continue;
         }
-        let (attrs, tags) = parse_attrs(t[8]);
-        let tid = match attrs.get("transcript_id") {
-            Some(x) => x.clone(),
+        let tid = match attr(t[8], "transcript_id") {
+            Some(x) => x,
             None => continue,
         };
         // Pseudoautosomale Kopien auf chrY (GENCODE "_PAR_Y") kennt der
@@ -353,12 +451,14 @@ pub fn read_gtf(path: &Path, want: &[String]) -> std::io::Result<Vec<RawTxPub>> 
         }
         let s: i64 = t[3].parse().unwrap_or(0);
         let e: i64 = t[4].parse().unwrap_or(0);
-        let r = txs.entry(tid.clone()).or_insert_with(|| {
-            order.push(tid.clone());
-            RawTx::default()
-        });
+        if !txs.contains_key(tid) {
+            order.push(tid.to_string());
+            txs.insert(tid.to_string(), RawTx::default());
+        }
+        let r = txs.get_mut(tid).unwrap();
         match feat {
             "transcript" => {
+                let (attrs, tags) = parse_attrs(t[8]);
                 r.attrs = attrs;
                 r.tags = tags;
                 r.chrom = t[0].to_string();
@@ -367,17 +467,17 @@ pub fn read_gtf(path: &Path, want: &[String]) -> std::io::Result<Vec<RawTxPub>> 
                 r.end = e;
             }
             "exon" => {
-                let n: i64 = attrs.get("exon_number").and_then(|x| x.parse().ok()).unwrap_or(0);
+                let n: i64 = attr(t[8], "exon_number").and_then(|x| x.parse().ok()).unwrap_or(0);
                 r.exons.push((s, e, n));
             }
             "CDS" => {
                 let fr: i64 = t[7].parse().unwrap_or(0);
                 r.cds.push((s, e, fr));
-                if let Some(p) = attrs.get("protein_id") {
-                    r.protein_id = p.clone();
+                if let Some(p) = attr(t[8], "protein_id") {
+                    r.protein_id = p.to_string();
                 }
-                if let Some(c) = attrs.get("ccdsid") {
-                    r.ccds = c.clone();
+                if let Some(c) = attr(t[8], "ccdsid") {
+                    r.ccds = c.to_string();
                 }
             }
             "stop_codon" => r.stop.push((s, e)),
@@ -385,10 +485,7 @@ pub fn read_gtf(path: &Path, want: &[String]) -> std::io::Result<Vec<RawTxPub>> 
             _ => {}
         }
     }
-    Ok(order
-        .into_iter()
-        .filter_map(|id| txs.remove(&id).map(RawTxPub))
-        .collect())
+    (txs, order)
 }
 
 #[derive(Clone)]
@@ -559,4 +656,40 @@ pub fn ensembl_translate(tx: &Tx) -> Vec<u8> {
         }
     }
     p
+}
+
+/// Exon-Reihenfolge genomisch aufsteigend (siehe `Tx::exon_ord`).
+pub enum ExOrd {
+    Auf(usize),
+    Ab(usize),
+    V(Vec<usize>),
+}
+
+impl ExOrd {
+    #[inline]
+    pub fn len(&self) -> usize {
+        match self {
+            ExOrd::Auf(n) | ExOrd::Ab(n) => *n,
+            ExOrd::V(v) => v.len(),
+        }
+    }
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    #[inline]
+    pub fn get(&self, k: usize) -> usize {
+        match self {
+            ExOrd::Auf(_) => k,
+            ExOrd::Ab(n) => n - 1 - k,
+            ExOrd::V(v) => v[k],
+        }
+    }
+}
+
+/// Schalter ANNO_CDNA_ZAHL=0: Exons wieder je Aufruf sortieren (und
+/// cDNA-Position über Zwischentext, src/hgvs.rs).
+pub(crate) fn schalter_exon_ord() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_CDNA_ZAHL").map(|v| v != "0").unwrap_or(true))
 }

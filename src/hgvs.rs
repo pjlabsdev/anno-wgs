@@ -277,6 +277,91 @@ impl<'a> Ctx<'a> {
 
     /// `_get_cDNA_position` für eine Position im Transkriptausschnitt (1-basiert).
     fn cdna_position(&self, p: i64) -> Option<String> {
+        if crate::tx::schalter_exon_ord() {
+            return self.cdna_position_zahl(p);
+        }
+        self.cdna_position_text(p)
+    }
+
+    /// Wie `cdna_position_text`, aber mit Zahlen statt Zwischentext und ohne
+    /// sortierte Exon-Liste, wenn die Exons schon geordnet sind (chr21
+    /// callgrind: 3.300 Befehle je Aufruf, davon der Großteil Text).
+    fn cdna_position_zahl(&self, p: i64) -> Option<String> {
+        use std::fmt::Write;
+        let tx = self.tx;
+        let strand = tx.strand;
+        let pos = if strand > 0 { tx.start + p - 1 } else { tx.end - p + 1 };
+        let ex = &tx.exons;
+        let ord = tx.exon_ord();
+        let n = ord.len();
+        let order = |k: usize| ord.get(k);
+        // (Koordinate, Versatz mit Vorzeichen '+' oder '-')
+        let mut cp: Option<(i64, Option<(bool, i64)>)> = None;
+        for k in 0..n {
+            let i = order(k);
+            let (es, ee) = ex[i];
+            if pos > ee {
+                continue;
+            }
+            if pos >= es {
+                cp = Some((tx.exon_cdna[i].0 + if strand > 0 { pos - es } else { ee - pos }, None));
+                break;
+            }
+            let prev = order(if k == 0 { n - 1 } else { k - 1 });
+            let up = (pos - ex[prev].1).abs();
+            let down = (es - pos).abs();
+            cp = Some(if up < down || (up == down && strand >= 0) {
+                if strand >= 0 { (tx.exon_cdna[prev].1, Some((true, up))) } else { (tx.exon_cdna[prev].0, Some((false, up))) }
+            } else if strand >= 0 {
+                (tx.exon_cdna[i].0, Some((false, down)))
+            } else {
+                (tx.exon_cdna[i].1, Some((true, down)))
+            });
+            break;
+        }
+        let (coord, mut off) = cp?;
+        // Der Text-Weg liest nur führende Ziffern: negative Koordinate = None.
+        if coord < 0 {
+            return None;
+        }
+        let mut o = String::with_capacity(16);
+        let mut star = false;
+        let mut plus_weg = false;
+        if let Some(stop) = tx.cdna_coding_end {
+            if coord > stop {
+                let _ = write!(o, "*{}", coord - stop);
+                star = true;
+            } else if coord == stop && off.is_some() {
+                plus_weg = true;
+                o.push('*');
+                star = true;
+            }
+        }
+        if !star {
+            if let Some(st) = tx.cdna_coding_start {
+                let mut c = coord;
+                if c >= st {
+                    c += 1;
+                }
+                let _ = write!(o, "{}", c - st);
+            } else {
+                let _ = write!(o, "{coord}");
+            }
+        }
+        if let Some((plus, x)) = off.take() {
+            if plus {
+                if !plus_weg {
+                    o.push('+');
+                }
+            } else {
+                o.push('-');
+            }
+            let _ = write!(o, "{x}");
+        }
+        Some(o)
+    }
+
+    fn cdna_position_text(&self, p: i64) -> Option<String> {
         let tx = self.tx;
         let strand = tx.strand;
         let pos = if strand > 0 { tx.start + p - 1 } else { tx.end - p + 1 };
@@ -923,3 +1008,4 @@ pub fn hgvsg(chrom: &[u8], acc: &str, v: &Var) -> Option<String> {
     }
     Some(if v.start == v.end { format!("{acc}:g.{}delins{a_s}", v.start) } else { format!("{acc}:g.{}_{}delins{a_s}", v.start, v.end) })
 }
+

@@ -55,6 +55,141 @@
 - ClinVar 2025-05-04, chr21: HGVSg 40.870 von 40.887 gleich (99,958 %). Die 17
   übrigen sind zusammengesetzte Wiederholungsangaben von ClinVar bei langen
   Einfügungen; unsere Angabe (`ins`) beschreibt dieselbe Variante.
+- `anno-wgs-validate namen`: HGVSc/HGVSp gegen die ClinVar-Namen auf dem
+  MANE-Transkript (RefSeq über MANE 0.95 auf Ensembl abgebildet). chr21,
+  40.013 Namen: anno-wgs und VEP 116.3 gleich, HGVSc 99,420 % (174 der 232
+  Reste: ClinVar-Wiederholungsschreibweise), HGVSp 99,189 %; die Reste sind
+  ClinVar-Schreibweisen und RefSeq-Transkriptunterschiede
+  (`validation/results/clinvar_namen`).
+- Datenpaket gnomAD (Format AWGPAK1, `src/paket.rs`): gnomAD joint v4.1 exakt,
+  nur Varianten mit AC>0, Spalten einzeln mit LZMA2 (reines Rust, lzma-rust2
+  0.26.0). chr21: 9.825.090 Varianten in 70,3 MB (7,15 Byte je Variante),
+  `anno-wgs-paket pruefen` liest jede Variante zurück, 0 Abweichungen.
+  FAF95 wird als Abstand zu einer Näherung gespeichert (gnomAD rechnet sie mit
+  einem anderen AN, nicht nachrechenbar), grpmax nachgerechnet mit Ausnahmen.
+  Gruppen-AN nur bei Gruppen-AC>0.
+- `anno-wgs annotate --gnomad <paket.agp>`: 15 INFO-Felder `gnomAD_*`
+  (Number=A) je ALT, REF/ALT vorher wie gnomAD gekürzt; alte `gnomAD_*`-Felder
+  werden ersetzt. Ohne die Option ist die Ausgabe unverändert.
+- INFO/HCSQ: Liegen SNVs der ersten Probe im selben Codon auf demselben
+  Haplotyp (homozygot oder gleich phasiert), schreibt anno-wgs die gemeinsame
+  Wirkung (Codons, Aminosäuren, Folge, HGVSp); CSQ bleibt wie VEP. GIAB HG002:
+  52 Fälle, anno-wgs HCSQ 52 richtig, VEP 116.3 0 richtig (Wahrheit aus
+  Referenz und genetischem Code, `anno-wgs-validate haplotyp`,
+  `validation/results/haplotyp_hg002`). HGDP+1KG phasiert (rund 4.100
+  Menschen): chr21 15.998 Fälle, anno-wgs alle richtig, VEP 0; chr22
+  (Prüfsatz) 5.128 Fälle, anno-wgs alle richtig, VEP 1
+  (`validation/results/haplotyp_hgdp1kg`). Feld Sample: jede Probe der Datei.
+  Zwei ALT an derselben Position auf einem Haplotyp: keine Angabe.
+  Abschaltbar mit `ANNO_HAPLOTYP=0`.
+- ClinVar im Datenpaket (Format AWGTAB1, `src/tabelle.rs`): Textfelder je
+  Variante in Blöcken, Spalten einzeln mit LZMA2, Werte byte-genau. `anno-wgs-paket
+  clinvar` packt die ClinVar-VCF (ID und ganzes INFO, REF/ALT wie gnomAD gekürzt),
+  `clinvar-pruefen` liest jede Zeile zurück. ClinVar 2025-05-04: 3.497.846 Zeilen in
+  112 MB, 0 Abweichungen.
+- `anno-wgs annotate --clinvar <clinvar.awt>`: 9 INFO-Felder `ClinVar_*`
+  (ID, CLNSIG, CLNREVSTAT, CLNDN, CLNSIGCONF, ONC, ONCREVSTAT, SCI, SCIREVSTAT),
+  Number=A je ALT, Komma im Wert als `%2C`, mehrere ClinVar-Einträge eines
+  Allels mit `&`. Ohne die Option ist die Ausgabe unverändert.
+- `anno-wgs-paket zusammenfuegen`: gleichzeitig gepackte Teilpakete zu einem
+  Paket (Blöcke unverändert kopiert; ein Teil allein ergibt dieselbe Datei
+  byte-gleich). `pruefen` beginnt je Chromosom an dessen erstem Block, damit
+  sich Chromosomen getrennt und gleichzeitig prüfen lassen.
+- Ganzes Genom: gnomAD joint v4.1 mit 736.080.165 Varianten (AC>0) in 5,05 GB
+  (6,9 Byte je Variante), jede Variante zurückgelesen, 0 Abweichungen;
+  Grundpaket mit ClinVar und Transkripten 5,25 GB.
+- gnomAD-Blöcke werden vor dem Nachschlagen auf allen Threads entpackt (je
+  2.000 Zeilen). HG002 chr21 (55.210 Zeilen, ganzes GTF): 39,3 s auf 23,6 s,
+  ohne gnomAD 20,4 s; Ausgabe byte-gleich. Alter Weg mit `ANNO_VORLADEN=0`.
+- rsID-Zusatzpaket: `anno-wgs-paket dbsnp` packt dbSNP (RefSeq-Chromosomnamen,
+  je ALT eine Zeile, REF/ALT wie gnomAD gekürzt) als AWGTAB1 mit Feld RS.
+  `annotate --rsid <rsid.awt>` schreibt INFO/dbSNP (Number=A, mehrere mit `&`)
+  und füllt eine leere ID-Spalte. AWGTAB1-Blöcke werden gleichzeitig gepackt,
+  die Datei bleibt byte-gleich (dbSNP-Ausschnitt 10 Mio. Allele: 71 s auf 23 s).
+  dbSNP 156: 1.287.648.045 Allele in 5,92 GB; `dbsnp-pruefen` liest jedes Allel
+  zurück. ClinVar- und rsID-Blöcke werden wie gnomAD vorab gleichzeitig entpackt
+  (HG002 chr21 mit Grundpaket und rsIDs: 70,6 s auf 30,7 s, byte-gleich; 55.799
+  von 55.812 Allelen mit rsID). HG002 ganz (4.048.342 Zeilen, Cloud 4 Kerne):
+  Grundpaket und rsIDs 11 min 24 s; 4.094.024 von 4.095.611 Allelen mit rsID,
+  4.082.270 in gnomAD, 40.784 in ClinVar.
+- `anno-wgs annotate --paket <ordner>`: Transkripte (`*.gtf.gz`),
+  `gnomad.agp`, `clinvar.awt` und `rsid.awt` aus einem Ordner. `anno-wgs-paket transkripte`
+  kürzt das GENCODE-GTF auf die Zeilen, die annotate liest (v49: 93 auf 84 MB).
+- Paketformat 2 (AWGPAK2, AWGTAB2) mit eigenem Entropiecodierer (rANS, 4
+  verschränkte Zustände, Ordnung 0 oder 1, reines Rust, src/rans.rs). Je
+  Teilstrom wird der schnellste Codierer genommen, der höchstens 10 % (jetzt 60 %, siehe unten) größer ist
+  als der kleinste (roh, rANS 0, rANS 1, LZMA2). gnomAD: Gruppen-AC/AN je Gruppe
+  getrennt, varints in Byte-Ebenen; 41 Blöcke 1 % kleiner als AWGPAK1, Einträge
+  gleich. rsID-Listen als Zahlen (Wiederholung der vorigen/vorletzten ID oder 4
+  Bytes; mit „rs“ oder, wie im rsID-Paket, ohne): 20 dbSNP-Blöcke 6,04 → 5,51 MB,
+  Nachschlagen je Block 25 → 7,6 ms. Neue Pakete werden in Format 2
+  geschrieben, `ANNO_FORMAT2=0` schreibt Format 1 (byte-gleich); gelesen werden
+  beide. `anno-wgs-paket umpacken` packt ein Paket ins Format 2 und vergleicht
+  jeden Block (ClinVar: 3.497.846 Zeilen, 112 → 113 MB).
+- Nachschlagen legt nur noch die Einträge an den gesuchten Positionen an; die
+  übrigen werden nur überlesen. Je gnomAD-Block 43 ms (AWGPAK1) → 11 ms (AWGPAK2).
+- Pipeline: die Threads arbeiten ganze Blöcke zu 20.000 Zeilen gleichzeitig ab
+  (CSQ, HCSQ, gnomAD, ClinVar, rsIDs), das Hauptprogramm liest und lädt das
+  nächste Chromosom, ein eigener Thread schreibt in Eingabereihenfolge. Pakete
+  werden dafür nur lesend geöffnet (`Sicht`). HG002 chr21 mit allen Paketen
+  byte-gleich; alter Weg mit `ANNO_PIPELINE=0`.
+- Start: `anno-wgs-paket transkripte` behält nur die Attribute, die annotate
+  liest (v49: 84 → 56 MB, entpackt 2,86 → 0,90 GB; alter Inhalt mit
+  `ANNO_GTF_KURZ=0`), und das GTF wird je Gruppe von Chromosomen gleichzeitig
+  gelesen (`ANNO_GTF_PARALLEL=0`: nacheinander). HG002 chr21 ohne Paket (unter
+  Last) 27 s → 9 s, byte-gleich mit altem und neuem GTF. Das Paket-GTF ist BGZF
+  (61 MB) und wird auf mehreren Threads entpackt (`ANNO_GTF_BGZF=0`: gzip).
+- LZMA2 entpackt mit einem Wörterbuch nur so groß wie die Spalte (statt immer 4 MiB).
+- gnomAD ganz ins Format 2 umgepackt: 736.080.165 Einträge, jeder Block
+  geprüft, 5,05 → 5,01 GB; Grundpaket 5,18 GB. HG002 ganz mit Grundpaket und
+  rsIDs (Cloud, 4 Kerne): 11 min 24 s → 5 min 14 s, Ausgabe byte-gleich
+  (rsIDs noch ohne Zahlen-Codierer, siehe oben).
+- rsIDs ins Format 2 mit Zahlen-Codierer umgepackt (1.287.648.045 Einträge,
+  jeder Block geprüft, 5,92 → 5,39 GB). HG002 ganz mit Grundpaket und rsIDs:
+  5 min 14 s → 3 min 00 s, byte-gleich. `ANNO_ZEIT=1` gibt die Rechenzeit je
+  Schritt aus (HG002: CSQ 162 s, gnomAD 212 s, rsID 183 s, ClinVar 41 s,
+  Anhängen 77 s, über alle Threads).
+- gnomAD, ClinVar und rsIDs werden in einem Durchgang an die Zeile gehängt
+  (vorher drei Mal zerlegt und neu gebaut), chr21 byte-gleich. ClinVar-Blöcke
+  werden je 5 Mb einmal entpackt und von allen Threads geteilt.
+- Format 2, Blöcke ab jetzt: gnomAD mit Gruppen-Bitfeld (nur Gruppen mit AC>0
+  stehen in den Gruppen-Strömen; 61 Blöcke −2,2 %, Auszug −8 %); rsID- und
+  ClinVar-Tabellen mit SNVs als ein Byte statt REF/ALT-Text (`ANNO_TAB_SNV=0`:
+  wie vorher). Ältere Format-2-Blöcke bleiben lesbar.
+- Codiererwahl mit Spielraum 1,6 statt 1,1 (mehr rANS, weniger LZMA2;
+  `ANNO_SPIELRAUM=1.1` packt wie vorher): 61 gnomAD-Blöcke +4,3 % Größe,
+  Auszug −32 %; 41 dbSNP-Blöcke mit SNV-Byte +1,5 % gegen vorher, Auszug
+  1,03 → 0,33 s.
+- CSQ schneller, byte-gleich (chr21): CSQ-Werte direkt in den Ausgabetext statt
+  über 27 Einzeltexte (`ANNO_CSQ_DIREKT=0`), cDNA-Position für HGVSc als Zahl
+  statt über Zwischentext und Exons ohne Sortieren, wenn sie geordnet
+  vorliegen (`ANNO_CDNA_ZAHL=0`). chr21 callgrind: 14,2 → 10,8 Mrd. Befehle in
+  annotate_line (−24 %).
+- AF-Text mit einer Formatierung statt zwei (`ANNO_FMT6=0`: wie vorher; Test
+  an 400.000 Werten gleich). rsID-Listen: die ID wird nur für gesuchte Zeilen
+  gelesen (−6 % Befehle je Block).
+- Alle Pakete mit den neuen Blöcken umgepackt, jeder Block geprüft: gnomAD
+  5,01 → 5,22 GB, ClinVar 113 → 112 MB, rsIDs 5,39 → 5,44 GB; Grundpaket
+  5,40 GB. HG002 ganz mit Grundpaket und rsIDs (Cloud, 4 Kerne): 3 min 00 s →
+  1 min 56 s, byte-gleich. Rechenzeit über alle Threads: CSQ 153 s, gnomAD
+  213 → 126 s, rsID 183 → 68 s, ClinVar 41 → 19 s, Anhängen 77 → 51 s.
+- Eigener Speicherzuteiler (src/zuteiler.rs, reines Rust): kleine Blöcke bis
+  512 Bytes kommen nach dem Freigeben in einen Vorrat je Thread und
+  Größenklasse und werden von dort wieder ausgegeben, große gehen ans System
+  (`ANNO_ZUTEILER=0`: kein Vorrat). HG002 ganz, je dreimal im Wechsel, Median:
+  2 min 02 s → 1 min 54 s, Rechenzeit 7 min 16 s → 6 min 46 s (CSQ 159 → 129 s,
+  Anhängen 54 → 41 s), byte-gleich.
+- gnomAD-Auszug: Spalten ohne Zustand (Filter, AC, nhomalt, FAF, grpmax,
+  Gruppen-AC bei Blöcken mit Bitfeld) werden für nicht gesuchte Einträge in
+  einem Zug übersprungen statt einzeln gelesen (`ANNO_SPRINGEN=0`: wie
+  vorher), 60 Blöcke −15 % Befehle. rANS Ordnung 0 ohne Prüfung je Wort, wenn
+  genug Daten da sind (`ANNO_RANS_SCHNELL=0`), −6 % Befehle. HG002 ganz, je
+  zweimal im Wechsel: gnomAD 141/133 → 121/118 s Rechenzeit, gesamt
+  2:01/1:53 → 1:52/1:50, byte-gleich.
+- `anno-wgs-validate cds-filtern`: Mehrproben-Datei auf MANE-CDS-Positionen kürzen.
+- Prüfcode `haplotyp`: Schlüssel Position und ALT (vorher las er bei
+  aufgeteilten mehrallelischen Stellen nur eine Zeile, 5 Fälle auf chr22 galten
+  fälschlich als fehlend).
 - Tempo (Cloud, 2 Threads, unter Last): chr21 mit 2.188.842 Varianten in 59 s.
   VEP 116.3 braucht dafür mit 4 Prozessen rund eine Stunde.
 - Regressionstests auf einem freien Ausschnitt von chr21 (GRCh38, GENCODE 39,

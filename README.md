@@ -10,6 +10,21 @@ Teil von PJ Labs: Jedes externe Werkzeug der Genom-Auswertung wird durch ein eig
 
 In Entwicklung. Die Verfahren entstehen zuerst in Genome 4 und werden hierher ausgegliedert, sobald sie gegen ihr Original gemessen sind.
 
+## Benutzung
+
+```sh
+anno-wgs annotate --gtf gencode.v39.annotation.gtf.gz --fasta GRCh38.fa \
+  -i ein.vcf.gz -o aus.vcf.gz [--gnomad gnomad.agp] [--regeln 116|105] [--threads N]
+```
+
+Datenpaket gnomAD (exakt, gnomAD joint v4.1, Format in `src/paket.rs`):
+
+```sh
+anno-wgs-paket gnomad gnomad.joint.v4.1.sites.chr21.vcf.bgz chr21.tsv
+anno-wgs-paket packen gnomad.agp chr1.tsv.gz … chrY.tsv.gz
+anno-wgs-paket pruefen gnomad.agp chr1.tsv.gz … chrY.tsv.gz
+```
+
 ## Plan
 
 - Transkript-Folgen (HGVS) gegen VEP 116 auf GIAB- und ClinVar-Stellen

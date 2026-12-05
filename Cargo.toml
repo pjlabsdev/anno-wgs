@@ -10,6 +10,8 @@ authors = ["Peter Jungwirth <info@pjlabs.dev>"]
 [dependencies]
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # VCF, VCF.gz und BCF lesen und schreiben (eigene Bibliothek, fester Commit).
+# Datenpaket: LZMA2 in reinem Rust (ohne die unsafe-Optimierungen), feste Version.
+lzma-rust2 = { version = "=0.26.0", default-features = false, features = ["std", "encoder"] }
 gc-io = { git = "https://github.com/pjlabsdev/gc-io", rev = "8047c05cb67cea13f1e648be9e3762db337431c5" }
 
 [lib]

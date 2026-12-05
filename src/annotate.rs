@@ -24,6 +24,12 @@ pub struct Optionen {
     pub output: String,
     pub regeln: Regeln,
     pub threads: usize,
+    /// Datenpaket gnomAD (AWGPAK1), optional.
+    pub gnomad: Option<String>,
+    /// ClinVar-Tabelle (AWGTAB1 aus `anno-wgs-paket clinvar`), optional.
+    pub clinvar: Option<String>,
+    /// rsID-Tabelle (AWGTAB1 aus `anno-wgs-paket dbsnp`), optional.
+    pub rsid: Option<String>,
 }
 
 #[derive(Default, Debug)]
@@ -32,6 +38,14 @@ pub struct Zaehler {
     pub allele: u64,
     pub uebersprungen: u64,
     pub eintraege: u64,
+    /// Allele mit Treffer im gnomAD-Paket.
+    pub gnomad_treffer: u64,
+    /// Allele mit Treffer in der ClinVar-Tabelle.
+    pub clinvar_treffer: u64,
+    /// Allele mit rsID.
+    pub rsid_treffer: u64,
+    /// HCSQ-Angaben (Codon mit mehreren Varianten auf einem Haplotyp).
+    pub hcsq: u64,
 }
 
 /// Wirkung je Folge (VEP Constants, IMPACT).
@@ -73,6 +87,131 @@ struct Chrom {
 }
 
 /// CSQ-Einträge für ein Allel.
+/// Hängt einen CSQ-Wert an `o` an (mit "|" davor außer beim ersten): wie
+/// `esc` und "-" bleibt leer (außer Allele), aber ohne eigene Zeichenkette.
+#[inline]
+fn feld(o: &mut String, k: usize, x: &str, maskieren: bool) {
+    if k > 0 {
+        o.push('|');
+        if x == "-" {
+            return;
+        }
+    }
+    if !maskieren || !x.bytes().any(|c| matches!(c, b';' | b'=' | b',' | b'|' | b' ' | b'%')) {
+        o.push_str(x);
+        return;
+    }
+    for c in x.chars() {
+        match c {
+            '%' => o.push_str("%25"),
+            ';' => o.push_str("%3B"),
+            '=' => o.push_str("%3D"),
+            ',' => o.push_str("%2C"),
+            '|' => o.push_str("%7C"),
+            ' ' => o.push_str("%20"),
+            _ => o.push(c),
+        }
+    }
+}
+
+/// Schalter ANNO_CSQ_DIREKT=0: CSQ-Werte wieder über 27 Einzel-Strings.
+fn schalter_csq_direkt() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_CSQ_DIREKT").map(|v| v != "0").unwrap_or(true))
+}
+
+/// Wie `annotate_allele`, schreibt aber jeden Eintrag direkt in `out`
+/// (Einträge mit "," getrennt) und gibt die Anzahl Einträge zurück.
+/// chr21 callgrind: annotate_line ohne Ctx 76k Befehle je Zeile.
+fn annotate_allele_direkt(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln, out: &mut String) -> usize {
+    use std::fmt::Write;
+    let allele = if v.a.is_empty() { "-".to_string() } else { String::from_utf8_lossy(&v.a).to_string() };
+    let class = v.class();
+    let g = grch38_accession(&ch.name).and_then(|acc| hgvsg(&ch.seq, acc, v)).unwrap_or_default();
+    let mut n = 0;
+    let mut zahl = String::new();
+    for ti in ch.idx.near(v.start, v.end) {
+        let tx = &ch.idx.txs[ti];
+        let mut c = Ctx::new(tx, v, regeln);
+        let o = c.output(Some(&ch.seq));
+        if o.consequences == ["intergenic_variant"] {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(',');
+        }
+        n += 1;
+        let worst = o.consequences.iter().min_by_key(|t| rank(t)).copied().unwrap_or("");
+        let id_v = tx.id_v();
+        let s = |o: &mut String, k: usize, x: &Option<String>| feld(o, k, x.as_deref().unwrap_or(""), true);
+        feld(out, 0, &allele, false);
+        out.push('|');
+        for (j, t) in o.consequences.iter().enumerate() {
+            if j > 0 {
+                out.push('&');
+            }
+            out.push_str(t);
+        }
+        if o.consequences.len() == 1 && o.consequences[0] == "-" {
+            out.pop();
+        }
+        feld(out, 2, impact(worst), false);
+        feld(out, 3, &tx.gene_name, false);
+        feld(out, 4, &tx.gene_id, false);
+        feld(out, 5, "Transcript", false);
+        feld(out, 6, &id_v, false);
+        feld(out, 7, &tx.biotype, false);
+        s(out, 8, &o.exon);
+        s(out, 9, &o.intron);
+        s(out, 10, &o.hgvsc);
+        s(out, 11, &o.hgvsp);
+        s(out, 12, &o.cdna_pos);
+        s(out, 13, &o.cds_pos);
+        s(out, 14, &o.prot_pos);
+        s(out, 15, &o.amino_acids);
+        s(out, 16, &o.codons);
+        zahl.clear();
+        let _ = write!(zahl, "{allele_num}");
+        feld(out, 17, &zahl, false);
+        zahl.clear();
+        if let Some(d) = o.distance {
+            let _ = write!(zahl, "{d}");
+        }
+        feld(out, 18, &zahl, false);
+        zahl.clear();
+        let _ = write!(zahl, "{}", tx.strand);
+        feld(out, 19, &zahl, false);
+        out.push('|');
+        match (tx.cds_start_nf, tx.cds_end_nf) {
+            (true, true) => out.push_str("cds_start_NF&cds_end_NF"),
+            (true, false) => out.push_str("cds_start_NF"),
+            (false, true) => out.push_str("cds_end_NF"),
+            _ => {}
+        }
+        feld(out, 21, class, false);
+        feld(out, 22, &g, true);
+        feld(out, 23, if tx.canonical { "YES" } else { "" }, false);
+        feld(out, 24, if tx.mane_select { &id_v } else { "" }, false);
+        feld(out, 25, if tx.mane_plus_clinical { &id_v } else { "" }, false);
+        feld(out, 26, &tx.protein_id, false);
+    }
+    if n == 0 {
+        if !out.is_empty() {
+            out.push(',');
+        }
+        let mut f = vec![String::new(); 27];
+        f[0] = allele;
+        f[1] = "intergenic_variant".into();
+        f[2] = "MODIFIER".into();
+        f[17] = allele_num.to_string();
+        f[21] = class.to_string();
+        f[22] = esc(&g);
+        out.push_str(&f.join("|"));
+        n = 1;
+    }
+    n
+}
+
 fn annotate_allele(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln, out: &mut Vec<String>) {
     let allele = if v.a.is_empty() { "-".to_string() } else { String::from_utf8_lossy(&v.a).to_string() };
     let class = v.class();
@@ -169,6 +308,9 @@ fn annotate_line(ch: &Chrom, line: &str, regeln: Regeln, z: &mut Zaehler) -> Str
     };
     let r = t[3].to_ascii_uppercase();
     let mut csq = Vec::new();
+    let direkt = schalter_csq_direkt();
+    let mut cs = String::new();
+    let mut ncs = 0usize;
     for (i, alt) in t[4].split(',').enumerate() {
         let a = alt.to_ascii_uppercase();
         if !r.bytes().all(|c| b"ACGTN".contains(&c)) || !a.bytes().all(|c| b"ACGTN".contains(&c)) || a.is_empty() {
@@ -179,18 +321,26 @@ fn annotate_line(ch: &Chrom, line: &str, regeln: Regeln, z: &mut Zaehler) -> Str
         z.allele += 1;
         let mut v = Var::from_vcf(pos, r.as_bytes(), a.as_bytes());
         v.minimise();
-        annotate_allele(ch, &v, i + 1, regeln, &mut csq);
+        if direkt {
+            ncs += annotate_allele_direkt(ch, &v, i + 1, regeln, &mut cs);
+        } else {
+            annotate_allele(ch, &v, i + 1, regeln, &mut csq);
+        }
     }
-    z.eintraege += csq.len() as u64;
-    if csq.is_empty() {
+    if !direkt {
+        ncs = csq.len();
+        cs = csq.join(",");
+    }
+    z.eintraege += ncs as u64;
+    if ncs == 0 {
         return ohne_csq(line);
     }
     // Eine vorhandene CSQ-Angabe wird ersetzt, nicht verdoppelt.
     let info = if !schalter_csq_ersetzen() {
-        if t[7] == "." || t[7].is_empty() { format!("CSQ={}", csq.join(",")) } else { format!("{};CSQ={}", t[7], csq.join(",")) }
+        if t[7] == "." || t[7].is_empty() { format!("CSQ={cs}") } else { format!("{};CSQ={cs}", t[7]) }
     } else {
         let alt_info: Vec<&str> = t[7].split(';').filter(|x| !x.is_empty() && *x != "." && !x.starts_with("CSQ=")).collect();
-        if alt_info.is_empty() { format!("CSQ={}", csq.join(",")) } else { format!("{};CSQ={}", alt_info.join(";"), csq.join(",")) }
+        if alt_info.is_empty() { format!("CSQ={cs}") } else { format!("{};CSQ={cs}", alt_info.join(";")) }
     };
     let mut o = String::with_capacity(line.len() + info.len());
     for (k, x) in t.iter().enumerate() {
@@ -200,6 +350,406 @@ fn annotate_line(ch: &Chrom, line: &str, regeln: Regeln, z: &mut Zaehler) -> Str
         o.push_str(if k == 7 { &info } else { x });
     }
     o
+}
+
+/// INFO-Felder aus dem gnomAD-Paket (Number=A, "." ohne Treffer).
+const GNOMAD_FELDER: [(&str, &str, &str); 15] = [
+    ("gnomAD_AC", "Integer", "Alternate allele count, gnomAD joint v4.1 (exomes + genomes)"),
+    ("gnomAD_AN", "Integer", "Total number of alleles, gnomAD joint v4.1"),
+    ("gnomAD_AF", "Float", "Alternate allele frequency AC/AN, gnomAD joint v4.1"),
+    ("gnomAD_nhomalt", "Integer", "Number of homozygous individuals, gnomAD joint v4.1"),
+    ("gnomAD_FAF95", "Float", "Filtering allele frequency (95% CI), fafmax_faf95_max_joint, gnomAD joint v4.1"),
+    ("gnomAD_grpmax", "String", "Genetic ancestry group with the highest AF, gnomAD joint v4.1"),
+    ("gnomAD_FILTER", "String", "FILTER of gnomAD joint v4.1 (PASS, EXOMES_FILTERED, GENOMES_FILTERED, BOTH_FILTERED)"),
+    ("gnomAD_AF_afr", "Float", "AF African/African American, gnomAD joint v4.1"),
+    ("gnomAD_AF_amr", "Float", "AF Admixed American, gnomAD joint v4.1"),
+    ("gnomAD_AF_asj", "Float", "AF Ashkenazi Jewish, gnomAD joint v4.1"),
+    ("gnomAD_AF_eas", "Float", "AF East Asian, gnomAD joint v4.1"),
+    ("gnomAD_AF_fin", "Float", "AF Finnish, gnomAD joint v4.1"),
+    ("gnomAD_AF_mid", "Float", "AF Middle Eastern, gnomAD joint v4.1"),
+    ("gnomAD_AF_nfe", "Float", "AF Non-Finnish European, gnomAD joint v4.1"),
+    ("gnomAD_AF_sas", "Float", "AF South Asian, gnomAD joint v4.1"),
+];
+
+fn gnomad_header() -> Vec<String> {
+    GNOMAD_FELDER
+        .iter()
+        .map(|(id, t, d)| format!("INFO=<ID={id},Number=A,Type={t},Description=\"{d}. Missing (.) if not in gnomAD with AC>0.\">"))
+        .collect()
+}
+
+/// AF wie gnomAD mit sechs gültigen Stellen; 0 bei AC 0.
+fn af_text(ac: u64, an: u64) -> String {
+    if ac == 0 {
+        "0".into()
+    } else if an == 0 {
+        ".".into()
+    } else {
+        crate::paket::fmt6(ac as f64 / an as f64)
+    }
+}
+
+/// Werte der gnomAD-Felder für einen Eintrag, Reihenfolge wie GNOMAD_FELDER.
+fn gnomad_werte(e: &crate::paket::Eintrag) -> [String; 15] {
+    let mut v: [String; 15] = Default::default();
+    v[0] = e.ac.to_string();
+    v[1] = e.an.to_string();
+    v[2] = af_text(e.ac, e.an);
+    v[3] = e.nhomalt.to_string();
+    v[4] = e.faf_text();
+    v[5] = e.grpmax_text().to_string();
+    v[6] = e.filter.split('|').next().unwrap_or(".").to_string();
+    for g in 0..8 {
+        v[7 + g] = af_text(e.gac[g], e.gan[g]);
+    }
+    v
+}
+
+/// ClinVar-Felder: Ausgabename, Schlüssel in ClinVar-INFO ("" = Spalte ID).
+const CLINVAR_FELDER: [(&str, &str, &str); 9] = [
+    ("ClinVar_ID", "", "ClinVar Variation ID"),
+    ("ClinVar_CLNSIG", "CLNSIG", "ClinVar germline classification (CLNSIG)"),
+    ("ClinVar_CLNREVSTAT", "CLNREVSTAT", "ClinVar review status (CLNREVSTAT)"),
+    ("ClinVar_CLNDN", "CLNDN", "ClinVar disease name (CLNDN)"),
+    ("ClinVar_CLNSIGCONF", "CLNSIGCONF", "ClinVar conflicting classifications (CLNSIGCONF)"),
+    ("ClinVar_ONC", "ONC", "ClinVar oncogenicity classification (ONC)"),
+    ("ClinVar_ONCREVSTAT", "ONCREVSTAT", "ClinVar oncogenicity review status (ONCREVSTAT)"),
+    ("ClinVar_SCI", "SCI", "ClinVar somatic clinical impact (SCI)"),
+    ("ClinVar_SCIREVSTAT", "SCIREVSTAT", "ClinVar somatic clinical impact review status (SCIREVSTAT)"),
+];
+
+fn clinvar_header() -> Vec<String> {
+    CLINVAR_FELDER
+        .iter()
+        .map(|(id, _, d)| format!("INFO=<ID={id},Number=A,Type=String,Description=\"{d}, value as in the ClinVar VCF with ',' written as %2C; several ClinVar records for one allele joined by '&'. Missing (.) if not in ClinVar.\">"))
+        .collect()
+}
+
+/// Hängt die ClinVar-Felder an eine Zeile; alte ClinVar_-Felder fallen weg.
+fn clinvar_anhaengen(tb: &mut impl crate::tabelle::Suche, line: String, z: &mut Zaehler) -> std::io::Result<String> {
+    let t: Vec<&str> = line.splitn(9, '\t').collect();
+    if t.len() < 8 {
+        return Ok(line);
+    }
+    let Ok(pos) = t[1].parse::<u32>() else { return Ok(line) };
+    let r = t[3].to_ascii_uppercase();
+    let alts: Vec<&str> = t[4].split(',').collect();
+    let mut spalten: Vec<Vec<String>> = vec![Vec::with_capacity(alts.len()); CLINVAR_FELDER.len()];
+    let mut treffer = false;
+    for alt in &alts {
+        let a = alt.to_ascii_uppercase();
+        let zs = if r.bytes().all(|c| b"ACGTN".contains(&c)) && !a.is_empty() && a.bytes().all(|c| b"ACGTN".contains(&c)) {
+            let (p, rr, aa) = crate::paket::minimal(pos, r.as_bytes(), a.as_bytes());
+            tb.suche(t[0], p, &rr, &aa)?
+        } else {
+            Vec::new()
+        };
+        if zs.is_empty() {
+            spalten.iter_mut().for_each(|s| s.push(".".into()));
+            continue;
+        }
+        treffer = true;
+        z.clinvar_treffer += 1;
+        for (k, (_, key, _)) in CLINVAR_FELDER.iter().enumerate() {
+            let werte: Vec<String> = zs
+                .iter()
+                .map(|zl| {
+                    let v: &[u8] = if key.is_empty() {
+                        &zl.felder[0]
+                    } else {
+                        zl.felder[1].split(|&c| c == b';').find_map(|kv| kv.strip_prefix(key.as_bytes()).and_then(|x| x.strip_prefix(b"="))).unwrap_or(b".")
+                    };
+                    String::from_utf8_lossy(v).replace(',', "%2C")
+                })
+                .collect();
+            spalten[k].push(if werte.iter().all(|w| w == ".") { ".".into() } else { werte.join("&") });
+        }
+    }
+    let alt_info: Vec<&str> = t[7].split(';').filter(|x| !x.is_empty() && *x != "." && !x.starts_with("ClinVar_")).collect();
+    let mut info = alt_info.join(";");
+    if treffer {
+        for (k, (id, _, _)) in CLINVAR_FELDER.iter().enumerate() {
+            if spalten[k].iter().all(|w| w == ".") {
+                continue;
+            }
+            if !info.is_empty() {
+                info.push(';');
+            }
+            info.push_str(id);
+            info.push('=');
+            info.push_str(&spalten[k].join(","));
+        }
+    }
+    if info.is_empty() {
+        info.push('.');
+    }
+    let mut o: Vec<&str> = t.clone();
+    o[7] = &info;
+    Ok(o.join("\t"))
+}
+
+const RSID_HEADER: &str = "INFO=<ID=dbSNP,Number=A,Type=String,Description=\"dbSNP rsID of the allele (REF/ALT trimmed as in gnomAD); several joined by '&'. Missing (.) if not in dbSNP. An empty ID column is filled with these rsIDs.\">";
+
+/// Schreibt INFO/dbSNP je ALT und füllt eine leere ID-Spalte; altes dbSNP= fällt weg.
+fn rsid_anhaengen(tb: &mut impl crate::tabelle::Suche, line: String, z: &mut Zaehler) -> std::io::Result<String> {
+    let t: Vec<&str> = line.splitn(9, '\t').collect();
+    if t.len() < 8 {
+        return Ok(line);
+    }
+    let Ok(pos) = t[1].parse::<u32>() else { return Ok(line) };
+    let r = t[3].to_ascii_uppercase();
+    let mut je: Vec<String> = Vec::new();
+    let mut alle: Vec<String> = Vec::new();
+    for alt in t[4].split(',') {
+        let a = alt.to_ascii_uppercase();
+        let zs = if r.bytes().all(|c| b"ACGTN".contains(&c)) && !a.is_empty() && a.bytes().all(|c| b"ACGTN".contains(&c)) {
+            let (p, rr, aa) = crate::paket::minimal(pos, r.as_bytes(), a.as_bytes());
+            tb.suche(t[0], p, &rr, &aa)?
+        } else {
+            Vec::new()
+        };
+        let mut ids: Vec<String> = Vec::new();
+        for zl in &zs {
+            for x in zl.felder[0].split(|&c| c == b';') {
+                let id = format!("rs{}", String::from_utf8_lossy(x));
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        if !ids.is_empty() {
+            z.rsid_treffer += 1;
+        }
+        for id in &ids {
+            if !alle.contains(id) {
+                alle.push(id.clone());
+            }
+        }
+        je.push(if ids.is_empty() { ".".into() } else { ids.join("&") });
+    }
+    let mut info: Vec<String> = t[7].split(';').filter(|x| !x.is_empty() && *x != "." && !x.starts_with("dbSNP=")).map(|x| x.to_string()).collect();
+    if !alle.is_empty() {
+        info.push(format!("dbSNP={}", je.join(",")));
+    }
+    let info = if info.is_empty() { ".".to_string() } else { info.join(";") };
+    let id = if t[2] == "." && !alle.is_empty() { alle.join(";") } else { t[2].to_string() };
+    let mut o: Vec<&str> = t.clone();
+    o[2] = &id;
+    o[7] = &info;
+    Ok(o.join("\t"))
+}
+
+/// Hängt die gnomAD-Felder an eine (schon annotierte) Zeile; alte gnomAD_-Felder fallen weg.
+fn gnomad_anhaengen(pk: &mut impl crate::paket::Suche, line: String, z: &mut Zaehler) -> std::io::Result<String> {
+    let t: Vec<&str> = line.splitn(9, '\t').collect();
+    if t.len() < 8 {
+        return Ok(line);
+    }
+    let Ok(pos) = t[1].parse::<u32>() else { return Ok(line) };
+    let r = t[3].to_ascii_uppercase();
+    let alts: Vec<&str> = t[4].split(',').collect();
+    let mut spalten: Vec<Vec<String>> = vec![Vec::with_capacity(alts.len()); GNOMAD_FELDER.len()];
+    let mut treffer = false;
+    for alt in &alts {
+        let a = alt.to_ascii_uppercase();
+        let gefunden = if r.bytes().all(|c| b"ACGTN".contains(&c)) && !a.is_empty() && a.bytes().all(|c| b"ACGTN".contains(&c)) {
+            let (p, rr, aa) = crate::paket::minimal(pos, r.as_bytes(), a.as_bytes());
+            pk.suche(t[0], p, &rr, &aa)?
+        } else {
+            None
+        };
+        match gefunden {
+            Some(e) => {
+                treffer = true;
+                z.gnomad_treffer += 1;
+                for (k, w) in gnomad_werte(&e).into_iter().enumerate() {
+                    spalten[k].push(w);
+                }
+            }
+            None => spalten.iter_mut().for_each(|s| s.push(".".into())),
+        }
+    }
+    let alt_info: Vec<&str> = t[7].split(';').filter(|x| !x.is_empty() && *x != "." && !x.starts_with("gnomAD_")).collect();
+    let mut info = alt_info.join(";");
+    if treffer {
+        for (k, (id, _, _)) in GNOMAD_FELDER.iter().enumerate() {
+            if !info.is_empty() {
+                info.push(';');
+            }
+            info.push_str(id);
+            info.push('=');
+            info.push_str(&spalten[k].join(","));
+        }
+    }
+    if info.is_empty() {
+        info.push('.');
+    }
+    if info == t[7] {
+        return Ok(line);
+    }
+    let mut o = String::with_capacity(line.len() + info.len());
+    for (k, x) in t.iter().enumerate() {
+        if k > 0 {
+            o.push('\t');
+        }
+        o.push_str(if k == 7 { &info } else { x });
+    }
+    Ok(o)
+}
+
+/// gnomAD, ClinVar und rsIDs in einem Durchgang an eine Zeile hängen: gleiche
+/// Ausgabe wie `gnomad_anhaengen`, `clinvar_anhaengen` und `rsid_anhaengen`
+/// nacheinander, aber die Zeile (mit langem CSQ) wird nur einmal zerlegt und
+/// neu gebaut (HG002 ganz: 77 s Rechenzeit für das Anhängen).
+fn alle_anhaengen(
+    mut pk: Option<&mut crate::paket::Sicht>,
+    mut tb: Option<&mut crate::tabelle::Sicht>,
+    mut rs: Option<&mut crate::tabelle::Sicht>,
+    line: String,
+    z: &mut Zaehler,
+) -> std::io::Result<String> {
+    use crate::paket::Suche as _;
+    use crate::tabelle::Suche as _;
+    let t: Vec<&str> = line.splitn(9, '\t').collect();
+    if t.len() < 8 {
+        return Ok(line);
+    }
+    let Ok(pos) = t[1].parse::<u32>() else { return Ok(line) };
+    let r = t[3].to_ascii_uppercase();
+    let r_ok = r.bytes().all(|c| b"ACGTN".contains(&c));
+    let alts: Vec<&str> = t[4].split(',').collect();
+    let mut g_sp: Vec<Vec<String>> = vec![Vec::with_capacity(alts.len()); GNOMAD_FELDER.len()];
+    let mut c_sp: Vec<Vec<String>> = vec![Vec::with_capacity(alts.len()); CLINVAR_FELDER.len()];
+    let (mut g_tr, mut c_tr) = (false, false);
+    let mut je: Vec<String> = Vec::new();
+    let mut alle: Vec<String> = Vec::new();
+    for alt in &alts {
+        let a = alt.to_ascii_uppercase();
+        let ok = r_ok && !a.is_empty() && a.bytes().all(|c| b"ACGTN".contains(&c));
+        let m = if ok { Some(crate::paket::minimal(pos, r.as_bytes(), a.as_bytes())) } else { None };
+        if let Some(pk) = pk.as_deref_mut() {
+            let gefunden = match &m {
+                Some((p, rr, aa)) => pk.suche(t[0], *p, rr, aa)?,
+                None => None,
+            };
+            match gefunden {
+                Some(e) => {
+                    g_tr = true;
+                    z.gnomad_treffer += 1;
+                    for (k, w) in gnomad_werte(&e).into_iter().enumerate() {
+                        g_sp[k].push(w);
+                    }
+                }
+                None => g_sp.iter_mut().for_each(|s| s.push(".".into())),
+            }
+        }
+        if let Some(tb) = tb.as_deref_mut() {
+            let zs = match &m {
+                Some((p, rr, aa)) => tb.suche(t[0], *p, rr, aa)?,
+                None => Vec::new(),
+            };
+            if zs.is_empty() {
+                c_sp.iter_mut().for_each(|s| s.push(".".into()));
+            } else {
+                c_tr = true;
+                z.clinvar_treffer += 1;
+                for (k, (_, key, _)) in CLINVAR_FELDER.iter().enumerate() {
+                    let werte: Vec<String> = zs
+                        .iter()
+                        .map(|zl| {
+                            let v: &[u8] = if key.is_empty() {
+                                &zl.felder[0]
+                            } else {
+                                zl.felder[1].split(|&c| c == b';').find_map(|kv| kv.strip_prefix(key.as_bytes()).and_then(|x| x.strip_prefix(b"="))).unwrap_or(b".")
+                            };
+                            String::from_utf8_lossy(v).replace(',', "%2C")
+                        })
+                        .collect();
+                    c_sp[k].push(if werte.iter().all(|w| w == ".") { ".".into() } else { werte.join("&") });
+                }
+            }
+        }
+        if let Some(rs) = rs.as_deref_mut() {
+            let zs = match &m {
+                Some((p, rr, aa)) => rs.suche(t[0], *p, rr, aa)?,
+                None => Vec::new(),
+            };
+            let mut ids: Vec<String> = Vec::new();
+            for zl in &zs {
+                for x in zl.felder[0].split(|&c| c == b';') {
+                    let id = format!("rs{}", String::from_utf8_lossy(x));
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+            if !ids.is_empty() {
+                z.rsid_treffer += 1;
+            }
+            for id in &ids {
+                if !alle.contains(id) {
+                    alle.push(id.clone());
+                }
+            }
+            je.push(if ids.is_empty() { ".".into() } else { ids.join("&") });
+        }
+    }
+    let mut info = String::with_capacity(t[7].len() + 512);
+    for x in t[7].split(';') {
+        if x.is_empty() || x == "." || (pk.is_some() && x.starts_with("gnomAD_")) || (tb.is_some() && x.starts_with("ClinVar_")) || (rs.is_some() && x.starts_with("dbSNP=")) {
+            continue;
+        }
+        if !info.is_empty() {
+            info.push(';');
+        }
+        info.push_str(x);
+    }
+    let mut feld = |id: &str, w: &[String]| {
+        if !info.is_empty() {
+            info.push(';');
+        }
+        info.push_str(id);
+        info.push('=');
+        info.push_str(&w.join(","));
+    };
+    if g_tr {
+        for (k, (id, _, _)) in GNOMAD_FELDER.iter().enumerate() {
+            feld(id, &g_sp[k]);
+        }
+    }
+    if c_tr {
+        for (k, (id, _, _)) in CLINVAR_FELDER.iter().enumerate() {
+            if !c_sp[k].iter().all(|w| w == ".") {
+                feld(id, &c_sp[k]);
+            }
+        }
+    }
+    if !alle.is_empty() {
+        feld("dbSNP", &je);
+    }
+    if info.is_empty() {
+        info.push('.');
+    }
+    let id = if rs.is_some() && t[2] == "." && !alle.is_empty() { alle.join(";") } else { t[2].to_string() };
+    if info == t[7] && id == t[2] {
+        return Ok(line);
+    }
+    let mut o = String::with_capacity(line.len() + info.len());
+    for (k, x) in t.iter().enumerate() {
+        if k > 0 {
+            o.push('\t');
+        }
+        o.push_str(match k {
+            2 => &id,
+            7 => &info,
+            _ => x,
+        });
+    }
+    Ok(o)
+}
+
+fn pos_von(l: &str) -> i64 {
+    l.split('\t').nth(1).and_then(|x| x.parse().ok()).unwrap_or(0)
 }
 
 fn open_reader(p: &str) -> std::io::Result<Box<dyn BufRead>> {
@@ -278,9 +828,13 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
         return run_text(o);
     }
     let mut fa = Fasta::open(Path::new(&o.fasta))?;
+    let t = std::time::Instant::now();
     let mut raw: HashMap<String, Vec<RawTxPub>> = HashMap::new();
     for r in read_gtf(Path::new(&o.gtf), &[])? {
         raw.entry(r.chrom().to_string()).or_default().push(r);
+    }
+    if std::env::var("ANNO_ZEIT").is_ok_and(|v| v == "1") {
+        eprintln!("anno-wgs: GTF gelesen in {:.1} s", t.elapsed().as_secs_f64());
     }
     // VCF, VCF.gz und BCF; Datensätze kommen als VCF-Textzeilen.
     let mut rdr = gc_io::vcf::Reader::open(&o.input, o.threads.clamp(1, 4))?;
@@ -289,29 +843,106 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
         header.lines.retain(|l| !(l.key == "INFO" && l.id() == Some("CSQ")));
     }
     header.push_meta(&csq_header(o))?;
+    let haplo = crate::haplo::schalter() && !header.samples.is_empty();
+    if haplo {
+        header.lines.retain(|l| !(l.key == "INFO" && l.id() == Some("HCSQ")));
+        header.push_meta(&format!(
+            "INFO=<ID=HCSQ,Number=.,Type=String,Description=\"Combined effect of SNVs in the same codon on the same haplotype (per sample; homozygous or same phase). Format: {}\">",
+            crate::haplo::HCSQ_FIELDS
+        ))?;
+    }
+    let mut pk = match &o.gnomad {
+        Some(p) => {
+            header.lines.retain(|l| !(l.key == "INFO" && l.id().is_some_and(|i| i.starts_with("gnomAD_"))));
+            for h in gnomad_header() {
+                header.push_meta(&h)?;
+            }
+            Some(crate::paket::Paket::open(p)?)
+        }
+        None => None,
+    };
+    let mut tb = match &o.clinvar {
+        Some(p) => {
+            header.lines.retain(|l| !(l.key == "INFO" && l.id().is_some_and(|i| i.starts_with("ClinVar_"))));
+            for h in clinvar_header() {
+                header.push_meta(&h)?;
+            }
+            Some(crate::tabelle::Tabelle::open(p)?)
+        }
+        None => None,
+    };
+    let mut rs = match &o.rsid {
+        Some(p) => {
+            header.lines.retain(|l| !(l.key == "INFO" && l.id() == Some("dbSNP")));
+            header.push_meta(RSID_HEADER)?;
+            Some(crate::tabelle::Tabelle::open(p)?)
+        }
+        None => None,
+    };
     let mut w = if o.output == "-" {
         gc_io::vcf::Writer::new(Box::new(BufWriter::with_capacity(1 << 20, std::io::stdout())), header, gc_io::vcf::OutFmt::V, 1, 6)?
     } else {
         gc_io::vcf::Writer::create(&o.output, header, out_fmt(&o.output), o.threads.clamp(1, 4))?
     };
+    if schalter_pipeline() {
+        return pipeline(o, rdr, w, fa, raw, haplo, pk.as_ref(), tb.as_ref(), rs.as_ref());
+    }
     let mut z = Zaehler::default();
     let mut cur: Option<Chrom> = None;
     let mut block: Vec<String> = Vec::new();
     const BLOCK: usize = 20_000;
-    let flush = |cur: &Option<Chrom>, block: &mut Vec<String>, w: &mut gc_io::vcf::Writer, z: &mut Zaehler| -> std::io::Result<()> {
+    let mut flush = |cur: &Option<Chrom>, block: &mut Vec<String>, w: &mut gc_io::vcf::Writer, z: &mut Zaehler| -> std::io::Result<()> {
         if block.is_empty() {
             return Ok(());
         }
-        match cur {
+        let zeilen = match cur {
             Some(ch) => {
-                for l in run_block(ch, block, o.regeln, o.threads, z) {
-                    w.write_line(l.as_bytes())?;
+                let mut v = run_block(ch, block, o.regeln, o.threads, z);
+                if haplo {
+                    z.hcsq += crate::haplo::anhaengen(&ch.idx, &mut v);
+                }
+                v
+            }
+            None => block.iter().map(|l| ohne_csq(l)).collect(),
+        };
+        // In Stücken: die gleichzeitig entpackten gnomAD-Blöcke brauchen viel
+        // Speicher (rund 10 MB je Block), 2.000 Zeilen berühren meist wenige.
+        let mut zeilen = zeilen.into_iter().peekable();
+        while zeilen.peek().is_some() {
+            let stueck: Vec<String> = zeilen.by_ref().take(2000).collect();
+            if crate::paket::vorladen_an() && (pk.is_some() || tb.is_some() || rs.is_some()) {
+                let mut st: Vec<(&str, u32)> = Vec::new();
+                for l in &stueck {
+                    let t: Vec<&str> = l.splitn(6, '\t').collect();
+                    let (Some(c), Some(Ok(pos)), Some(r), Some(alts)) = (t.first(), t.get(1).map(|p| p.parse::<u32>()), t.get(3), t.get(4)) else { continue };
+                    for a in alts.split(',') {
+                        st.push((c, crate::paket::minimal(pos, r.as_bytes(), a.as_bytes()).0));
+                    }
+                }
+                if let Some(pk) = pk.as_mut() {
+                    pk.vorladen(&st, o.threads)?;
+                }
+                if let Some(tb) = tb.as_mut() {
+                    tb.vorladen(&st, o.threads)?;
+                }
+                if let Some(rs) = rs.as_mut() {
+                    rs.vorladen(&st, o.threads)?;
                 }
             }
-            None => {
-                for l in block.iter() {
-                    w.write_line(ohne_csq(l).as_bytes())?;
-                }
+            for l in stueck {
+                let l = match pk.as_mut() {
+                    Some(pk) => gnomad_anhaengen(pk, l, z)?,
+                    None => l,
+                };
+                let l = match tb.as_mut() {
+                    Some(tb) => clinvar_anhaengen(tb, l, z)?,
+                    None => l,
+                };
+                let l = match rs.as_mut() {
+                    Some(rs) => rsid_anhaengen(rs, l, z)?,
+                    None => l,
+                };
+                w.write_line(l.as_bytes())?;
             }
         }
         block.clear();
@@ -332,17 +963,208 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
                 cur = Some(Chrom { name: c, seq, idx: Index::new(txs) });
             }
         }
-        block.push(line);
-        if block.len() >= BLOCK {
+        // Ein Block endet nicht innerhalb eines Codons (HCSQ braucht beide Partner):
+        // geleert wird erst vor einer Zeile, die mehr als 2 Basen hinter der letzten liegt.
+        if block.len() >= BLOCK && (!haplo || pos_von(&line) > block.last().map(|l| pos_von(l)).unwrap_or(0) + 2) {
             flush(&cur, &mut block, &mut w, &mut z)?;
         }
+        block.push(line);
     }
     flush(&cur, &mut block, &mut w, &mut z)?;
     w.finish()?;
     Ok(z)
 }
 
+/// Schalter `ANNO_PIPELINE=0`: Blöcke nacheinander wie bisher (CSQ auf allen
+/// Threads, dann Pakete). Sonst arbeiten die Threads an ganzen Blöcken
+/// gleichzeitig (CSQ, HCSQ und Pakete), während das Hauptprogramm liest und
+/// ein eigener Thread in Eingabereihenfolge schreibt. Die Ausgabe ist gleich.
+fn schalter_pipeline() -> bool {
+    std::env::var("ANNO_PIPELINE").map(|v| v != "0").unwrap_or(true)
+}
+
+impl Zaehler {
+    fn dazu(&mut self, o: &Zaehler) {
+        self.zeilen += o.zeilen;
+        self.allele += o.allele;
+        self.uebersprungen += o.uebersprungen;
+        self.eintraege += o.eintraege;
+        self.gnomad_treffer += o.gnomad_treffer;
+        self.clinvar_treffer += o.clinvar_treffer;
+        self.rsid_treffer += o.rsid_treffer;
+        self.hcsq += o.hcsq;
+    }
+}
+
+/// Zeiten je Schritt über alle Threads (ns), ausgegeben mit `ANNO_ZEIT=1`:
+/// CSQ, HCSQ, gnomAD/ClinVar/rsID vorbereiten, Anhängen.
+static ZEIT: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+
+fn zeit(k: usize, t: std::time::Instant) {
+    ZEIT[k].fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Ein Block vollständig: CSQ, HCSQ, dann gnomAD, ClinVar, rsIDs je Zeile.
+#[allow(clippy::too_many_arguments)]
+fn block_fertig(
+    ch: Option<&Chrom>,
+    block: &[String],
+    o: &Optionen,
+    haplo: bool,
+    pk: Option<&crate::paket::Paket>,
+    tb: Option<&crate::tabelle::Tabelle>,
+    rs: Option<&crate::tabelle::Tabelle>,
+) -> std::io::Result<(Vec<String>, Zaehler)> {
+    let mut z = Zaehler::default();
+    let t = std::time::Instant::now();
+    let zeilen = match ch {
+        Some(ch) => {
+            let mut v = run_block(ch, block, o.regeln, 1, &mut z);
+            zeit(0, t);
+            let t = std::time::Instant::now();
+            if haplo {
+                z.hcsq += crate::haplo::anhaengen(&ch.idx, &mut v);
+            }
+            zeit(1, t);
+            v
+        }
+        None => block.iter().map(|l| ohne_csq(l)).collect(),
+    };
+    if pk.is_none() && tb.is_none() && rs.is_none() {
+        return Ok((zeilen, z));
+    }
+    let (mut gs, mut cs, mut rss) = {
+        let mut st: Vec<(&str, u32)> = Vec::new();
+        for l in &zeilen {
+            let t: Vec<&str> = l.splitn(6, '\t').collect();
+            let (Some(c), Some(Ok(pos)), Some(r), Some(alts)) = (t.first(), t.get(1).map(|p| p.parse::<u32>()), t.get(3), t.get(4)) else { continue };
+            for a in alts.split(',') {
+                st.push((c, crate::paket::minimal(pos, r.as_bytes(), a.as_bytes()).0));
+            }
+        }
+        let t = std::time::Instant::now();
+        let g = pk.map(|p| p.sicht(&st)).transpose()?;
+        zeit(2, t);
+        let t = std::time::Instant::now();
+        let c = tb.map(|t| t.sicht(&st)).transpose()?;
+        zeit(3, t);
+        let t = std::time::Instant::now();
+        let r = rs.map(|t| t.sicht(&st)).transpose()?;
+        zeit(4, t);
+        (g, c, r)
+    };
+    let t = std::time::Instant::now();
+    let mut out = Vec::with_capacity(zeilen.len());
+    for l in zeilen {
+        out.push(alle_anhaengen(gs.as_mut(), cs.as_mut(), rss.as_mut(), l, &mut z)?);
+    }
+    zeit(5, t);
+    Ok((out, z))
+}
+
+type Auftrag = (u64, Option<std::sync::Arc<Chrom>>, Vec<String>);
+type Ergebnis = (u64, std::io::Result<(Vec<String>, Zaehler)>);
+
+#[allow(clippy::too_many_arguments)]
+fn pipeline(
+    o: &Optionen,
+    mut rdr: gc_io::vcf::Reader,
+    mut w: gc_io::vcf::Writer,
+    mut fa: Fasta,
+    raw: HashMap<String, Vec<RawTxPub>>,
+    haplo: bool,
+    pk: Option<&crate::paket::Paket>,
+    tb: Option<&crate::tabelle::Tabelle>,
+    rs: Option<&crate::tabelle::Tabelle>,
+) -> std::io::Result<Zaehler> {
+    use std::sync::{mpsc, Arc, Mutex};
+    const BLOCK: usize = 20_000;
+    let n = o.threads.max(1);
+    let (tx_in, rx_in) = mpsc::sync_channel::<Auftrag>(n * 2);
+    let rx_in = Arc::new(Mutex::new(rx_in));
+    let (tx_out, rx_out) = mpsc::sync_channel::<Ergebnis>(n * 2);
+    std::thread::scope(|sc| -> std::io::Result<Zaehler> {
+        for _ in 0..n {
+            let (rx_in, tx_out) = (Arc::clone(&rx_in), tx_out.clone());
+            sc.spawn(move || loop {
+                let auftrag = rx_in.lock().unwrap().recv();
+                let Ok((k, ch, block)) = auftrag else { break };
+                if tx_out.send((k, block_fertig(ch.as_deref(), &block, o, haplo, pk, tb, rs))).is_err() {
+                    break;
+                }
+            });
+        }
+        drop(tx_out);
+        drop(rx_in);
+        let schreiber = sc.spawn(move || -> std::io::Result<Zaehler> {
+            let mut warte: std::collections::BTreeMap<u64, std::io::Result<(Vec<String>, Zaehler)>> = Default::default();
+            let (mut naechster, mut z) = (0u64, Zaehler::default());
+            for (k, r) in rx_out {
+                warte.insert(k, r);
+                while let Some(r) = warte.remove(&naechster) {
+                    let (v, zz) = r?;
+                    for l in v {
+                        w.write_line(l.as_bytes())?;
+                    }
+                    z.dazu(&zz);
+                    naechster += 1;
+                }
+            }
+            w.finish()?;
+            Ok(z)
+        });
+        let mut z = Zaehler::default();
+        let mut cur: Option<Arc<Chrom>> = None;
+        let mut block: Vec<String> = Vec::new();
+        let mut k = 0u64;
+        let mut buf = Vec::new();
+        let mut gesendet = true;
+        let mut senden = |cur: &Option<Arc<Chrom>>, block: &mut Vec<String>| {
+            if !block.is_empty() {
+                gesendet &= tx_in.send((k, cur.clone(), std::mem::take(block))).is_ok();
+                k += 1;
+            }
+        };
+        while rdr.read_line(&mut buf)? {
+            let line = String::from_utf8_lossy(&buf).into_owned();
+            z.zeilen += 1;
+            let c = line.split('\t').next().unwrap_or("").to_string();
+            if cur.as_ref().map(|x| x.name != c).unwrap_or(true) {
+                senden(&cur, &mut block);
+                cur = None;
+                if fa.has(&c) {
+                    fa.keep_only(&c);
+                    let seq = fa.chrom(&c)?.to_vec();
+                    let txs = raw.get(&c).cloned().unwrap_or_default().into_iter().map(|r| r.build(&seq)).collect();
+                    cur = Some(Arc::new(Chrom { name: c, seq, idx: Index::new(txs) }));
+                }
+            }
+            // Blockgrenzen wie ohne Pipeline (HCSQ braucht beide Partner im Block).
+            if block.len() >= BLOCK && (!haplo || pos_von(&line) > block.last().map(|l| pos_von(l)).unwrap_or(0) + 2) {
+                senden(&cur, &mut block);
+            }
+            block.push(line);
+        }
+        senden(&cur, &mut block);
+        drop(senden);
+        drop(tx_in);
+        let zz = schreiber.join().unwrap()?;
+        if !gesendet {
+            return Err(std::io::Error::other("Pipeline abgebrochen"));
+        }
+        z.dazu(&zz);
+        if std::env::var("ANNO_ZEIT").is_ok_and(|v| v == "1") {
+            let s: Vec<String> = ["CSQ", "HCSQ", "gnomAD", "ClinVar", "rsID", "Anhängen"].iter().zip(&ZEIT).map(|(n, x)| format!("{n} {:.1} s", x.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e9)).collect();
+            eprintln!("anno-wgs: Zeit je Schritt (alle Threads): {}", s.join(", "));
+        }
+        Ok(z)
+    })
+}
+
 fn run_text(o: &Optionen) -> std::io::Result<Zaehler> {
+    if o.gnomad.is_some() || o.clinvar.is_some() || o.rsid.is_some() {
+        return Err(std::io::Error::other("--gnomad, --clinvar und --rsid brauchen die Ein- und Ausgabe über gc-io (ANNO_GCIO=0 ist gesetzt)"));
+    }
     let mut fa = Fasta::open(Path::new(&o.fasta))?;
     // Alle Transkripte einmal lesen, je Chromosom erst bei Bedarf bauen.
     let mut raw: HashMap<String, Vec<RawTxPub>> = HashMap::new();

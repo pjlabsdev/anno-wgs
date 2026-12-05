@@ -329,8 +329,464 @@ fn run_hgvsg_vep(a: &[String]) {
     println!("VEP HGVSg gegen ClinVar: {gleich} von {n} gleich ({:.3} %), {} ungleich, {ohne} ohne CLNHGVS", 100.0 * gleich as f64 / n.max(1) as f64, n - gleich);
 }
 
+/// HGVSc/HGVSp auf MANE-Transkripten gegen die ClinVar-Namen (`variant_summary`,
+/// Spalte Name, z. B. `NM_000059.4(BRCA2):c.68-7T>A (p.Xyz)`).
+/// NM und ENST werden über die MANE-Tabelle verbunden, nur bei gleicher Version
+/// des ENST im annotierten VCF (dann ist die Sequenz gleich). Verbunden wird über
+/// die ClinVar-VariationID (ID-Spalte des ClinVar-VCF).
+/// anno-wgs-validate namen <variant_summary.tsv.gz> <MANE.summary.txt.gz> <annotiert.vcf> [unterschiede.tsv]
+fn run_namen(a: &[String]) {
+    let gz = |p: &str| -> Box<dyn BufRead> {
+        let f = File::open(p).expect(p);
+        if p.ends_with(".gz") {
+            Box::new(BufReader::with_capacity(1 << 20, MultiGzDecoder::new(f)))
+        } else {
+            Box::new(BufReader::with_capacity(1 << 20, f))
+        }
+    };
+    // MANE: NM.v -> ENST.v
+    let mut nm2enst: HashMap<String, String> = HashMap::new();
+    let mut kopf: Vec<String> = Vec::new();
+    for l in gz(&a[3]).lines() {
+        let l = l.expect("MANE");
+        let t: Vec<&str> = l.split('\t').collect();
+        if l.starts_with('#') {
+            kopf = t.iter().map(|x| x.trim_start_matches('#').to_string()).collect();
+            continue;
+        }
+        let i = |n: &str| kopf.iter().position(|k| k == n).expect(n);
+        nm2enst.insert(t[i("RefSeq_nuc")].to_string(), t[i("Ensembl_nuc")].to_string());
+    }
+    // ClinVar-Namen je VariationID: (NM, c., p.)
+    let mut namen: HashMap<String, (String, String, String)> = HashMap::new();
+    let mut kopf: Vec<String> = Vec::new();
+    for l in gz(&a[2]).lines() {
+        let l = l.expect("variant_summary");
+        let t: Vec<&str> = l.split('\t').collect();
+        if l.starts_with('#') {
+            kopf = t.iter().map(|x| x.trim_start_matches('#').to_string()).collect();
+            continue;
+        }
+        let i = |n: &str| kopf.iter().position(|k| k == n).expect(n);
+        if t[i("Assembly")] != "GRCh38" {
+            continue;
+        }
+        let name = t[i("Name")];
+        let Some((nm, rest)) = name.split_once('(') else { continue };
+        if !nm.starts_with("NM_") {
+            continue;
+        }
+        let Some((_, hg)) = rest.split_once("):") else { continue };
+        let (c, p) = match hg.split_once(" (") {
+            Some((c, p)) => (c.to_string(), p.trim_end_matches(')').to_string()),
+            None => (hg.to_string(), String::new()),
+        };
+        if !c.starts_with("c.") {
+            continue;
+        }
+        namen.insert(t[i("VariationID")].to_string(), (nm.to_string(), c, p));
+    }
+    let mut out: Box<dyn Write> = match a.get(5) {
+        Some(p) => Box::new(BufWriter::new(File::create(p).expect("Ausgabe"))),
+        None => Box::new(std::io::sink()),
+    };
+    let (mut n, mut ohne_mane, mut ohne_tx, mut c_gleich, mut p_n, mut p_gleich) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    let (mut c_wdh, mut p_kurz) = (0u64, 0u64);
+    let teil = |x: &str| x.split_once(':').map(|y| vcf_unescape(y.1)).unwrap_or_default();
+    for l in gz(&a[4]).lines() {
+        let l = l.expect("VCF");
+        if l.starts_with('#') {
+            continue;
+        }
+        let t: Vec<&str> = l.splitn(9, '\t').collect();
+        if t.len() < 8 || t[4].contains(',') {
+            continue;
+        }
+        let Some((nm, c, p)) = namen.get(t[2]) else { continue };
+        n += 1;
+        let Some(enst) = nm2enst.get(nm) else {
+            ohne_mane += 1;
+            continue;
+        };
+        let csq = t[7].split(';').find_map(|x| x.strip_prefix("CSQ=")).unwrap_or("");
+        let e = csq.split(',').map(|e| e.split('|').collect::<Vec<_>>()).find(|f| f.get(6) == Some(&enst.as_str()));
+        let Some(f) = e else {
+            ohne_tx += 1;
+            continue;
+        };
+        let wc = teil(f.get(10).copied().unwrap_or(""));
+        let wp = teil(f.get(11).copied().unwrap_or(""));
+        // ClinVar schreibt Wiederholungen als c.699ATC[1]; VEP und wir nach HGVS als
+        // del/dup mit 3'-Verschiebung. Gleiche Bedeutung ist so nicht prüfbar: eigene Klasse.
+        if &wc == c {
+            c_gleich += 1;
+        } else if c.contains('[') && !wc.contains('[') {
+            c_wdh += 1;
+        } else {
+            let _ = writeln!(out, "HGVSc\t{}\t{}\t{}\t{}\t{}\t{}", t[1], t[3], t[4], nm, c, wc);
+        }
+        if !p.is_empty() {
+            p_n += 1;
+            if &wp == p {
+                p_gleich += 1;
+            } else if fs_kurz_gleich(p, &wp) {
+                // ClinVar kürzt Leserasterverschiebungen (p.Ile179fs); Anfang gleich.
+                p_kurz += 1;
+            } else {
+                let _ = writeln!(out, "HGVSp\t{}\t{}\t{}\t{}\t{}\t{}", t[1], t[3], t[4], nm, p, wp);
+            }
+        }
+    }
+    let m = n - ohne_mane - ohne_tx;
+    let mc = m;
+    println!("ClinVar-Namen {n}, ohne MANE-Paar {ohne_mane}, ENST-Version fehlt im VCF {ohne_tx}, verglichen {m}");
+    println!("HGVSc: gleich {c_gleich} von {mc} ({:.3} %), ungleich {} (davon ClinVar mit Wiederholungsschreibweise, wir del/dup: {c_wdh})", 100.0 * c_gleich as f64 / mc.max(1) as f64, mc - c_gleich);
+    println!(
+        "HGVSp: gleich {} von {p_n} ({:.3} %; davon ClinVar-Kurzform fs {p_kurz}), ungleich {}",
+        p_gleich + p_kurz,
+        100.0 * (p_gleich + p_kurz) as f64 / p_n.max(1) as f64,
+        p_n - p_gleich - p_kurz
+    );
+}
+
+/// "p.Ile179fs" (ClinVar) passt zu "p.Ile179AsnfsTer5": gleicher Anfang, dann eine
+/// Aminosäure im Dreibuchstabencode und "fs".
+fn fs_kurz_gleich(cv: &str, wir: &str) -> bool {
+    let Some(kopf) = cv.strip_suffix("fs") else { return false };
+    let Some(rest) = wir.strip_prefix(kopf) else { return false };
+    rest.len() > 5 && rest.is_char_boundary(3) && rest[..3].bytes().all(|b| b.is_ascii_alphabetic()) && rest[3..].starts_with("fs")
+}
+
+/// Standard-Code (NCBI-Tabelle 1), Reihenfolge TCAG; eigene Tabelle, unabhängig von src/seq.rs.
+fn wahr_codon(c: &[u8]) -> u8 {
+    const AA: &[u8; 64] = b"FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG";
+    let i = |b: u8| match b {
+        b'T' => Some(0),
+        b'C' => Some(1),
+        b'A' => Some(2),
+        b'G' => Some(3),
+        _ => None,
+    };
+    match (i(c[0]), i(c[1]), i(c[2])) {
+        (Some(a), Some(b), Some(d)) => AA[a * 16 + b * 4 + d],
+        _ => b'X',
+    }
+}
+
+fn kompl(b: u8) -> u8 {
+    match b {
+        b'A' => b'T',
+        b'C' => b'G',
+        b'G' => b'C',
+        b'T' => b'A',
+        x => x,
+    }
+}
+
+fn lese(p: &str) -> Box<dyn BufRead> {
+    let f = File::open(p).expect("Datei");
+    if p.ends_with(".gz") || p.ends_with(".bgz") {
+        Box::new(BufReader::with_capacity(1 << 20, MultiGzDecoder::new(f)))
+    } else {
+        Box::new(BufReader::with_capacity(1 << 20, f))
+    }
+}
+
+/// Wahrheit für Codons mit mehreren SNVs auf einem Haplotyp: aus Referenz,
+/// MANE-CDS (GTF, eigene Auswertung) und genetischem Code, ohne VEP und ohne
+/// den Code von anno-wgs. Geprüft werden HCSQ von anno-wgs und die Einzelangaben
+/// (Amino_acids) in CSQ, wie VEP sie schreibt.
+/// Aufruf: haplotyp <proben.vcf.gz> <gtf> <fasta> <anno-wgs.vcf.gz> [vep.vcf] [faelle.tsv]
+fn run_haplotyp(a: &[String]) {
+    // 1. MANE-CDS: Genompositionen je Transkript in CDS-Reihenfolge.
+    // Transkript -> (Chromosom, Strang, CDS-Abschnitte, Rahmen des 5'-ersten Abschnitts)
+    type Cds = (String, i8, Vec<(i64, i64)>, i64);
+    let mut cds: HashMap<String, Cds> = HashMap::new();
+    for l in lese(&a[3]).lines() {
+        let l = l.unwrap();
+        if l.starts_with('#') {
+            continue;
+        }
+        let c: Vec<&str> = l.splitn(9, '\t').collect();
+        if c.len() < 9 || c[2] != "CDS" || !c[8].contains("\"MANE_Select\"") {
+            continue;
+        }
+        let tid = c[8].split("transcript_id \"").nth(1).and_then(|x| x.split('"').next()).unwrap_or("").to_string();
+        let e = cds.entry(tid).or_insert((c[0].to_string(), if c[6] == "-" { -1 } else { 1 }, Vec::new(), 0));
+        e.2.push((c[3].parse().unwrap(), c[4].parse().unwrap()));
+        let fr: i64 = c[7].parse().unwrap_or(0);
+        // Rahmen des 5'-ersten Abschnitts merken.
+        let erst = if e.1 > 0 { e.2.iter().map(|x| x.0).min() } else { e.2.iter().map(|x| x.1).max() };
+        if (e.1 > 0 && erst == Some(c[3].parse().unwrap())) || (e.1 < 0 && erst == Some(c[4].parse().unwrap())) {
+            e.3 = fr;
+        }
+    }
+    let mut ort: HashMap<(String, i64), (String, usize)> = HashMap::new();
+    let mut pos_je_tx: HashMap<String, Vec<i64>> = HashMap::new();
+    for (tid, (ch, st, ex, fr)) in &cds {
+        if *fr != 0 {
+            continue;
+        }
+        let mut ex = ex.clone();
+        ex.sort_by_key(|x| if *st > 0 { x.0 } else { -x.0 });
+        let mut v = Vec::new();
+        for (s, e) in ex {
+            if *st > 0 {
+                v.extend(s..=e);
+            } else {
+                v.extend((s..=e).rev());
+            }
+        }
+        for (i, p) in v.iter().enumerate() {
+            ort.insert((ch.clone(), *p), (tid.clone(), i));
+        }
+        pos_je_tx.insert(tid.clone(), v);
+    }
+    eprintln!("MANE-Transkripte {}, CDS-Basen {}", pos_je_tx.len(), ort.len());
+    // 2. SNVs der ersten Probe mit Haplotyp.
+    struct S {
+        ch: String,
+        pos: i64,
+        r: String,
+        alt: u8,
+        hap: [bool; 2],
+        ps: Option<String>,
+        probe: usize,
+    }
+    let mut gruppen: BTreeMap<(String, usize), Vec<S>> = BTreeMap::new();
+    for l in lese(&a[2]).lines() {
+        let l = l.unwrap();
+        if l.starts_with('#') {
+            continue;
+        }
+        let t: Vec<&str> = l.splitn(11, '\t').collect();
+        if t.len() < 10 || t[3].len() != 1 {
+            continue;
+        }
+        let pos: i64 = t[1].parse().unwrap();
+        let Some((tid, i)) = ort.get(&(t[0].to_string(), pos)) else { continue };
+        let k: Vec<&str> = t[8].split(':').collect();
+        for (probe, smp) in l.split('\t').skip(9).enumerate() {
+        let w: Vec<&str> = smp.split(':').collect();
+        let gt = k.iter().position(|x| *x == "GT").and_then(|i| w.get(i)).copied().unwrap_or(".");
+        let ps = k.iter().position(|x| *x == "PS").and_then(|i| w.get(i)).filter(|x| **x != ".").map(|x| x.to_string());
+        let al: Vec<Option<usize>> = gt.split(['/', '|']).map(|x| x.parse().ok()).collect();
+        if al.len() != 2 || al.iter().any(|x| x.is_none()) {
+            continue;
+        }
+        let phased = gt.contains('|') || ps.is_some();
+        for (ai, alt) in t[4].split(',').enumerate() {
+            if alt.len() != 1 {
+                continue;
+            }
+            let hap = [al[0] == Some(ai + 1), al[1] == Some(ai + 1)];
+            let hom = hap[0] && hap[1];
+            if !(hap[0] || hap[1]) || (!hom && !phased) {
+                continue;
+            }
+            let blk = if hom { None } else { Some(ps.clone().unwrap_or_else(|| "|".into())) };
+            gruppen.entry((tid.clone(), i / 3)).or_default().push(S { ch: t[0].into(), pos, r: t[3].into(), alt: alt.as_bytes()[0], hap, ps: blk, probe });
+        }
+        }
+    }
+    // 3. Fälle mit Wahrheit.
+    let mut fa = Fasta::open(Path::new(&a[4])).expect("FASTA");
+    struct Fall {
+        tid: String,
+        probe: usize,
+        h: usize,
+        glieder: Vec<(String, i64, String, u8)>,
+        nr: usize,
+        aa: String,
+    }
+    let mut faelle: Vec<Fall> = Vec::new();
+    let mut seq_ch = String::new();
+    let mut widerspruch = 0u64;
+    for ((tid, k), g) in &gruppen {
+        if g.len() < 2 {
+            continue;
+        }
+        let mut proben: Vec<usize> = g.iter().map(|v| v.probe).collect();
+        proben.sort_unstable();
+        proben.dedup();
+        for (probe, h) in proben.into_iter().flat_map(|p| [(p, 0), (p, 1)]) {
+            let auf: Vec<&S> = g.iter().filter(|v| v.probe == probe && v.hap[h]).collect();
+            if auf.len() < 2 {
+                continue;
+            }
+            if auf.iter().enumerate().any(|(i, v)| auf[..i].iter().any(|w| w.pos == v.pos)) {
+                widerspruch += 1;
+                continue;
+            }
+            let mut b = auf.iter().filter_map(|v| v.ps.as_ref());
+            if let Some(b0) = b.next() {
+                if b.any(|x| x != b0) {
+                    continue;
+                }
+            }
+            let (ch, st, _, _) = &cds[tid];
+            if seq_ch != *ch {
+                fa.keep_only(ch);
+                seq_ch = ch.clone();
+            }
+            let seq = fa.chrom(ch).expect("Chromosom");
+            let gp = &pos_je_tx[tid][k * 3..k * 3 + 3];
+            let base = |p: i64| -> u8 {
+                let x = seq[(p - 1) as usize].to_ascii_uppercase();
+                if *st > 0 { x } else { kompl(x) }
+            };
+            let rc: Vec<u8> = gp.iter().map(|&p| base(p)).collect();
+            let mut ac = rc.clone();
+            for v in &auf {
+                let j = gp.iter().position(|&p| p == v.pos).unwrap();
+                if base(v.pos) != if *st > 0 { v.r.as_bytes()[0] } else { kompl(v.r.as_bytes()[0]) } {
+                    eprintln!("REF passt nicht: {} {}", v.ch, v.pos);
+                }
+                ac[j] = if *st > 0 { v.alt } else { kompl(v.alt) };
+            }
+            let (ra, aa) = (wahr_codon(&rc), wahr_codon(&ac));
+            let aas = if ra == aa { (ra as char).to_string() } else { format!("{}/{}", ra as char, aa as char) };
+            faelle.push(Fall { tid: tid.clone(), probe, h, glieder: auf.iter().map(|v| (v.ch.clone(), v.pos, v.r.clone(), v.alt)).collect(), nr: k + 1, aa: aas });
+        }
+    }
+    eprintln!("Fälle (Codon, Haplotyp) {}, ausgelassen wegen zwei ALT an einer Position auf einem Haplotyp {widerspruch}", faelle.len());
+    // 4. Annotierte Dateien lesen: nur die Zeilen der Fälle.
+    let gesucht: HashSet<(String, i64)> = faelle.iter().flat_map(|f| f.glieder.iter().map(|g| (g.0.clone(), g.1))).collect();
+    // Schlüssel mit ALT: aufgeteilte mehrallelische Stellen haben mehrere Zeilen je Position.
+    let einlesen = |p: &str| -> HashMap<(String, i64, String), (String, String)> {
+        let mut m = HashMap::new();
+        for l in lese(p).lines() {
+            let l = l.unwrap();
+            if l.starts_with('#') {
+                continue;
+            }
+            let t: Vec<&str> = l.splitn(9, '\t').collect();
+            if t.len() < 8 {
+                continue;
+            }
+            let Ok(pos) = t[1].parse::<i64>() else { continue };
+            if !gesucht.contains(&(t[0].to_string(), pos)) {
+                continue;
+            }
+            let get = |k: &str| t[7].split(';').find_map(|x| x.strip_prefix(k)).unwrap_or("").to_string();
+            for alt in t[4].split(',') {
+                m.insert((t[0].to_string(), pos, alt.to_string()), (get("CSQ="), get("HCSQ=")));
+            }
+        }
+        m
+    };
+    let wir = einlesen(&a[5]);
+    let vep = a.get(6).filter(|x| *x != "-").map(|p| einlesen(p));
+    let mut out: Box<dyn Write> = match a.get(7) {
+        Some(p) => Box::new(BufWriter::new(File::create(p).expect("Ausgabe"))),
+        None => Box::new(std::io::sink()),
+    };
+    // Einzelangabe richtig, wenn jede Zeile des Falls die wahre Aminosäureänderung nennt.
+    let einzel = |m: &HashMap<(String, i64, String), (String, String)>, f: &Fall| -> Option<bool> {
+        let mut ok = true;
+        for g in &f.glieder {
+            let (csq, _) = m.get(&(g.0.clone(), g.1, (g.3 as char).to_string()))?;
+            let e = csq.split(',').map(|e| e.split('|').collect::<Vec<_>>()).find(|e| {
+                e.get(F_FEATURE).map(|x| x.split('.').next() == f.tid.split('.').next()).unwrap_or(false) && e.first() == Some(&(g.3 as char).to_string().as_str())
+            })?;
+            let p = e.get(F_PROT).copied().unwrap_or("");
+            if e.get(F_AA).copied().unwrap_or("") != f.aa || p != f.nr.to_string() {
+                ok = false;
+            }
+        }
+        Some(ok)
+    };
+    let (mut n, mut hc_ok, mut hc_fehlt, mut cs_ok, mut vep_ok, mut vep_n) = (0, 0, 0, 0, 0, 0);
+    for f in &faelle {
+        n += 1;
+        let g0 = &f.glieder[0];
+        let hc = wir.get(&(g0.0.clone(), g0.1, (g0.3 as char).to_string())).map(|x| x.1.clone()).unwrap_or_default();
+        let treffer = hc.split(',').map(|e| e.split('|').collect::<Vec<_>>()).find(|e| {
+            e.first().map(|x| x.split('.').next() == f.tid.split('.').next()).unwrap_or(false)
+                && e.get(1) == Some(&(f.probe + 1).to_string().as_str())
+                && e.get(2) == Some(&(f.h + 1).to_string().as_str())
+        });
+        let hok = match &treffer {
+            Some(e) => e.get(5) == Some(&f.aa.as_str()),
+            None => {
+                hc_fehlt += 1;
+                false
+            }
+        };
+        if hok {
+            hc_ok += 1;
+        }
+        let c = einzel(&wir, f).unwrap_or(false);
+        if c {
+            cs_ok += 1;
+        }
+        let v = vep.as_ref().and_then(|m| einzel(m, f));
+        if let Some(v) = v {
+            vep_n += 1;
+            if v {
+                vep_ok += 1;
+            }
+        }
+        let pos: Vec<String> = f.glieder.iter().map(|g| format!("{}:{}{}>{}", g.0, g.1, g.2, g.3 as char)).collect();
+        let _ = writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\tHCSQ={}\tCSQ_einzeln={}\tVEP={}", f.tid, f.probe + 1, f.h + 1, pos.join("&"), f.nr, f.aa, hok, c, v.map(|x| x.to_string()).unwrap_or("-".into()));
+    }
+    println!("Fälle {n}");
+    println!("anno-wgs HCSQ richtig {hc_ok}, falsch {}, davon fehlt {hc_fehlt}", n - hc_ok);
+    println!("Einzelangaben CSQ (wie VEP) richtig {cs_ok}, falsch {}", n - cs_ok);
+    if vep.is_some() {
+        println!("VEP richtig {vep_ok} von {vep_n}, falsch {}", vep_n - vep_ok);
+    }
+}
+
+/// Nur Datensätze an MANE-CDS-Positionen behalten (für große Mehrproben-Dateien,
+/// z. B. HGDP+1KG phasiert). Eigene GTF-Auswertung wie `haplotyp`.
+/// Aufruf: cds-filtern <ein.vcf.gz|ein.bcf> <gtf> <aus.vcf>
+fn run_cds_filtern(a: &[String]) {
+    let mut cds: HashMap<String, HashSet<i64>> = HashMap::new();
+    for l in lese(&a[3]).lines() {
+        let l = l.unwrap();
+        if l.starts_with('#') {
+            continue;
+        }
+        let c: Vec<&str> = l.splitn(9, '\t').collect();
+        if c.len() < 9 || c[2] != "CDS" || !c[8].contains("\"MANE_Select\"") {
+            continue;
+        }
+        let (s, e): (i64, i64) = (c[3].parse().unwrap(), c[4].parse().unwrap());
+        cds.entry(c[0].to_string()).or_default().extend(s..=e);
+    }
+    let mut r = gc_io::vcf::Reader::open(&a[2], 4).expect("Eingabe");
+    let mut w = gc_io::vcf::Writer::create(&a[4], r.header.clone(), gc_io::vcf::OutFmt::Z, 4).expect("Ausgabe");
+    let (mut n, mut k) = (0u64, 0u64);
+    let mut b = Vec::new();
+    while r.read_line(&mut b).expect("Lesen") {
+        n += 1;
+        let mut t = b.splitn(3, |&c| c == b'\t');
+        let ch = std::str::from_utf8(t.next().unwrap_or(b"")).unwrap_or("");
+        let pos: i64 = std::str::from_utf8(t.next().unwrap_or(b"")).ok().and_then(|x| x.parse().ok()).unwrap_or(0);
+        if cds.get(ch).is_some_and(|m| m.contains(&pos)) {
+            w.write_line(&b).expect("Schreiben");
+            k += 1;
+        }
+    }
+    w.finish().expect("Abschluss");
+    println!("Datensätze {n}, an MANE-CDS {k}");
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
+    if a.len() >= 5 && a[1] == "cds-filtern" {
+        run_cds_filtern(&a);
+        return;
+    }
+    if a.len() >= 6 && a[1] == "haplotyp" {
+        run_haplotyp(&a);
+        return;
+    }
+    if a.len() >= 5 && a[1] == "namen" {
+        run_namen(&a);
+        return;
+    }
     if a.len() >= 3 && a[1] == "hgvsg-vep" {
         run_hgvsg_vep(&a);
         return;
