@@ -7,6 +7,8 @@ pub mod haplo;
 pub mod hgvs;
 pub mod index;
 pub mod paket;
+pub mod rans;
 pub mod seq;
+pub mod spalte;
 pub mod tabelle;
 pub mod tx;

@@ -17,6 +17,8 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
 pub const MAGIC: &[u8; 8] = b"AWGTAB1\n";
+/// Format 2: Blöcke nach `block_kodieren2` (Teilströme aus src/spalte.rs).
+pub const MAGIC2: &[u8; 8] = b"AWGTAB2\n";
 pub const ENDE: &[u8; 8] = b"AWGTEND\n";
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -74,6 +76,211 @@ pub fn block_kodieren(zs: &[Zeile], nf: usize) -> io::Result<Vec<u8>> {
     Ok(o)
 }
 
+/// rsID-Listen wie "rs123;rs45" (oder leer) als Zahlen: je Zeile Anzahl, je ID
+/// ein Zeichen (0 = wie die vorige ID, 1 = wie die vorletzte andere, 2 = neu)
+/// und neue IDs als 4 Bytes (höchstes zuerst) in vier Strömen. Gemessen an 30
+/// dbSNP-156-Blöcken: 5,6 MB statt 6,7 MB (Text mit LZMA2), dabei mit rANS.
+fn rs_liste(v: &[u8]) -> Option<Vec<u32>> {
+    if v.is_empty() {
+        return Some(Vec::new());
+    }
+    v.split(|&c| c == b';')
+        .map(|t| {
+            let d = t.strip_prefix(b"rs")?;
+            if d.is_empty() || d.len() > 10 || !d.iter().all(u8::is_ascii_digit) || (d[0] == b'0' && d.len() > 1) {
+                return None;
+            }
+            std::str::from_utf8(d).ok()?.parse::<u32>().ok()
+        })
+        .collect()
+}
+
+/// Block im Format 2: Position in Byte-Ebenen, REF/ALT als Text, je Feld ein
+/// Art-Byte (0 Text, 1 rsID-Liste) und die Ströme.
+pub fn block_kodieren2(zs: &[Zeile], nf: usize) -> io::Result<Vec<u8>> {
+    use crate::spalte::{ebenen_schreiben, schreiben};
+    let mut pos = Vec::new();
+    let (mut r, mut a) = (Vec::new(), Vec::new());
+    let mut l = 0u32;
+    for z in zs {
+        if z.felder.len() != nf {
+            return Err(fehler("Tabelle: falsche Anzahl Felder"));
+        }
+        vput(&mut pos, (z.pos - l) as u64);
+        l = z.pos;
+        text(&mut r, &z.r#ref)?;
+        text(&mut a, &z.alt)?;
+    }
+    let mut o = Vec::new();
+    ebenen_schreiben(&mut o, &pos)?;
+    schreiben(&mut o, &r)?;
+    schreiben(&mut o, &a)?;
+    for k in 0..nf {
+        let listen: Option<Vec<Vec<u32>>> = zs.iter().map(|z| rs_liste(&z.felder[k])).collect();
+        match listen {
+            Some(ls) => {
+                o.push(1);
+                let (mut anz, mut flag, mut neu) = (Vec::new(), Vec::new(), [Vec::new(), Vec::new(), Vec::new(), Vec::new()]);
+                let (mut prev, mut prev2) = (0u32, 0u32);
+                for ids in ls {
+                    vput(&mut anz, ids.len() as u64);
+                    for id in ids {
+                        if id == prev {
+                            flag.push(0);
+                        } else if id == prev2 {
+                            flag.push(1);
+                        } else {
+                            flag.push(2);
+                            for (q, b) in id.to_be_bytes().into_iter().enumerate() {
+                                neu[q].push(b);
+                            }
+                        }
+                        if id != prev {
+                            prev2 = prev;
+                        }
+                        prev = id;
+                    }
+                }
+                ebenen_schreiben(&mut o, &anz)?;
+                schreiben(&mut o, &flag)?;
+                for q in &neu {
+                    schreiben(&mut o, q)?;
+                }
+            }
+            None => {
+                o.push(0);
+                let mut t = Vec::new();
+                for z in zs {
+                    text(&mut t, &z.felder[k])?;
+                }
+                schreiben(&mut o, &t)?;
+            }
+        }
+    }
+    Ok(o)
+}
+
+/// Ein Feld beim Lesen: Text mit Zeilenumbrüchen oder rsID-Liste (je Block
+/// nur wenige, die Größe spielt keine Rolle).
+#[allow(clippy::large_enum_variant)]
+enum Feld {
+    Text(Vec<u8>, usize),
+    Rs { anz: crate::spalte::Strom, flag: Vec<u8>, kf: usize, neu: [Vec<u8>; 4], kn: usize, prev: u32, prev2: u32 },
+}
+
+impl Feld {
+    /// Nächster Wert; nur mit `will` wird er angelegt.
+    fn weiter(&mut self, will: bool) -> io::Result<Vec<u8>> {
+        match self {
+            Feld::Text(t, i) => {
+                let rest = t.get(*i..).ok_or_else(|| fehler("Tabelle: Spalte zu kurz"))?;
+                let l = rest.iter().position(|&c| c == b'\n').ok_or_else(|| fehler("Tabelle: Spalte zu kurz"))?;
+                let v = if will { rest[..l].to_vec() } else { Vec::new() };
+                *i += l + 1;
+                Ok(v)
+            }
+            Feld::Rs { anz, flag, kf, neu, kn, prev, prev2 } => {
+                let n = anz.v()?;
+                let mut v = Vec::new();
+                for j in 0..n {
+                    let f = *flag.get(*kf).ok_or_else(|| fehler("Tabelle: rsID fehlt"))?;
+                    *kf += 1;
+                    let id = match f {
+                        0 => *prev,
+                        1 => *prev2,
+                        2 => {
+                            let mut b = [0u8; 4];
+                            for (q, x) in b.iter_mut().enumerate() {
+                                *x = *neu[q].get(*kn).ok_or_else(|| fehler("Tabelle: rsID fehlt"))?;
+                            }
+                            *kn += 1;
+                            u32::from_be_bytes(b)
+                        }
+                        _ => return Err(fehler("Tabelle: rsID ungültig")),
+                    };
+                    if id != *prev {
+                        *prev2 = *prev;
+                    }
+                    *prev = id;
+                    if will {
+                        if j > 0 {
+                            v.push(b';');
+                        }
+                        v.extend(b"rs");
+                        v.extend(id.to_string().as_bytes());
+                    }
+                }
+                Ok(v)
+            }
+        }
+    }
+}
+
+type Felder = (crate::spalte::Strom, Vec<Feld>);
+
+fn felder1(b: &[u8], nf: usize) -> io::Result<Felder> {
+    let mut i = 0;
+    let pos = crate::spalte::Strom::flach(spalte_lesen(b, &mut i)?);
+    let fs = (0..2 + nf).map(|_| Ok(Feld::Text(spalte_lesen(b, &mut i)?, 0))).collect::<io::Result<_>>()?;
+    Ok((pos, fs))
+}
+
+fn felder2(b: &[u8], nf: usize) -> io::Result<Felder> {
+    use crate::spalte::{ebenen_strom, lesen};
+    let mut i = 0;
+    let pos = ebenen_strom(b, &mut i)?;
+    let mut fs = vec![Feld::Text(lesen(b, &mut i)?, 0), Feld::Text(lesen(b, &mut i)?, 0)];
+    for _ in 0..nf {
+        let art = *b.get(i).ok_or_else(|| fehler("Tabelle: Block abgeschnitten"))?;
+        i += 1;
+        fs.push(match art {
+            0 => Feld::Text(lesen(b, &mut i)?, 0),
+            1 => Feld::Rs { anz: ebenen_strom(b, &mut i)?, flag: lesen(b, &mut i)?, kf: 0, neu: [lesen(b, &mut i)?, lesen(b, &mut i)?, lesen(b, &mut i)?, lesen(b, &mut i)?], kn: 0, prev: 0, prev2: 0 },
+            _ => return Err(fehler("Tabelle: unbekannte Feldart")),
+        });
+    }
+    if i != b.len() {
+        return Err(fehler("Tabelle: Block zu lang"));
+    }
+    Ok((pos, fs))
+}
+
+/// Zeilen eines Blocks (Format 1 oder 2); mit `nur` (aufsteigende Positionen)
+/// nur die Zeilen an diesen Positionen.
+pub fn block_auszug(b: &[u8], v2: bool, n: usize, nf: usize, nur: Option<&[u32]>) -> io::Result<Vec<Zeile>> {
+    let (mut ps, mut fs) = if v2 { felder2(b, nf)? } else { felder1(b, nf)? };
+    let mut zs = Vec::with_capacity(if nur.is_some() { 0 } else { n });
+    let (mut pos, mut ni) = (0u32, 0usize);
+    for _ in 0..n {
+        pos += ps.v()? as u32;
+        let will = match nur {
+            None => true,
+            Some(f) => {
+                while ni < f.len() && f[ni] < pos {
+                    ni += 1;
+                }
+                ni < f.len() && f[ni] == pos
+            }
+        };
+        if !will {
+            for f in fs.iter_mut() {
+                f.weiter(false)?;
+            }
+            continue;
+        }
+        let mut w = fs.iter_mut().map(|f| f.weiter(true));
+        let r#ref = w.next().unwrap()?;
+        let alt = w.next().unwrap()?;
+        let felder = w.collect::<io::Result<Vec<_>>>()?;
+        zs.push(Zeile { pos, r#ref, alt, felder });
+    }
+    Ok(zs)
+}
+
+pub fn block_dekodieren2(b: &[u8], n: usize, nf: usize) -> io::Result<Vec<Zeile>> {
+    block_auszug(b, true, n, nf, None)
+}
+
 pub fn block_dekodieren(b: &[u8], n: usize, nf: usize) -> io::Result<Vec<Zeile>> {
     let mut i = 0;
     let sp: Vec<Vec<u8>> = (0..3 + nf).map(|_| spalte_lesen(b, &mut i)).collect::<io::Result<_>>()?;
@@ -102,6 +309,7 @@ pub struct Schreiber<W: Write> {
     /// bei jeder Thread-Zahl dieselbe.
     warte: Vec<(String, Vec<Zeile>)>,
     threads: usize,
+    v2: bool,
 }
 
 impl<W: Write> Schreiber<W> {
@@ -110,9 +318,13 @@ impl<W: Write> Schreiber<W> {
         self.threads = t.max(1);
         self
     }
-    pub fn new(mut w: W, felder: &[&str]) -> io::Result<Self> {
-        w.write_all(MAGIC)?;
-        Ok(Schreiber { w, pos: 8, felder: felder.iter().map(|s| s.to_string()).collect(), bloecke: Vec::new(), chrom: String::new(), puffer: Vec::new(), warte: Vec::new(), threads: 1 })
+    /// Format 2, außer bei `ANNO_FORMAT2=0` (dann byte-gleich wie vorher).
+    pub fn new(w: W, felder: &[&str]) -> io::Result<Self> {
+        Self::mit_format(w, felder, crate::paket::format2_an())
+    }
+    pub fn mit_format(mut w: W, felder: &[&str], v2: bool) -> io::Result<Self> {
+        w.write_all(if v2 { MAGIC2 } else { MAGIC })?;
+        Ok(Schreiber { w, pos: 8, felder: felder.iter().map(|s| s.to_string()).collect(), bloecke: Vec::new(), chrom: String::new(), puffer: Vec::new(), warte: Vec::new(), threads: 1, v2 })
     }
     pub fn add(&mut self, chrom: &str, z: Zeile) -> io::Result<()> {
         if chrom != self.chrom {
@@ -152,8 +364,9 @@ impl<W: Write> Schreiber<W> {
     fn schreiben(&mut self) -> io::Result<()> {
         let nf = self.felder.len();
         let warte = std::mem::take(&mut self.warte);
+        let v2 = self.v2;
         let gepackt: Vec<io::Result<Vec<u8>>> = std::thread::scope(|sc| {
-            let h: Vec<_> = warte.iter().map(|(_, zs)| sc.spawn(move || block_kodieren(zs, nf))).collect();
+            let h: Vec<_> = warte.iter().map(|(_, zs)| sc.spawn(move || if v2 { block_kodieren2(zs, nf) } else { block_kodieren(zs, nf) })).collect();
             h.into_iter().map(|x| x.join().unwrap()).collect()
         });
         for ((chrom, zs), b) in warte.into_iter().zip(gepackt) {
@@ -167,26 +380,92 @@ impl<W: Write> Schreiber<W> {
     pub fn finish(mut self) -> io::Result<W> {
         self.leeren()?;
         self.schreiben()?;
-        let mut v = Vec::new();
-        vput(&mut v, self.felder.len() as u64);
-        for f in &self.felder {
-            vput(&mut v, f.len() as u64);
-            v.extend(f.as_bytes());
-        }
-        vput(&mut v, self.bloecke.len() as u64);
-        for b in &self.bloecke {
-            vput(&mut v, b.chrom.len() as u64);
-            v.extend(b.chrom.as_bytes());
-            for x in [b.erste as u64, b.letzte as u64, b.n as u64, b.beginn, b.laenge] {
-                vput(&mut v, x);
-            }
-        }
-        self.w.write_all(&v)?;
-        self.w.write_all(&self.pos.to_le_bytes())?;
-        self.w.write_all(ENDE)?;
+        verzeichnis_schreiben(&mut self.w, &self.felder, &self.bloecke, self.pos)?;
         self.w.flush()?;
         Ok(self.w)
     }
+}
+
+fn verzeichnis_schreiben<W: Write>(w: &mut W, felder: &[String], bloecke: &[BlockInfo], pos: u64) -> io::Result<()> {
+    let mut v = Vec::new();
+    vput(&mut v, felder.len() as u64);
+    for f in felder {
+        vput(&mut v, f.len() as u64);
+        v.extend(f.as_bytes());
+    }
+    vput(&mut v, bloecke.len() as u64);
+    for b in bloecke {
+        vput(&mut v, b.chrom.len() as u64);
+        v.extend(b.chrom.as_bytes());
+        for x in [b.erste as u64, b.letzte as u64, b.n as u64, b.beginn, b.laenge] {
+            vput(&mut v, x);
+        }
+    }
+    w.write_all(&v)?;
+    w.write_all(&pos.to_le_bytes())?;
+    w.write_all(ENDE)
+}
+
+/// Packt eine Tabelle (Format 1 oder 2) ins Format 2 um; jeder Block wird
+/// nach dem Packen zurückgelesen und mit dem alten verglichen. Gibt die Anzahl
+/// Zeilen zurück.
+pub fn umpacken(ein: &str, aus: &str, threads: usize) -> io::Result<u64> {
+    let t = Tabelle::open(ein)?;
+    let (v2, nf) = (t.v2, t.felder.len());
+    let mut f = File::open(ein)?;
+    let tmp = format!("{aus}.tmp");
+    let mut w = std::io::BufWriter::with_capacity(1 << 22, File::create(&tmp)?);
+    w.write_all(MAGIC2)?;
+    let (mut pos, mut n) = (8u64, 0u64);
+    let mut neu = Vec::with_capacity(t.bloecke.len());
+    let th = threads.max(1);
+    for teil in t.bloecke.chunks(th * 4) {
+        let mut roh = Vec::with_capacity(teil.len());
+        for b in teil {
+            let mut d = vec![0u8; b.laenge as usize];
+            f.seek(SeekFrom::Start(b.beginn))?;
+            f.read_exact(&mut d)?;
+            roh.push(d);
+        }
+        let k = th.min(teil.len());
+        let mut fertig: Vec<(usize, io::Result<Vec<u8>>)> = std::thread::scope(|sc| {
+            let h: Vec<_> = (0..k)
+                .map(|j| {
+                    let roh = &roh;
+                    sc.spawn(move || {
+                        (j..teil.len())
+                            .step_by(k)
+                            .map(|q| {
+                                let r = (|| {
+                                    let zs = block_auszug(&roh[q], v2, teil[q].n as usize, nf, None)?;
+                                    let d2 = block_kodieren2(&zs, nf)?;
+                                    if block_auszug(&d2, true, zs.len(), nf, None)? != zs {
+                                        return Err(fehler("Tabelle: umgepackter Block weicht ab"));
+                                    }
+                                    Ok(d2)
+                                })();
+                                (q, r)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            h.into_iter().flat_map(|x| x.join().unwrap()).collect()
+        });
+        fertig.sort_by_key(|x| x.0);
+        for (q, d) in fertig {
+            let d = d?;
+            w.write_all(&d)?;
+            neu.push(BlockInfo { beginn: pos, laenge: d.len() as u64, ..teil[q].clone() });
+            pos += d.len() as u64;
+            n += teil[q].n as u64;
+        }
+    }
+    verzeichnis_schreiben(&mut w, &t.felder, &neu, pos)?;
+    w.flush()?;
+    drop(w);
+    std::fs::rename(&tmp, aus)?;
+    Ok(n)
 }
 
 pub struct Tabelle {
@@ -195,7 +474,74 @@ pub struct Tabelle {
     pub bloecke: Vec<BlockInfo>,
     bereiche: std::collections::HashMap<String, (usize, usize)>,
     cache: Option<(usize, Vec<Zeile>)>,
-    vorrat: std::collections::HashMap<usize, Vec<Zeile>>,
+    /// Vorgeladene Blöcke: gesuchte Positionen und nur deren Zeilen.
+    vorrat: std::collections::HashMap<usize, (Vec<u32>, Vec<Zeile>)>,
+    pub v2: bool,
+}
+
+/// Nachschlagen aller Zeilen zu einer Variante (Tabelle selbst oder `Sicht`).
+pub trait Suche {
+    fn suche(&mut self, chrom: &str, pos: u32, r: &[u8], a: &[u8]) -> io::Result<Vec<Zeile>>;
+}
+
+impl Suche for Tabelle {
+    fn suche(&mut self, chrom: &str, pos: u32, r: &[u8], a: &[u8]) -> io::Result<Vec<Zeile>> {
+        Tabelle::suche(self, chrom, pos, r, a)
+    }
+}
+
+/// Wie `paket::Sicht`: nur lesend, für mehrere Threads.
+pub struct Sicht<'a> {
+    tb: &'a Tabelle,
+    vorrat: std::collections::HashMap<usize, (Vec<u32>, Vec<Zeile>)>,
+}
+
+impl Tabelle {
+    pub fn sicht(&self, stellen: &[(&str, u32)]) -> io::Result<Sicht<'_>> {
+        let mut je: Vec<(usize, u32)> = stellen.iter().flat_map(|(c, p)| self.bloecke_bei(c, *p).map(move |i| (i, *p))).collect();
+        je.sort_unstable();
+        je.dedup();
+        let mut vorrat = std::collections::HashMap::new();
+        let mut k = 0;
+        while k < je.len() {
+            let i = je[k].0;
+            let nur: Vec<u32> = je[k..].iter().take_while(|x| x.0 == i).map(|x| x.1).collect();
+            k += nur.len();
+            let b = &self.bloecke[i];
+            let d = crate::paket::lesen_bei(&self.f, b.beginn, b.laenge as usize)?;
+            let zs = block_auszug(&d, self.v2, b.n as usize, self.felder.len(), Some(&nur))?;
+            vorrat.insert(i, (nur, zs));
+        }
+        Ok(Sicht { tb: self, vorrat })
+    }
+}
+
+impl Suche for Sicht<'_> {
+    fn suche(&mut self, chrom: &str, pos: u32, r: &[u8], a: &[u8]) -> io::Result<Vec<Zeile>> {
+        let mut out = Vec::new();
+        for i in self.tb.bloecke_bei(chrom, pos) {
+            let voll;
+            let zs = match self.vorrat.get(&i) {
+                Some((nur, zs)) if nur.binary_search(&pos).is_ok() => &zs[..],
+                _ => {
+                    let b = &self.tb.bloecke[i];
+                    let d = crate::paket::lesen_bei(&self.tb.f, b.beginn, b.laenge as usize)?;
+                    voll = block_auszug(&d, self.tb.v2, b.n as usize, self.tb.felder.len(), None)?;
+                    &voll[..]
+                }
+            };
+            let s = zs.partition_point(|z| z.pos < pos);
+            for z in &zs[s..] {
+                if z.pos != pos {
+                    break;
+                }
+                if z.r#ref == r && z.alt == a {
+                    out.push(z.clone());
+                }
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// Ein entpackter Block mit seiner Nummer.
@@ -209,35 +555,40 @@ impl Tabelle {
         erster..erster + n
     }
 
-    /// Entpackt alle Blöcke für diese Positionen gleichzeitig (wie `Paket::vorladen`).
+    /// Entpackt alle Blöcke für diese Positionen gleichzeitig und behält nur
+    /// die Zeilen an diesen Positionen (wie `Paket::vorladen`).
     pub fn vorladen(&mut self, stellen: &[(&str, u32)], threads: usize) -> io::Result<()> {
-        let mut idx: Vec<usize> = stellen.iter().flat_map(|(c, p)| self.bloecke_bei(c, *p)).collect();
-        idx.sort_unstable();
-        idx.dedup();
-        self.vorrat.retain(|i, _| idx.binary_search(i).is_ok());
-        let neu: Vec<usize> = idx.into_iter().filter(|i| !self.vorrat.contains_key(i) && self.cache.as_ref().map(|c| c.0) != Some(*i)).collect();
-        let mut roh = Vec::with_capacity(neu.len());
-        for &i in &neu {
-            let b = &self.bloecke[i];
-            let mut d = vec![0u8; b.laenge as usize];
-            self.f.seek(SeekFrom::Start(b.beginn))?;
-            self.f.read_exact(&mut d)?;
-            roh.push((i, d, b.n as usize));
+        let mut je: Vec<(usize, u32)> = stellen.iter().flat_map(|(c, p)| self.bloecke_bei(c, *p).map(move |i| (i, *p))).collect();
+        je.sort_unstable();
+        je.dedup();
+        self.vorrat.clear();
+        let mut roh: Vec<(usize, Vec<u8>, Vec<u32>)> = Vec::new();
+        for (i, p) in je {
+            if roh.last().map(|r| r.0) != Some(i) {
+                let b = &self.bloecke[i];
+                let mut d = vec![0u8; b.laenge as usize];
+                self.f.seek(SeekFrom::Start(b.beginn))?;
+                self.f.read_exact(&mut d)?;
+                roh.push((i, d, Vec::new()));
+            }
+            roh.last_mut().unwrap().2.push(p);
         }
-        let nf = self.felder.len();
+        let (nf, v2) = (self.felder.len(), self.v2);
+        let bl = &self.bloecke;
         let t = threads.max(1).min(roh.len().max(1));
         let teile: Vec<io::Result<Vec<Entpackt>>> = std::thread::scope(|sc| {
             let h: Vec<_> = (0..t)
                 .map(|k| {
                     let roh = &roh;
-                    sc.spawn(move || roh.iter().skip(k).step_by(t).map(|(i, d, n)| block_dekodieren(d, *n, nf).map(|zs| (*i, zs))).collect())
+                    sc.spawn(move || roh.iter().skip(k).step_by(t).map(|(i, d, nur)| block_auszug(d, v2, bl[*i].n as usize, nf, Some(nur)).map(|zs| (*i, zs))).collect())
                 })
                 .collect();
             h.into_iter().map(|x| x.join().unwrap()).collect()
         });
+        let mut nur: std::collections::HashMap<usize, Vec<u32>> = roh.into_iter().map(|(i, _, n)| (i, n)).collect();
         for teil in teile {
             for (i, zs) in teil? {
-                self.vorrat.insert(i, zs);
+                self.vorrat.insert(i, (nur.remove(&i).unwrap_or_default(), zs));
             }
         }
         Ok(())
@@ -247,9 +598,10 @@ impl Tabelle {
         let mut f = File::open(pfad)?;
         let mut m = [0u8; 8];
         f.read_exact(&mut m)?;
-        if &m != MAGIC {
-            return Err(fehler("Tabelle: kein AWGTAB1"));
+        if &m != MAGIC && &m != MAGIC2 {
+            return Err(fehler("Tabelle: kein AWGTAB1/AWGTAB2"));
         }
+        let v2 = &m == MAGIC2;
         let len = f.seek(SeekFrom::End(0))?;
         if len < 32 {
             return Err(fehler("Tabelle: zu kurz"));
@@ -297,19 +649,16 @@ impl Tabelle {
                 return Err(fehler("Tabelle: Blöcke nicht nach Position sortiert"));
             }
         }
-        Ok(Tabelle { f, felder, bloecke, bereiche, cache: None, vorrat: Default::default() })
+        Ok(Tabelle { f, felder, bloecke, bereiche, cache: None, vorrat: Default::default(), v2 })
     }
 
     pub fn block(&mut self, i: usize) -> io::Result<&[Zeile]> {
-        if self.vorrat.contains_key(&i) {
-            return Ok(&self.vorrat[&i]);
-        }
         if self.cache.as_ref().map(|c| c.0) != Some(i) {
             let b = &self.bloecke[i];
             let mut d = vec![0u8; b.laenge as usize];
             self.f.seek(SeekFrom::Start(b.beginn))?;
             self.f.read_exact(&mut d)?;
-            let zs = block_dekodieren(&d, b.n as usize, self.felder.len())?;
+            let zs = block_auszug(&d, self.v2, b.n as usize, self.felder.len(), None)?;
             self.cache = Some((i, zs));
         }
         Ok(&self.cache.as_ref().unwrap().1)
@@ -319,7 +668,10 @@ impl Tabelle {
     pub fn suche(&mut self, chrom: &str, pos: u32, r: &[u8], a: &[u8]) -> io::Result<Vec<Zeile>> {
         let mut out = Vec::new();
         for i in self.bloecke_bei(chrom, pos) {
-            let zs = self.block(i)?;
+            let zs = match self.vorrat.get(&i) {
+                Some((nur, zs)) if nur.binary_search(&pos).is_ok() => &zs[..],
+                _ => self.block(i)?,
+            };
             let s = zs.partition_point(|z| z.pos < pos);
             for z in &zs[s..] {
                 if z.pos != pos {
@@ -385,7 +737,23 @@ mod tests {
 
     #[test]
     fn rundweg() {
-        let mut s = Schreiber::new(Vec::new(), &["ID", "INFO"]).unwrap();
+        for v2 in [false, true] {
+            rundweg_format(v2);
+        }
+        // rsID-Listen als Zahlen, gemischt mit Text, gleiches Ergebnis.
+        let werte: [&[u8]; 9] = [b"rs1", b"rs1", b"", b"rs4000000000;rs7", b"rs7", b"rs4000000000", b"rs99;rs1;rs99", b"rs0", b"rs12"];
+        let zs: Vec<Zeile> = (0..5000u32).map(|k| Zeile { pos: k, r#ref: b"A".to_vec(), alt: b"C".to_vec(), felder: vec![werte[(k * k % 9) as usize].to_vec(), b"x".to_vec()] }).collect();
+        assert_eq!(block_dekodieren2(&block_kodieren2(&zs, 2).unwrap(), zs.len(), 2).unwrap(), zs);
+        let mut zs2 = zs.clone();
+        zs2[17].felder[0] = b"rs012".to_vec();
+        assert_eq!(block_dekodieren2(&block_kodieren2(&zs2, 2).unwrap(), zs2.len(), 2).unwrap(), zs2);
+        let nur = [3u32, 17, 4999];
+        let a = block_auszug(&block_kodieren2(&zs2, 2).unwrap(), true, zs2.len(), 2, Some(&nur)).unwrap();
+        assert_eq!(a, vec![zs2[3].clone(), zs2[17].clone(), zs2[4999].clone()]);
+    }
+
+    fn rundweg_format(v2: bool) {
+        let mut s = Schreiber::mit_format(Vec::new(), &["ID", "INFO"], v2).unwrap();
         let mut soll = Vec::new();
         for k in 0..70_000u32 {
             let z = Zeile { pos: 100 + k / 2, r#ref: b"A".to_vec(), alt: if k % 2 == 0 { b"C".to_vec() } else { b"GT".to_vec() }, felder: vec![k.to_string().into_bytes(), format!("CLNSIG=Benign;X={}", k % 7).into_bytes()] };
@@ -395,15 +763,16 @@ mod tests {
         s.add("chr2", Zeile { pos: 5, r#ref: b"T".to_vec(), alt: b"A".to_vec(), felder: vec![b"1".to_vec(), Vec::new()] }).unwrap();
         let b = s.finish().unwrap();
         // Gleichzeitig gepackt: dieselbe Datei.
-        let mut s4 = Schreiber::new(Vec::new(), &["ID", "INFO"]).unwrap().mit_threads(4);
+        let mut s4 = Schreiber::mit_format(Vec::new(), &["ID", "INFO"], v2).unwrap().mit_threads(4);
         for z in &soll {
             s4.add("chr1", z.clone()).unwrap();
         }
         s4.add("chr2", Zeile { pos: 5, r#ref: b"T".to_vec(), alt: b"A".to_vec(), felder: vec![b"1".to_vec(), Vec::new()] }).unwrap();
         assert_eq!(s4.finish().unwrap(), b);
-        let p = std::env::temp_dir().join(format!("awgtab_{}.awt", std::process::id()));
+        let p = std::env::temp_dir().join(format!("awgtab_{}_{v2}.awt", std::process::id()));
         std::fs::write(&p, &b).unwrap();
         let mut t = Tabelle::open(p.to_str().unwrap()).unwrap();
+        assert_eq!(t.v2, v2);
         assert_eq!(t.felder, ["ID", "INFO"]);
         assert_eq!(t.bloecke.len(), 3);
         // Position an der Blockgrenze (65 536 / 2 = 32 768 + 100).

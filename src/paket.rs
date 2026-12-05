@@ -20,10 +20,13 @@
 //! nachgerechnet (größte AF über afr, amr, eas, sas, mid, nfe, bei Gleichstand
 //! die letzte); Abweichungen (67 von 1,9 Mio.) stehen als Ausnahme im Block.
 
+use crate::spalte::Strom;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 
 pub const MAGIC: &[u8; 8] = b"AWGPAK1\n";
+/// Format 2: gleicher Aufbau, Blöcke nach `block_kodieren2`.
+pub const MAGIC2: &[u8; 8] = b"AWGPAK2\n";
 pub const ENDE: &[u8; 8] = b"AWGPEND\n";
 pub const BLOCK: usize = 65536;
 const DICT: u32 = 1 << 22;
@@ -170,6 +173,99 @@ pub(crate) fn entpacken(b: &[u8], roh: usize) -> io::Result<Vec<u8>> {
 
 /// Kodiert einen Block (alle Einträge desselben Chromosoms, nach Position sortiert).
 pub fn block_kodieren(es: &[Eintrag]) -> io::Result<Vec<u8>> {
+    let sp = spalten(es)?;
+    let mut out = Vec::new();
+    vput(&mut out, es.len() as u64);
+    for s in &sp {
+        let p = packen(s)?;
+        vput(&mut out, s.len() as u64);
+        vput(&mut out, p.len() as u64);
+        out.extend(&p);
+    }
+    Ok(out)
+}
+
+/// Block im Format 2: Gruppen-AC und Gruppen-AN je Gruppe als eigener Strom,
+/// jeder Strom in Byte-Ebenen (src/spalte.rs) mit dem schnellsten Codierer.
+pub fn block_kodieren2(es: &[Eintrag]) -> io::Result<Vec<u8>> {
+    let sp = spalten(es)?;
+    let mut gac: Vec<Vec<u8>> = vec![Vec::new(); 8];
+    let mut gan: Vec<Vec<u8>> = vec![Vec::new(); 8];
+    let (mut i8, mut i9) = (0usize, 0usize);
+    for _ in es {
+        for g in 0..8 {
+            let a = i8;
+            let x = vget(&sp[8], &mut i8)?;
+            gac[g].extend(&sp[8][a..i8]);
+            if x > 0 {
+                let a = i9;
+                vget(&sp[9], &mut i9)?;
+                gan[g].extend(&sp[9][a..i9]);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    vput(&mut out, es.len() as u64);
+    for (k, s) in sp.iter().enumerate() {
+        if k != 8 && k != 9 {
+            crate::spalte::ebenen_schreiben(&mut out, s)?;
+        }
+    }
+    for s in gac.iter().chain(&gan) {
+        crate::spalte::ebenen_schreiben(&mut out, s)?;
+    }
+    Ok(out)
+}
+
+pub fn block_dekodieren2(b: &[u8]) -> io::Result<Vec<Eintrag>> {
+    let (n, mut sp, mut g) = stroeme2(b)?;
+    aus_spalten(n, &mut sp, &mut g, None)
+}
+
+type Stroeme = (usize, Vec<Strom>, Vec<Strom>);
+
+fn stroeme2(b: &[u8]) -> io::Result<Stroeme> {
+    let mut i = 0;
+    let n = vget(b, &mut i)? as usize;
+    let mut sp: Vec<Strom> = Vec::with_capacity(NSP);
+    for k in 0..NSP {
+        sp.push(match k {
+            8 | 9 => Strom::flach(Vec::new()),
+            // Allele und Filtertext werden als Bytes gelesen.
+            2 | 4 => Strom::flach(crate::spalte::ebenen_lesen(b, &mut i)?),
+            _ => crate::spalte::ebenen_strom(b, &mut i)?,
+        });
+    }
+    let g: Vec<Strom> = (0..16).map(|_| crate::spalte::ebenen_strom(b, &mut i)).collect::<io::Result<_>>()?;
+    if i != b.len() {
+        return Err(fehler("Paket: Block zu lang"));
+    }
+    Ok((n, sp, g))
+}
+
+fn stroeme1(b: &[u8]) -> io::Result<Stroeme> {
+    let mut i = 0;
+    let n = vget(b, &mut i)? as usize;
+    let mut sp: Vec<Vec<u8>> = Vec::with_capacity(NSP);
+    for _ in 0..NSP {
+        let roh = vget(b, &mut i)? as usize;
+        let l = vget(b, &mut i)? as usize;
+        let d = b.get(i..i + l).ok_or_else(|| fehler("Paket: Block abgeschnitten"))?;
+        sp.push(entpacken(d, roh)?);
+        i += l;
+    }
+    let g = gruppen_trennen(n, &sp)?.into_iter().map(Strom::flach).collect();
+    Ok((n, sp.into_iter().map(Strom::flach).collect(), g))
+}
+
+/// Nur die Einträge an diesen Positionen (aufsteigend); Format 1 oder 2.
+pub fn block_auszug(b: &[u8], v2: bool, nur: &[u32]) -> io::Result<Vec<Eintrag>> {
+    let (n, mut sp, mut g) = if v2 { stroeme2(b)? } else { stroeme1(b)? };
+    aus_spalten(n, &mut sp, &mut g, Some(nur))
+}
+
+/// Rohe Spalten eines Blocks (Bedeutung siehe Kopf).
+fn spalten(es: &[Eintrag]) -> io::Result<Vec<Vec<u8>>> {
     let mut sp: Vec<Vec<u8>> = vec![Vec::new(); NSP];
     let mut dict: Vec<&str> = Vec::new();
     let (mut lpos, mut lan) = (0i64, 0i64);
@@ -220,71 +316,100 @@ pub fn block_kodieren(es: &[Eintrag]) -> io::Result<Vec<u8>> {
         sp[11].push(if gp == e.grpmax { 0 } else { 1 + e.grpmax });
     }
     sp[4] = dict.join("\n").into_bytes();
-    let mut out = Vec::new();
-    vput(&mut out, es.len() as u64);
-    for s in &sp {
-        let p = packen(s)?;
-        vput(&mut out, s.len() as u64);
-        vput(&mut out, p.len() as u64);
-        out.extend(&p);
-    }
-    Ok(out)
+    Ok(sp)
 }
 
 pub fn block_dekodieren(b: &[u8]) -> io::Result<Vec<Eintrag>> {
-    let mut i = 0;
-    let n = vget(b, &mut i)? as usize;
-    let mut sp: Vec<Vec<u8>> = Vec::with_capacity(NSP);
-    for _ in 0..NSP {
-        let roh = vget(b, &mut i)? as usize;
-        let l = vget(b, &mut i)? as usize;
-        let d = b.get(i..i + l).ok_or_else(|| fehler("Paket: Block abgeschnitten"))?;
-        sp.push(entpacken(d, roh)?);
-        i += l;
+    let (n, mut sp, mut g) = stroeme1(b)?;
+    aus_spalten(n, &mut sp, &mut g, None)
+}
+
+/// Gruppen-AC und Gruppen-AN je Gruppe aus den verschränkten Spalten 8 und 9
+/// (Format 1) lösen.
+fn gruppen_trennen(n: usize, sp: &[Vec<u8>]) -> io::Result<Vec<Vec<u8>>> {
+    let mut g: Vec<Vec<u8>> = vec![Vec::new(); 16];
+    let (mut i8, mut i9) = (0usize, 0usize);
+    for _ in 0..n {
+        for gr in 0..8 {
+            let a = i8;
+            let x = vget(&sp[8], &mut i8)?;
+            g[gr].extend(&sp[8][a..i8]);
+            if x > 0 {
+                let a = i9;
+                vget(&sp[9], &mut i9)?;
+                g[8 + gr].extend(&sp[9][a..i9]);
+            }
+        }
     }
-    let dict: Vec<String> = String::from_utf8_lossy(&sp[4]).split('\n').map(|s| s.to_string()).collect();
-    let mut k = [0usize; NSP];
-    let mut out = Vec::with_capacity(n);
+    Ok(g)
+}
+
+/// Baut die Einträge aus den Spalten; Gruppen-AC/AN je Gruppe in `gr`.
+/// Mit `nur` (aufsteigende Positionen) werden nur Einträge an diesen
+/// Positionen erzeugt; die übrigen werden nur überlesen (ohne Speicher
+/// anzulegen), denn die Vorhersagen für AN und Gruppen-AN hängen von allen
+/// vorherigen Einträgen ab.
+fn aus_spalten(n: usize, sp: &mut [Strom], gr: &mut [Strom], nur: Option<&[u32]>) -> io::Result<Vec<Eintrag>> {
+    let dict: Vec<String> = String::from_utf8_lossy(&sp[4].p[0]).split('\n').map(|s| s.to_string()).collect();
+    let mut out = Vec::with_capacity(if nur.is_some() { 0 } else { n });
     let (mut lpos, mut lan) = (0i64, 0i64);
     let mut ratio = [0.0f64; 8];
+    let mut ni = 0usize;
     for _ in 0..n {
-        let mut e = Eintrag::default();
-        lpos += unzz(vget(&sp[0], &mut k[0])?);
-        e.pos = lpos as u32;
-        let c = *sp[1].get(k[1]).ok_or_else(|| fehler("Paket: Allel fehlt"))?;
-        k[1] += 1;
+        lpos += unzz(sp[0].v()?);
+        let pos = lpos as u32;
+        let will = match nur {
+            None => true,
+            Some(f) => {
+                while ni < f.len() && f[ni] < pos {
+                    ni += 1;
+                }
+                ni < f.len() && f[ni] == pos
+            }
+        };
+        let c = sp[1].v()? as u8;
+        let mut e = Eintrag { pos, ..Default::default() };
         if c == 0 {
             for z in [&mut e.r#ref, &mut e.alt] {
-                let l = vget(&sp[2], &mut k[2])? as usize;
-                z.extend(sp[2].get(k[2]..k[2] + l).ok_or_else(|| fehler("Paket: Allel abgeschnitten"))?);
-                k[2] += l;
+                let a = &mut sp[2];
+                let l = vget(&a.p[0], &mut a.k[0])? as usize;
+                let x = a.p[0].get(a.k[0]..a.k[0] + l).ok_or_else(|| fehler("Paket: Allel abgeschnitten"))?;
+                if will {
+                    z.extend(x);
+                }
+                a.k[0] += l;
             }
-        } else {
+        } else if will {
             e.r#ref = vec![BASEN[((c - 1) / 4) as usize]];
             e.alt = vec![BASEN[((c - 1) % 4) as usize]];
         }
-        let id = vget(&sp[3], &mut k[3])? as usize;
-        e.filter = dict.get(id).cloned().ok_or_else(|| fehler("Paket: Filter fehlt"))?;
-        e.ac = vget(&sp[5], &mut k[5])?;
-        lan += unzz(vget(&sp[6], &mut k[6])?);
-        e.an = lan as u64;
-        e.nhomalt = vget(&sp[7], &mut k[7])?;
+        let id = sp[3].v()? as usize;
+        let ac = sp[5].v()?;
+        lan += unzz(sp[6].v()?);
+        let nh = sp[7].v()?;
+        let an = lan as u64;
         for g in 0..8 {
-            e.gac[g] = vget(&sp[8], &mut k[8])?;
+            e.gac[g] = gr[g].v()?;
             if e.gac[g] > 0 {
-                let p = (e.an as f64 * ratio[g]).round() as i64;
-                e.gan[g] = (p + unzz(vget(&sp[9], &mut k[9])?)) as u64;
-                if e.an > 0 {
-                    ratio[g] = e.gan[g] as f64 / e.an as f64;
+                let p = (an as f64 * ratio[g]).round() as i64;
+                e.gan[g] = (p + unzz(gr[8 + g].v()?)) as u64;
+                if an > 0 {
+                    ratio[g] = e.gan[g] as f64 / an as f64;
                 }
             }
         }
-        let f = vget(&sp[10], &mut k[10])?;
+        let f = sp[10].v()?;
+        let g = sp[11].v()? as u8;
+        if !will {
+            continue;
+        }
+        e.filter = dict.get(id).cloned().ok_or_else(|| fehler("Paket: Filter fehlt"))?;
+        e.ac = ac;
+        e.an = an;
+        e.nhomalt = nh;
         if f > 0 {
             e.faf = (faf_vorhersage(&e) - unzz(f - 1)) as u64;
         }
-        let g = *sp[11].get(k[11]).ok_or_else(|| fehler("Paket: grpmax fehlt"))?;
-        k[11] += 1;
         e.grpmax = if g == 0 { grpmax_vorhersage(&e) } else { g - 1 };
         out.push(e);
     }
@@ -309,12 +434,22 @@ pub struct Schreiber<W: Write> {
     pub bloecke: Vec<BlockInfo>,
     chrom: String,
     puffer: Vec<Eintrag>,
+    v2: bool,
+}
+
+/// Neue Pakete im Format 2 schreiben; `ANNO_FORMAT2=0` schreibt Format 1
+/// (byte-gleich zu vorher). Lesen können beide Seiten immer beide Formate.
+pub fn format2_an() -> bool {
+    std::env::var("ANNO_FORMAT2").map(|v| v != "0").unwrap_or(true)
 }
 
 impl<W: Write> Schreiber<W> {
-    pub fn new(mut w: W) -> io::Result<Self> {
-        w.write_all(MAGIC)?;
-        Ok(Schreiber { w, pos: MAGIC.len() as u64, bloecke: Vec::new(), chrom: String::new(), puffer: Vec::new() })
+    pub fn new(w: W) -> io::Result<Self> {
+        Self::mit_format(w, format2_an())
+    }
+    pub fn mit_format(mut w: W, v2: bool) -> io::Result<Self> {
+        w.write_all(if v2 { MAGIC2 } else { MAGIC })?;
+        Ok(Schreiber { w, pos: MAGIC.len() as u64, bloecke: Vec::new(), chrom: String::new(), puffer: Vec::new(), v2 })
     }
     pub fn add(&mut self, chrom: &str, e: Eintrag) -> io::Result<()> {
         if chrom != self.chrom {
@@ -338,7 +473,7 @@ impl<W: Write> Schreiber<W> {
         if self.puffer.is_empty() {
             return Ok(());
         }
-        let b = block_kodieren(&self.puffer)?;
+        let b = if self.v2 { block_kodieren2(&self.puffer)? } else { block_kodieren(&self.puffer)? };
         self.w.write_all(&b)?;
         self.bloecke.push(BlockInfo {
             chrom: self.chrom.clone(),
@@ -383,6 +518,157 @@ pub fn verzeichnis_schreiben<W: Write>(w: &mut W, bloecke: &[BlockInfo], pos: u6
     w.write_all(ENDE)
 }
 
+/// Packt ein Paket (Format 1 oder 2) ins Format 2 um; jeder Block wird nach
+/// dem Packen zurückgelesen und mit dem alten verglichen. Gibt die Anzahl
+/// Einträge zurück.
+pub fn umpacken(ein: &str, aus: &str, threads: usize) -> io::Result<u64> {
+    let p = Paket::open(ein)?;
+    let v2 = p.v2;
+    let mut f = File::open(ein)?;
+    let tmp = format!("{aus}.tmp");
+    let mut w = io::BufWriter::with_capacity(1 << 22, File::create(&tmp)?);
+    w.write_all(MAGIC2)?;
+    let (mut pos, mut n) = (MAGIC2.len() as u64, 0u64);
+    let mut neu = Vec::with_capacity(p.bloecke.len());
+    let th = threads.max(1);
+    for teil in p.bloecke.chunks(th * 4) {
+        let mut roh = Vec::with_capacity(teil.len());
+        for b in teil {
+            let mut d = vec![0u8; b.laenge as usize];
+            f.seek(SeekFrom::Start(b.beginn))?;
+            f.read_exact(&mut d)?;
+            roh.push(d);
+        }
+        let k = th.min(teil.len());
+        let mut fertig: Vec<(usize, io::Result<Vec<u8>>)> = std::thread::scope(|sc| {
+            let h: Vec<_> = (0..k)
+                .map(|j| {
+                    let roh = &roh;
+                    sc.spawn(move || {
+                        (j..teil.len())
+                            .step_by(k)
+                            .map(|q| {
+                                let r = (|| {
+                                    let es = dekodieren(&roh[q], v2)?;
+                                    if es.len() != teil[q].n as usize {
+                                        return Err(fehler("Paket: Block hat falsche Anzahl"));
+                                    }
+                                    let d2 = block_kodieren2(&es)?;
+                                    if block_dekodieren2(&d2)? != es {
+                                        return Err(fehler("Paket: umgepackter Block weicht ab"));
+                                    }
+                                    Ok(d2)
+                                })();
+                                (q, r)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            h.into_iter().flat_map(|x| x.join().unwrap()).collect()
+        });
+        fertig.sort_by_key(|x| x.0);
+        for (q, d) in fertig {
+            let d = d?;
+            w.write_all(&d)?;
+            neu.push(BlockInfo { beginn: pos, laenge: d.len() as u64, ..teil[q].clone() });
+            pos += d.len() as u64;
+            n += teil[q].n as u64;
+        }
+    }
+    verzeichnis_schreiben(&mut w, &neu, pos)?;
+    w.flush()?;
+    drop(w);
+    std::fs::rename(&tmp, aus)?;
+    Ok(n)
+}
+
+/// Nachschlagen einer Variante (Paket selbst oder eine `Sicht`).
+pub trait Suche {
+    fn suche(&mut self, chrom: &str, pos: u32, r: &[u8], a: &[u8]) -> io::Result<Option<Eintrag>>;
+}
+
+impl Suche for Paket {
+    fn suche(&mut self, chrom: &str, pos: u32, r: &[u8], a: &[u8]) -> io::Result<Option<Eintrag>> {
+        Paket::suche(self, chrom, pos, r, a)
+    }
+}
+
+/// Liest `n` Bytes ab `off`, ohne die Dateiposition zu brauchen (mehrere
+/// Threads lesen dieselbe Datei).
+pub(crate) fn lesen_bei(f: &File, off: u64, n: usize) -> io::Result<Vec<u8>> {
+    let mut d = vec![0u8; n];
+    #[cfg(unix)]
+    std::os::unix::fs::FileExt::read_exact_at(f, &mut d, off)?;
+    #[cfg(windows)]
+    {
+        let mut k = 0;
+        while k < n {
+            let m = std::os::windows::fs::FileExt::seek_read(f, &mut d[k..], off + k as u64)?;
+            if m == 0 {
+                return Err(io::Error::from(io::ErrorKind::UnexpectedEof));
+            }
+            k += m;
+        }
+    }
+    Ok(d)
+}
+
+/// Blöcke eines Pakets für eine Gruppe von Positionen: je Block nur die
+/// Einträge an diesen Positionen. Braucht das Paket nur lesend, damit mehrere
+/// Threads gleichzeitig nachschlagen können (`ANNO_PIPELINE`).
+pub struct Sicht<'a> {
+    pk: &'a Paket,
+    vorrat: std::collections::HashMap<usize, (Vec<u32>, Vec<Eintrag>)>,
+}
+
+impl Paket {
+    pub fn sicht(&self, stellen: &[(&str, u32)]) -> io::Result<Sicht<'_>> {
+        let mut je: Vec<(usize, u32)> = stellen.iter().flat_map(|(c, p)| self.bloecke_bei(c, *p).map(move |i| (i, *p))).collect();
+        je.sort_unstable();
+        je.dedup();
+        let mut vorrat = std::collections::HashMap::new();
+        let mut k = 0;
+        while k < je.len() {
+            let i = je[k].0;
+            let nur: Vec<u32> = je[k..].iter().take_while(|x| x.0 == i).map(|x| x.1).collect();
+            k += nur.len();
+            let b = &self.bloecke[i];
+            let d = lesen_bei(&self.f, b.beginn, b.laenge as usize)?;
+            let es = block_auszug(&d, self.v2, &nur)?;
+            vorrat.insert(i, (nur, es));
+        }
+        Ok(Sicht { pk: self, vorrat })
+    }
+}
+
+impl Suche for Sicht<'_> {
+    fn suche(&mut self, chrom: &str, pos: u32, r: &[u8], a: &[u8]) -> io::Result<Option<Eintrag>> {
+        for i in self.pk.bloecke_bei(chrom, pos) {
+            let voll;
+            let es = match self.vorrat.get(&i) {
+                Some((nur, es)) if nur.binary_search(&pos).is_ok() => &es[..],
+                _ => {
+                    // Nicht vorgemerkt (z. B. andere Schreibweise): ganzer Block.
+                    let b = &self.pk.bloecke[i];
+                    voll = dekodieren(&lesen_bei(&self.pk.f, b.beginn, b.laenge as usize)?, self.pk.v2)?;
+                    &voll[..]
+                }
+            };
+            let s = es.partition_point(|e| e.pos < pos);
+            for e in &es[s..] {
+                if e.pos != pos {
+                    break;
+                }
+                if e.r#ref == r && e.alt == a {
+                    return Ok(Some(e.clone()));
+                }
+            }
+        }
+        Ok(None)
+    }
+}
+
 /// Ein entpackter Block mit seiner Nummer.
 type Entpackt = (usize, Vec<Eintrag>);
 
@@ -395,7 +681,17 @@ pub struct Paket {
     bereiche: std::collections::HashMap<String, (usize, usize)>,
     cache: Option<(usize, Vec<Eintrag>)>,
     /// Gleichzeitig entpackte Blöcke für den nächsten Zeilenblock (`vorladen`).
-    vorrat: std::collections::HashMap<usize, Vec<Eintrag>>,
+    vorrat: std::collections::HashMap<usize, (Vec<u32>, Vec<Eintrag>)>,
+    /// Format 2 (AWGPAK2)?
+    pub v2: bool,
+}
+
+fn dekodieren(d: &[u8], v2: bool) -> io::Result<Vec<Eintrag>> {
+    if v2 {
+        block_dekodieren2(d)
+    } else {
+        block_dekodieren(d)
+    }
 }
 
 impl Paket {
@@ -403,9 +699,10 @@ impl Paket {
         let mut f = File::open(pfad)?;
         let mut m = [0u8; 8];
         f.read_exact(&mut m)?;
-        if &m != MAGIC {
-            return Err(fehler("Paket: kein AWGPAK1"));
+        if &m != MAGIC && &m != MAGIC2 {
+            return Err(fehler("Paket: kein AWGPAK1/AWGPAK2"));
         }
+        let v2 = &m == MAGIC2;
         let len = f.seek(SeekFrom::End(0))?;
         if len < 32 {
             return Err(fehler("Paket: zu kurz"));
@@ -447,7 +744,7 @@ impl Paket {
                 return Err(fehler("Paket: Blöcke nicht nach Position sortiert"));
             }
         }
-        Ok(Paket { f, bloecke, bereiche, cache: None, vorrat: Default::default() })
+        Ok(Paket { f, bloecke, bereiche, cache: None, vorrat: Default::default(), v2 })
     }
 
     /// Blöcke, in denen eine Position stehen kann.
@@ -458,54 +755,53 @@ impl Paket {
         erster..erster + n
     }
 
-    /// Entpackt alle Blöcke für diese Positionen gleichzeitig (LZMA2 ist der
-    /// teure Schritt: ein Thread schafft nur rund einen Block je 50 ms). Blöcke
-    /// aus früheren Aufrufen, die nicht mehr gebraucht werden, fallen weg.
+    /// Entpackt alle Blöcke für diese Positionen gleichzeitig und behält von
+    /// jedem Block nur die Einträge an diesen Positionen (das Entpacken ist der
+    /// teure Schritt; Einträge anzulegen kostete im Format 2 mehr als das
+    /// Entpacken selbst). Der Vorrat aus früheren Aufrufen fällt weg.
     pub fn vorladen(&mut self, stellen: &[(&str, u32)], threads: usize) -> io::Result<()> {
-        let mut idx: Vec<usize> = stellen.iter().flat_map(|(c, p)| self.bloecke_bei(c, *p)).collect();
-        idx.sort_unstable();
-        idx.dedup();
-        self.vorrat.retain(|i, _| idx.binary_search(i).is_ok());
-        let neu: Vec<usize> = idx.into_iter().filter(|i| !self.vorrat.contains_key(i) && self.cache.as_ref().map(|c| c.0) != Some(*i)).collect();
-        let mut roh = Vec::with_capacity(neu.len());
-        for &i in &neu {
-            let b = &self.bloecke[i];
-            let mut d = vec![0u8; b.laenge as usize];
-            self.f.seek(SeekFrom::Start(b.beginn))?;
-            self.f.read_exact(&mut d)?;
-            roh.push((i, d));
+        let mut je: Vec<(usize, u32)> = stellen.iter().flat_map(|(c, p)| self.bloecke_bei(c, *p).map(move |i| (i, *p))).collect();
+        je.sort_unstable();
+        je.dedup();
+        self.vorrat.clear();
+        let mut roh: Vec<(usize, Vec<u8>, Vec<u32>)> = Vec::new();
+        for (i, p) in je {
+            if roh.last().map(|r| r.0) != Some(i) {
+                let b = &self.bloecke[i];
+                let mut d = vec![0u8; b.laenge as usize];
+                self.f.seek(SeekFrom::Start(b.beginn))?;
+                self.f.read_exact(&mut d)?;
+                roh.push((i, d, Vec::new()));
+            }
+            roh.last_mut().unwrap().2.push(p);
         }
         let t = threads.max(1).min(roh.len().max(1));
+        let v2 = self.v2;
         let teile: Vec<io::Result<Vec<Entpackt>>> = std::thread::scope(|sc| {
             let h: Vec<_> = (0..t)
                 .map(|k| {
                     let roh = &roh;
-                    sc.spawn(move || roh.iter().skip(k).step_by(t).map(|(i, d)| block_dekodieren(d).map(|es| (*i, es))).collect())
+                    sc.spawn(move || roh.iter().skip(k).step_by(t).map(|(i, d, nur)| block_auszug(d, v2, nur).map(|es| (*i, es))).collect())
                 })
                 .collect();
             h.into_iter().map(|x| x.join().unwrap()).collect()
         });
+        let mut nur: std::collections::HashMap<usize, Vec<u32>> = roh.into_iter().map(|(i, _, n)| (i, n)).collect();
         for teil in teile {
             for (i, es) in teil? {
-                if es.len() != self.bloecke[i].n as usize {
-                    return Err(fehler("Paket: Block hat falsche Anzahl"));
-                }
-                self.vorrat.insert(i, es);
+                self.vorrat.insert(i, (nur.remove(&i).unwrap_or_default(), es));
             }
         }
         Ok(())
     }
 
     pub fn block(&mut self, i: usize) -> io::Result<&[Eintrag]> {
-        if self.vorrat.contains_key(&i) {
-            return Ok(&self.vorrat[&i]);
-        }
         if self.cache.as_ref().map(|c| c.0) != Some(i) {
             let b = &self.bloecke[i];
             let mut d = vec![0u8; b.laenge as usize];
             self.f.seek(SeekFrom::Start(b.beginn))?;
             self.f.read_exact(&mut d)?;
-            let es = block_dekodieren(&d)?;
+            let es = dekodieren(&d, self.v2)?;
             if es.len() != b.n as usize {
                 return Err(fehler("Paket: Block hat falsche Anzahl"));
             }
@@ -519,7 +815,10 @@ impl Paket {
         // Blöcke eines Chromosoms liegen hintereinander und sind nach Position sortiert;
         // eine Position kann an einer Blockgrenze in zwei Blöcken stehen.
         for i in self.bloecke_bei(chrom, pos) {
-            let es = self.block(i)?;
+            let es = match self.vorrat.get(&i) {
+                Some((nur, es)) if nur.binary_search(&pos).is_ok() => &es[..],
+                _ => self.block(i)?,
+            };
             let s = es.partition_point(|e| e.pos < pos);
             for e in &es[s..] {
                 if e.pos != pos {
@@ -648,6 +947,11 @@ mod tests {
         assert_eq!(zur[3].grpmax_text(), "mid");
         assert_eq!(zur[0].faf_text(), "0.0151934");
         assert_eq!(tsv_zeile("chr21", &zur[4]).split('\t').nth(11), Some("-"));
+        // Format 2 liefert dieselben Einträge, auch bei vielen Zeilen.
+        let viele: Vec<Eintrag> = (0..3000).map(|k| { let mut e = es[k % 5].clone(); e.pos = 5_000_000 + k as u32 * 7; e }).collect();
+        for x in [&es[..], &viele[..]] {
+            assert_eq!(block_dekodieren2(&block_kodieren2(x).unwrap()).unwrap(), x);
+        }
     }
 
     #[test]
@@ -662,15 +966,18 @@ mod tests {
     fn paket_suche() {
         let z = "chr21\t5030319\tC\tT\tPASS\t2\t16838\t0\t.\tnfe\t0\t3524\t0\t1832\t0\t384\t0\t658\t0\t1342\t0\t74\t2\t8002\t0\t634\t.\t.";
         let (c, e) = tsv_eintrag(z).unwrap().unwrap();
-        let mut s = Schreiber::new(Vec::new()).unwrap();
-        s.add(&c, e.clone()).unwrap();
-        let v = s.finish().unwrap();
-        let p = std::env::temp_dir().join(format!("awgp-test-{}.agp", std::process::id()));
-        std::fs::write(&p, &v).unwrap();
-        let mut pk = Paket::open(p.to_str().unwrap()).unwrap();
-        assert_eq!(pk.suche("chr21", 5030319, b"C", b"T").unwrap(), Some(e));
-        assert_eq!(pk.suche("chr21", 5030319, b"C", b"G").unwrap(), None);
-        assert_eq!(pk.suche("chr22", 5030319, b"C", b"T").unwrap(), None);
-        std::fs::remove_file(p).ok();
+        for v2 in [false, true] {
+            let mut s = Schreiber::mit_format(Vec::new(), v2).unwrap();
+            s.add(&c, e.clone()).unwrap();
+            let v = s.finish().unwrap();
+            let p = std::env::temp_dir().join(format!("awgp-test-{}-{v2}.agp", std::process::id()));
+            std::fs::write(&p, &v).unwrap();
+            let mut pk = Paket::open(p.to_str().unwrap()).unwrap();
+            assert_eq!(pk.v2, v2);
+            assert_eq!(pk.suche("chr21", 5030319, b"C", b"T").unwrap(), Some(e.clone()));
+            assert_eq!(pk.suche("chr21", 5030319, b"C", b"G").unwrap(), None);
+            assert_eq!(pk.suche("chr22", 5030319, b"C", b"T").unwrap(), None);
+            std::fs::remove_file(p).ok();
+        }
     }
 }

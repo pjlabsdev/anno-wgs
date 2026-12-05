@@ -10,6 +10,7 @@
 //! anno-wgs-paket dbsnp <dbsnp.vcf.bgz|-> <aus.awt>   (rsIDs je Allel, Zusatzpaket)
 //! anno-wgs-paket dbsnp-pruefen <rsid.awt> <dbsnp.vcf.bgz>   (jedes Allel zurücklesen)
 //! anno-wgs-paket transkripte <gencode.gtf.gz> <aus.gtf.gz>  (nur die Zeilen, die annotate liest)
+//! anno-wgs-paket umpacken <ein.agp|ein.awt> <aus> [threads]  (ins Format 2, jeder Block geprüft)
 
 use std::io::{BufWriter, Write};
 
@@ -166,8 +167,42 @@ fn clinvar_pruefen(tab: &str, inp: &str) -> std::io::Result<(u64, u64)> {
 
 /// GTF auf die Merkmale kürzen, die `tx::read_gtf` liest; die Zeilen bleiben
 /// unverändert, das Ergebnis von annotate ist damit dasselbe.
+/// Attribute, die annotate aus der GTF liest (src/tx.rs), dazu alle "tag".
+const GTF_ATTRIBUTE: [&str; 9] = ["gene_id", "transcript_id", "gene_name", "hgnc_id", "transcript_type", "transcript_support_level", "exon_number", "protein_id", "ccdsid"];
+
+/// Nur die Attribute behalten, die annotate liest; Reihenfolge bleibt. Das
+/// Paket-GTF schrumpft so von 2,86 GB auf ein Viertel (entpackt), und das
+/// Einlesen beim Start wird entsprechend schneller.
+fn attribute_kuerzen(l: &str) -> String {
+    let Some((vorn, attr)) = l.rsplit_once('\t') else { return l.to_string() };
+    let transkript = l.split('\t').nth(2) == Some("transcript");
+    let mut o = String::with_capacity(l.len());
+    o.push_str(vorn);
+    o.push('\t');
+    let mut erste = true;
+    for part in attr.split(';') {
+        let p = part.trim();
+        let k = p.split_once(' ').map_or(p, |x| x.0);
+        // Nur die Zeile "transcript" liefert Kopfdaten und Tags; die übrigen
+        // brauchen transcript_id, exon_number (exon), protein_id und ccdsid (CDS).
+        let noetig = if transkript { k == "tag" || GTF_ATTRIBUTE.contains(&k) } else { matches!(k, "transcript_id" | "exon_number" | "protein_id" | "ccdsid") };
+        if p.is_empty() || !noetig {
+            continue;
+        }
+        if !erste {
+            o.push(' ');
+        }
+        erste = false;
+        o.push_str(p);
+        o.push(';');
+    }
+    o
+}
+
 fn transkripte(inp: &str, out: &str) -> std::io::Result<(u64, u64)> {
     use std::io::BufRead;
+    // ANNO_GTF_KURZ=0: alle Attribute behalten (wie bis 2026-12-05).
+    let kurz = std::env::var("ANNO_GTF_KURZ").map(|v| v != "0").unwrap_or(true);
     let tmp = format!("{out}.tmp");
     let mut w = flate2::write::GzEncoder::new(BufWriter::with_capacity(1 << 22, std::fs::File::create(&tmp)?), flate2::Compression::best());
     let (mut n, mut behalten) = (0u64, 0u64);
@@ -176,6 +211,7 @@ fn transkripte(inp: &str, out: &str) -> std::io::Result<(u64, u64)> {
         n += 1;
         let f = l.split('\t').nth(2).unwrap_or("");
         if l.starts_with('#') || matches!(f, "transcript" | "exon" | "CDS" | "stop_codon" | "Selenocysteine") {
+            let l = if kurz && !l.starts_with('#') { attribute_kuerzen(&l) } else { l };
             w.write_all(l.as_bytes())?;
             w.write_all(b"\n")?;
             behalten += 1;
@@ -399,6 +435,17 @@ fn main() {
                 std::process::exit(1);
             }
         },
+        Some("umpacken") if a.len() == 4 || a.len() == 5 => {
+            let t = a.get(4).and_then(|x| x.parse().ok()).unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
+            let r = if a[2].ends_with(".agp") { anno_wgs::paket::umpacken(&a[2], &a[3], t) } else { anno_wgs::tabelle::umpacken(&a[2], &a[3], t) };
+            match r {
+                Ok(n) => eprintln!("anno-wgs-paket: {n} Einträge umgepackt und geprüft in {}", a[3]),
+                Err(e) => {
+                    eprintln!("anno-wgs-paket: Fehler: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Some("transkripte") if a.len() == 4 => match transkripte(&a[2], &a[3]) {
             Ok((n, b)) => eprintln!("anno-wgs-paket: {b} von {n} Zeilen in {}", a[3]),
             Err(e) => {

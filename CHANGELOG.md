@@ -115,6 +115,28 @@
 - `anno-wgs annotate --paket <ordner>`: Transkripte (`*.gtf.gz`),
   `gnomad.agp`, `clinvar.awt` und `rsid.awt` aus einem Ordner. `anno-wgs-paket transkripte`
   kürzt das GENCODE-GTF auf die Zeilen, die annotate liest (v49: 93 auf 84 MB).
+- Paketformat 2 (AWGPAK2, AWGTAB2) mit eigenem Entropiecodierer (rANS, 4
+  verschränkte Zustände, Ordnung 0 oder 1, reines Rust, src/rans.rs). Je
+  Teilstrom wird der schnellste Codierer genommen, der höchstens 10 % größer ist
+  als der kleinste (roh, rANS 0, rANS 1, LZMA2). gnomAD: Gruppen-AC/AN je Gruppe
+  getrennt, varints in Byte-Ebenen; 41 Blöcke 1 % kleiner als AWGPAK1, Einträge
+  gleich. rsID-Listen als Zahlen (Wiederholung der vorigen/vorletzten ID oder 4
+  Bytes): 30 dbSNP-Blöcke 5,6 statt 6,7 MB. Neue Pakete werden in Format 2
+  geschrieben, `ANNO_FORMAT2=0` schreibt Format 1 (byte-gleich); gelesen werden
+  beide. `anno-wgs-paket umpacken` packt ein Paket ins Format 2 und vergleicht
+  jeden Block (ClinVar: 3.497.846 Zeilen, 112 → 113 MB).
+- Nachschlagen legt nur noch die Einträge an den gesuchten Positionen an; die
+  übrigen werden nur überlesen. Je gnomAD-Block 43 ms (AWGPAK1) → 11 ms (AWGPAK2).
+- Pipeline: die Threads arbeiten ganze Blöcke zu 20.000 Zeilen gleichzeitig ab
+  (CSQ, HCSQ, gnomAD, ClinVar, rsIDs), das Hauptprogramm liest und lädt das
+  nächste Chromosom, ein eigener Thread schreibt in Eingabereihenfolge. Pakete
+  werden dafür nur lesend geöffnet (`Sicht`). HG002 chr21 mit allen Paketen
+  byte-gleich; alter Weg mit `ANNO_PIPELINE=0`.
+- Start: `anno-wgs-paket transkripte` behält nur die Attribute, die annotate
+  liest (v49: 84 → 56 MB, entpackt 2,86 → 0,90 GB; alter Inhalt mit
+  `ANNO_GTF_KURZ=0`), und das GTF wird je Gruppe von Chromosomen gleichzeitig
+  gelesen (`ANNO_GTF_PARALLEL=0`: nacheinander). HG002 chr21 ohne Paket (unter
+  Last) 27 s → 9 s, byte-gleich mit altem und neuem GTF.
 - `anno-wgs-validate cds-filtern`: Mehrproben-Datei auf MANE-CDS-Positionen kürzen.
 - Prüfcode `haplotyp`: Schlüssel Position und ALT (vorher las er bei
   aufgeteilten mehrallelischen Stellen nur eine Zeile, 5 Fälle auf chr22 galten

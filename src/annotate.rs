@@ -290,7 +290,7 @@ fn clinvar_header() -> Vec<String> {
 }
 
 /// Hängt die ClinVar-Felder an eine Zeile; alte ClinVar_-Felder fallen weg.
-fn clinvar_anhaengen(tb: &mut crate::tabelle::Tabelle, line: String, z: &mut Zaehler) -> std::io::Result<String> {
+fn clinvar_anhaengen(tb: &mut impl crate::tabelle::Suche, line: String, z: &mut Zaehler) -> std::io::Result<String> {
     let t: Vec<&str> = line.splitn(9, '\t').collect();
     if t.len() < 8 {
         return Ok(line);
@@ -355,7 +355,7 @@ fn clinvar_anhaengen(tb: &mut crate::tabelle::Tabelle, line: String, z: &mut Zae
 const RSID_HEADER: &str = "INFO=<ID=dbSNP,Number=A,Type=String,Description=\"dbSNP rsID of the allele (REF/ALT trimmed as in gnomAD); several joined by '&'. Missing (.) if not in dbSNP. An empty ID column is filled with these rsIDs.\">";
 
 /// Schreibt INFO/dbSNP je ALT und füllt eine leere ID-Spalte; altes dbSNP= fällt weg.
-fn rsid_anhaengen(tb: &mut crate::tabelle::Tabelle, line: String, z: &mut Zaehler) -> std::io::Result<String> {
+fn rsid_anhaengen(tb: &mut impl crate::tabelle::Suche, line: String, z: &mut Zaehler) -> std::io::Result<String> {
     let t: Vec<&str> = line.splitn(9, '\t').collect();
     if t.len() < 8 {
         return Ok(line);
@@ -404,7 +404,7 @@ fn rsid_anhaengen(tb: &mut crate::tabelle::Tabelle, line: String, z: &mut Zaehle
 }
 
 /// Hängt die gnomAD-Felder an eine (schon annotierte) Zeile; alte gnomAD_-Felder fallen weg.
-fn gnomad_anhaengen(pk: &mut crate::paket::Paket, line: String, z: &mut Zaehler) -> std::io::Result<String> {
+fn gnomad_anhaengen(pk: &mut impl crate::paket::Suche, line: String, z: &mut Zaehler) -> std::io::Result<String> {
     let t: Vec<&str> = line.splitn(9, '\t').collect();
     if t.len() < 8 {
         return Ok(line);
@@ -593,6 +593,9 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
     } else {
         gc_io::vcf::Writer::create(&o.output, header, out_fmt(&o.output), o.threads.clamp(1, 4))?
     };
+    if schalter_pipeline() {
+        return pipeline(o, rdr, w, fa, raw, haplo, pk.as_ref(), tb.as_ref(), rs.as_ref());
+    }
     let mut z = Zaehler::default();
     let mut cur: Option<Chrom> = None;
     let mut block: Vec<String> = Vec::new();
@@ -679,6 +682,177 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
     flush(&cur, &mut block, &mut w, &mut z)?;
     w.finish()?;
     Ok(z)
+}
+
+/// Schalter `ANNO_PIPELINE=0`: Blöcke nacheinander wie bisher (CSQ auf allen
+/// Threads, dann Pakete). Sonst arbeiten die Threads an ganzen Blöcken
+/// gleichzeitig (CSQ, HCSQ und Pakete), während das Hauptprogramm liest und
+/// ein eigener Thread in Eingabereihenfolge schreibt. Die Ausgabe ist gleich.
+fn schalter_pipeline() -> bool {
+    std::env::var("ANNO_PIPELINE").map(|v| v != "0").unwrap_or(true)
+}
+
+impl Zaehler {
+    fn dazu(&mut self, o: &Zaehler) {
+        self.zeilen += o.zeilen;
+        self.allele += o.allele;
+        self.uebersprungen += o.uebersprungen;
+        self.eintraege += o.eintraege;
+        self.gnomad_treffer += o.gnomad_treffer;
+        self.clinvar_treffer += o.clinvar_treffer;
+        self.rsid_treffer += o.rsid_treffer;
+        self.hcsq += o.hcsq;
+    }
+}
+
+/// Ein Block vollständig: CSQ, HCSQ, dann gnomAD, ClinVar, rsIDs je Zeile.
+#[allow(clippy::too_many_arguments)]
+fn block_fertig(
+    ch: Option<&Chrom>,
+    block: &[String],
+    o: &Optionen,
+    haplo: bool,
+    pk: Option<&crate::paket::Paket>,
+    tb: Option<&crate::tabelle::Tabelle>,
+    rs: Option<&crate::tabelle::Tabelle>,
+) -> std::io::Result<(Vec<String>, Zaehler)> {
+    let mut z = Zaehler::default();
+    let zeilen = match ch {
+        Some(ch) => {
+            let mut v = run_block(ch, block, o.regeln, 1, &mut z);
+            if haplo {
+                z.hcsq += crate::haplo::anhaengen(&ch.idx, &mut v);
+            }
+            v
+        }
+        None => block.iter().map(|l| ohne_csq(l)).collect(),
+    };
+    if pk.is_none() && tb.is_none() && rs.is_none() {
+        return Ok((zeilen, z));
+    }
+    let (mut gs, mut cs, mut rss) = {
+        let mut st: Vec<(&str, u32)> = Vec::new();
+        for l in &zeilen {
+            let t: Vec<&str> = l.splitn(6, '\t').collect();
+            let (Some(c), Some(Ok(pos)), Some(r), Some(alts)) = (t.first(), t.get(1).map(|p| p.parse::<u32>()), t.get(3), t.get(4)) else { continue };
+            for a in alts.split(',') {
+                st.push((c, crate::paket::minimal(pos, r.as_bytes(), a.as_bytes()).0));
+            }
+        }
+        (pk.map(|p| p.sicht(&st)).transpose()?, tb.map(|t| t.sicht(&st)).transpose()?, rs.map(|t| t.sicht(&st)).transpose()?)
+    };
+    let mut out = Vec::with_capacity(zeilen.len());
+    for l in zeilen {
+        let l = match gs.as_mut() {
+            Some(g) => gnomad_anhaengen(g, l, &mut z)?,
+            None => l,
+        };
+        let l = match cs.as_mut() {
+            Some(c) => clinvar_anhaengen(c, l, &mut z)?,
+            None => l,
+        };
+        let l = match rss.as_mut() {
+            Some(r) => rsid_anhaengen(r, l, &mut z)?,
+            None => l,
+        };
+        out.push(l);
+    }
+    Ok((out, z))
+}
+
+type Auftrag = (u64, Option<std::sync::Arc<Chrom>>, Vec<String>);
+type Ergebnis = (u64, std::io::Result<(Vec<String>, Zaehler)>);
+
+#[allow(clippy::too_many_arguments)]
+fn pipeline(
+    o: &Optionen,
+    mut rdr: gc_io::vcf::Reader,
+    mut w: gc_io::vcf::Writer,
+    mut fa: Fasta,
+    raw: HashMap<String, Vec<RawTxPub>>,
+    haplo: bool,
+    pk: Option<&crate::paket::Paket>,
+    tb: Option<&crate::tabelle::Tabelle>,
+    rs: Option<&crate::tabelle::Tabelle>,
+) -> std::io::Result<Zaehler> {
+    use std::sync::{mpsc, Arc, Mutex};
+    const BLOCK: usize = 20_000;
+    let n = o.threads.max(1);
+    let (tx_in, rx_in) = mpsc::sync_channel::<Auftrag>(n * 2);
+    let rx_in = Arc::new(Mutex::new(rx_in));
+    let (tx_out, rx_out) = mpsc::sync_channel::<Ergebnis>(n * 2);
+    std::thread::scope(|sc| -> std::io::Result<Zaehler> {
+        for _ in 0..n {
+            let (rx_in, tx_out) = (Arc::clone(&rx_in), tx_out.clone());
+            sc.spawn(move || loop {
+                let auftrag = rx_in.lock().unwrap().recv();
+                let Ok((k, ch, block)) = auftrag else { break };
+                if tx_out.send((k, block_fertig(ch.as_deref(), &block, o, haplo, pk, tb, rs))).is_err() {
+                    break;
+                }
+            });
+        }
+        drop(tx_out);
+        drop(rx_in);
+        let schreiber = sc.spawn(move || -> std::io::Result<Zaehler> {
+            let mut warte: std::collections::BTreeMap<u64, std::io::Result<(Vec<String>, Zaehler)>> = Default::default();
+            let (mut naechster, mut z) = (0u64, Zaehler::default());
+            for (k, r) in rx_out {
+                warte.insert(k, r);
+                while let Some(r) = warte.remove(&naechster) {
+                    let (v, zz) = r?;
+                    for l in v {
+                        w.write_line(l.as_bytes())?;
+                    }
+                    z.dazu(&zz);
+                    naechster += 1;
+                }
+            }
+            w.finish()?;
+            Ok(z)
+        });
+        let mut z = Zaehler::default();
+        let mut cur: Option<Arc<Chrom>> = None;
+        let mut block: Vec<String> = Vec::new();
+        let mut k = 0u64;
+        let mut buf = Vec::new();
+        let mut gesendet = true;
+        let mut senden = |cur: &Option<Arc<Chrom>>, block: &mut Vec<String>| {
+            if !block.is_empty() {
+                gesendet &= tx_in.send((k, cur.clone(), std::mem::take(block))).is_ok();
+                k += 1;
+            }
+        };
+        while rdr.read_line(&mut buf)? {
+            let line = String::from_utf8_lossy(&buf).into_owned();
+            z.zeilen += 1;
+            let c = line.split('\t').next().unwrap_or("").to_string();
+            if cur.as_ref().map(|x| x.name != c).unwrap_or(true) {
+                senden(&cur, &mut block);
+                cur = None;
+                if fa.has(&c) {
+                    fa.keep_only(&c);
+                    let seq = fa.chrom(&c)?.to_vec();
+                    let txs = raw.get(&c).cloned().unwrap_or_default().into_iter().map(|r| r.build(&seq)).collect();
+                    cur = Some(Arc::new(Chrom { name: c, seq, idx: Index::new(txs) }));
+                }
+            }
+            // Blockgrenzen wie ohne Pipeline (HCSQ braucht beide Partner im Block).
+            if block.len() >= BLOCK && (!haplo || pos_von(&line) > block.last().map(|l| pos_von(l)).unwrap_or(0) + 2) {
+                senden(&cur, &mut block);
+            }
+            block.push(line);
+        }
+        senden(&cur, &mut block);
+        drop(senden);
+        drop(tx_in);
+        let zz = schreiber.join().unwrap()?;
+        if !gesendet {
+            return Err(std::io::Error::other("Pipeline abgebrochen"));
+        }
+        z.dazu(&zz);
+        Ok(z)
+    })
 }
 
 fn run_text(o: &Optionen) -> std::io::Result<Zaehler> {
