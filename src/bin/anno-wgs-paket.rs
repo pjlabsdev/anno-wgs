@@ -204,7 +204,21 @@ fn transkripte(inp: &str, out: &str) -> std::io::Result<(u64, u64)> {
     // ANNO_GTF_KURZ=0: alle Attribute behalten (wie bis 2026-12-05).
     let kurz = std::env::var("ANNO_GTF_KURZ").map(|v| v != "0").unwrap_or(true);
     let tmp = format!("{out}.tmp");
-    let mut w = flate2::write::GzEncoder::new(BufWriter::with_capacity(1 << 22, std::fs::File::create(&tmp)?), flate2::Compression::best());
+    // BGZF (ANNO_GTF_BGZF=0: gzip am Stück wie bisher): annotate entpackt es auf
+    // mehreren Threads.
+    let datei = BufWriter::with_capacity(1 << 22, std::fs::File::create(&tmp)?);
+    let gzip = std::env::var("ANNO_GTF_BGZF").is_ok_and(|v| v == "0");
+    let (mut gz, mut bg) = (None, None);
+    if gzip {
+        gz = Some(flate2::write::GzEncoder::new(datei, flate2::Compression::best()));
+    } else {
+        bg = Some(gc_io::bgzf::MtWriter::new(datei, std::thread::available_parallelism().map_or(4, |n| n.get()), 9));
+    }
+    let w: &mut dyn Write = match (&mut gz, &mut bg) {
+        (Some(g), _) => g,
+        (_, Some(b)) => b,
+        _ => unreachable!(),
+    };
     let (mut n, mut behalten) = (0u64, 0u64);
     for l in tsv_lesen(inp)?.lines() {
         let l = l?;
@@ -217,7 +231,11 @@ fn transkripte(inp: &str, out: &str) -> std::io::Result<(u64, u64)> {
             behalten += 1;
         }
     }
-    w.finish()?.flush()?;
+    match (gz, bg) {
+        (Some(g), _) => g.finish()?.flush()?,
+        (_, Some(b)) => b.finish()?.flush()?,
+        _ => unreachable!(),
+    }
     std::fs::rename(&tmp, out)?;
     Ok((n, behalten))
 }

@@ -162,7 +162,11 @@ pub(crate) fn packen(b: &[u8]) -> io::Result<Vec<u8>> {
     w.finish()
 }
 pub(crate) fn entpacken(b: &[u8], roh: usize) -> io::Result<Vec<u8>> {
-    let mut r = lzma_rust2::Lzma2Reader::new(b, DICT, None);
+    // Das Wörterbuch muss nicht größer sein als die entpackten Daten (kein
+    // Abstand reicht weiter zurück); 4 MiB je kleiner Spalte anzulegen kostete
+    // bei den rsID-Blöcken mehr als das Entpacken selbst.
+    let dict = (roh.max(4096).next_power_of_two() as u32).min(DICT);
+    let mut r = lzma_rust2::Lzma2Reader::new(b, dict, None);
     let mut o = Vec::with_capacity(roh);
     r.read_to_end(&mut o)?;
     if o.len() != roh {

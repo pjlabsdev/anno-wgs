@@ -80,13 +80,13 @@ pub fn block_kodieren(zs: &[Zeile], nf: usize) -> io::Result<Vec<u8>> {
 /// ein Zeichen (0 = wie die vorige ID, 1 = wie die vorletzte andere, 2 = neu)
 /// und neue IDs als 4 Bytes (höchstes zuerst) in vier Strömen. Gemessen an 30
 /// dbSNP-156-Blöcken: 5,6 MB statt 6,7 MB (Text mit LZMA2), dabei mit rANS.
-fn rs_liste(v: &[u8]) -> Option<Vec<u32>> {
+fn rs_liste(v: &[u8], praefix: &[u8]) -> Option<Vec<u32>> {
     if v.is_empty() {
         return Some(Vec::new());
     }
     v.split(|&c| c == b';')
         .map(|t| {
-            let d = t.strip_prefix(b"rs")?;
+            let d = t.strip_prefix(praefix)?;
             if d.is_empty() || d.len() > 10 || !d.iter().all(u8::is_ascii_digit) || (d[0] == b'0' && d.len() > 1) {
                 return None;
             }
@@ -96,7 +96,8 @@ fn rs_liste(v: &[u8]) -> Option<Vec<u32>> {
 }
 
 /// Block im Format 2: Position in Byte-Ebenen, REF/ALT als Text, je Feld ein
-/// Art-Byte (0 Text, 1 rsID-Liste) und die Ströme.
+/// Art-Byte (0 Text, 1 rsID-Liste mit "rs", 2 Zahlenliste ohne Vorsilbe wie im
+/// rsID-Paket) und die Ströme.
 pub fn block_kodieren2(zs: &[Zeile], nf: usize) -> io::Result<Vec<u8>> {
     use crate::spalte::{ebenen_schreiben, schreiben};
     let mut pos = Vec::new();
@@ -116,10 +117,15 @@ pub fn block_kodieren2(zs: &[Zeile], nf: usize) -> io::Result<Vec<u8>> {
     schreiben(&mut o, &r)?;
     schreiben(&mut o, &a)?;
     for k in 0..nf {
-        let listen: Option<Vec<Vec<u32>>> = zs.iter().map(|z| rs_liste(&z.felder[k])).collect();
+        let mut art = 1u8;
+        let mut listen: Option<Vec<Vec<u32>>> = zs.iter().map(|z| rs_liste(&z.felder[k], b"rs")).collect();
+        if listen.is_none() {
+            art = 2;
+            listen = zs.iter().map(|z| rs_liste(&z.felder[k], b"")).collect();
+        }
         match listen {
             Some(ls) => {
-                o.push(1);
+                o.push(art);
                 let (mut anz, mut flag, mut neu) = (Vec::new(), Vec::new(), [Vec::new(), Vec::new(), Vec::new(), Vec::new()]);
                 let (mut prev, mut prev2) = (0u32, 0u32);
                 for ids in ls {
@@ -165,7 +171,7 @@ pub fn block_kodieren2(zs: &[Zeile], nf: usize) -> io::Result<Vec<u8>> {
 #[allow(clippy::large_enum_variant)]
 enum Feld {
     Text(Vec<u8>, usize),
-    Rs { anz: crate::spalte::Strom, flag: Vec<u8>, kf: usize, neu: [Vec<u8>; 4], kn: usize, prev: u32, prev2: u32 },
+    Rs { anz: crate::spalte::Strom, flag: Vec<u8>, kf: usize, neu: [Vec<u8>; 4], kn: usize, prev: u32, prev2: u32, praefix: bool },
 }
 
 impl Feld {
@@ -179,7 +185,7 @@ impl Feld {
                 *i += l + 1;
                 Ok(v)
             }
-            Feld::Rs { anz, flag, kf, neu, kn, prev, prev2 } => {
+            Feld::Rs { anz, flag, kf, neu, kn, prev, prev2, praefix } => {
                 let n = anz.v()?;
                 let mut v = Vec::new();
                 for j in 0..n {
@@ -206,7 +212,9 @@ impl Feld {
                         if j > 0 {
                             v.push(b';');
                         }
-                        v.extend(b"rs");
+                        if *praefix {
+                            v.extend(b"rs");
+                        }
                         v.extend(id.to_string().as_bytes());
                     }
                 }
@@ -235,7 +243,7 @@ fn felder2(b: &[u8], nf: usize) -> io::Result<Felder> {
         i += 1;
         fs.push(match art {
             0 => Feld::Text(lesen(b, &mut i)?, 0),
-            1 => Feld::Rs { anz: ebenen_strom(b, &mut i)?, flag: lesen(b, &mut i)?, kf: 0, neu: [lesen(b, &mut i)?, lesen(b, &mut i)?, lesen(b, &mut i)?, lesen(b, &mut i)?], kn: 0, prev: 0, prev2: 0 },
+            1 | 2 => Feld::Rs { anz: ebenen_strom(b, &mut i)?, flag: lesen(b, &mut i)?, kf: 0, neu: [lesen(b, &mut i)?, lesen(b, &mut i)?, lesen(b, &mut i)?, lesen(b, &mut i)?], kn: 0, prev: 0, prev2: 0, praefix: art == 1 },
             _ => return Err(fehler("Tabelle: unbekannte Feldart")),
         });
     }
@@ -747,6 +755,9 @@ mod tests {
         let mut zs2 = zs.clone();
         zs2[17].felder[0] = b"rs012".to_vec();
         assert_eq!(block_dekodieren2(&block_kodieren2(&zs2, 2).unwrap(), zs2.len(), 2).unwrap(), zs2);
+        let blank: Vec<Zeile> = zs.iter().map(|z| Zeile { felder: vec![z.felder[0].iter().copied().filter(|c| !c.is_ascii_alphabetic()).collect(), z.felder[1].clone()], ..z.clone() }).collect();
+        assert_eq!(block_dekodieren2(&block_kodieren2(&blank, 2).unwrap(), blank.len(), 2).unwrap(), blank);
+        assert_eq!(block_kodieren2(&blank, 2).unwrap().len(), block_kodieren2(&zs, 2).unwrap().len());
         let nur = [3u32, 17, 4999];
         let a = block_auszug(&block_kodieren2(&zs2, 2).unwrap(), true, zs2.len(), 2, Some(&nur)).unwrap();
         assert_eq!(a, vec![zs2[3].clone(), zs2[17].clone(), zs2[4999].clone()]);

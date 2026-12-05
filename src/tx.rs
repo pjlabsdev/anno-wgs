@@ -319,8 +319,19 @@ fn split_version(id: &str) -> (String, String) {
 /// Die Zeilen werden je Gruppe von Chromosomen gleichzeitig gelesen
 /// (`ANNO_GTF_PARALLEL=0`: nacheinander wie bisher; gleiches Ergebnis).
 pub fn read_gtf(path: &Path, want: &[String]) -> std::io::Result<Vec<RawTxPub>> {
-    let f = File::open(path)?;
-    let mut rdr: Box<dyn BufRead> = if path.extension().map(|e| e == "gz").unwrap_or(false) {
+    let mut f = File::open(path)?;
+    // BGZF (z. B. das Paket-GTF) wird auf mehreren Threads entpackt.
+    let mut kopf = [0u8; 14];
+    let bgzf = {
+        use std::io::{Read as _, Seek, SeekFrom};
+        let n = f.read(&mut kopf)?;
+        f.seek(SeekFrom::Start(0))?;
+        n == 14 && kopf[..2] == [0x1f, 0x8b] && kopf[3] & 4 != 0 && &kopf[12..14] == b"BC"
+    };
+    let mut rdr: Box<dyn BufRead> = if bgzf {
+        let t = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
+        Box::new(gc_io::bgzf::MtReader::new(f, t))
+    } else if path.extension().map(|e| e == "gz").unwrap_or(false) {
         Box::new(BufReader::with_capacity(1 << 20, MultiGzDecoder::new(f)))
     } else {
         Box::new(BufReader::with_capacity(1 << 20, f))

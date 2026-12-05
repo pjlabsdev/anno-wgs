@@ -121,7 +121,8 @@
   als der kleinste (roh, rANS 0, rANS 1, LZMA2). gnomAD: Gruppen-AC/AN je Gruppe
   getrennt, varints in Byte-Ebenen; 41 Blöcke 1 % kleiner als AWGPAK1, Einträge
   gleich. rsID-Listen als Zahlen (Wiederholung der vorigen/vorletzten ID oder 4
-  Bytes): 30 dbSNP-Blöcke 5,6 statt 6,7 MB. Neue Pakete werden in Format 2
+  Bytes; mit „rs“ oder, wie im rsID-Paket, ohne): 20 dbSNP-Blöcke 6,04 → 5,51 MB,
+  Nachschlagen je Block 25 → 7,6 ms. Neue Pakete werden in Format 2
   geschrieben, `ANNO_FORMAT2=0` schreibt Format 1 (byte-gleich); gelesen werden
   beide. `anno-wgs-paket umpacken` packt ein Paket ins Format 2 und vergleicht
   jeden Block (ClinVar: 3.497.846 Zeilen, 112 → 113 MB).
@@ -136,7 +137,13 @@
   liest (v49: 84 → 56 MB, entpackt 2,86 → 0,90 GB; alter Inhalt mit
   `ANNO_GTF_KURZ=0`), und das GTF wird je Gruppe von Chromosomen gleichzeitig
   gelesen (`ANNO_GTF_PARALLEL=0`: nacheinander). HG002 chr21 ohne Paket (unter
-  Last) 27 s → 9 s, byte-gleich mit altem und neuem GTF.
+  Last) 27 s → 9 s, byte-gleich mit altem und neuem GTF. Das Paket-GTF ist BGZF
+  (61 MB) und wird auf mehreren Threads entpackt (`ANNO_GTF_BGZF=0`: gzip).
+- LZMA2 entpackt mit einem Wörterbuch nur so groß wie die Spalte (statt immer 4 MiB).
+- gnomAD ganz ins Format 2 umgepackt: 736.080.165 Einträge, jeder Block
+  geprüft, 5,05 → 5,01 GB; Grundpaket 5,18 GB. HG002 ganz mit Grundpaket und
+  rsIDs (Cloud, 4 Kerne): 11 min 24 s → 5 min 14 s, Ausgabe byte-gleich
+  (rsIDs noch ohne Zahlen-Codierer, siehe oben).
 - `anno-wgs-validate cds-filtern`: Mehrproben-Datei auf MANE-CDS-Positionen kürzen.
 - Prüfcode `haplotyp`: Schlüssel Position und ALT (vorher las er bei
   aufgeteilten mehrallelischen Stellen nur eine Zeile, 5 Fälle auf chr22 galten
