@@ -234,3 +234,8 @@
   VEP 116.3 braucht dafür mit 4 Prozessen rund eine Stunde.
 - Regressionstests auf einem freien Ausschnitt von chr21 (GRCh38, GENCODE 39,
   gnomAD/VEP 105 als Sollwerte, ClinVar-HGVSg).
+- Handbuch `docs/handbuch/` (modulare Seiten: Befehle `annotate`, `paket`,
+  `validate`; alle Schalter `ANNO_*` mit Vorgabe und Messung; Formate
+  Paketordner, AGP, AWT, Ausgabe; Verfahren CSQ, HCSQ, Zweiteilung, Tempo).
+  `tests/handbuch.rs` prüft, dass alle Links auflösen und jeder Befehl und jede
+  im Quelltext gelesene Umgebungsvariable eine Stelle im Handbuch hat.

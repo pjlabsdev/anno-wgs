@@ -1,0 +1,52 @@
+# Umgebungsvariablen `ANNO_*`
+
+Jede Tempo-Änderung hat einen Schalter, der den alten Weg herstellt; die Ausgabe ist dann byte-gleich. Sie dienen zum Messen und werden nach Bestätigung auf ungesehenen Daten im folgenden Release entfernt.
+
+## Messung und Ausgabe
+
+| Variable | Wirkung |
+|---|---|
+| `ANNO_ZEIT=1` | Rechenzeit je Schritt (CSQ, HCSQ, gnomAD, ClinVar, rsID, Anhängen) ausgeben |
+| `ANNO_GZ_STUFE=<0-9>` | Stufe der BGZF-Ausgabe (Vorgabe 6) |
+| `ANNO_SELTEN=0` | seltenen Teil zweigeteilter Pakete nicht öffnen (nur zum Messen, ändert das Ergebnis) |
+
+## Ergebnis (ändern die Ausgabe)
+
+| Variable | Wirkung bei `=0` |
+|---|---|
+| `ANNO_HAPLOTYP` | keine HCSQ |
+| `ANNO_HGVSG_REPEAT` | HGVSg ohne Wiederholungsschreibweise |
+| `ANNO_SEQEDITS` | Referenzpeptid ohne SeqEdits (Selenocystein, initial_met) |
+| `ANNO_CSQ_ERSETZEN` | vorhandenes INFO/CSQ bleibt stehen |
+| `ANNO_GCIO` | Ein- und Ausgabe nur als VCF-Text/gzip |
+
+## Tempo (Ausgabe gleich)
+
+| Variable | Alter Weg bei `=0` |
+|---|---|
+| `ANNO_PIPELINE` | Blöcke nacheinander statt Pipeline |
+| `ANNO_VORLADEN` | Paketblöcke nacheinander entpacken |
+| `ANNO_ZUTEILER` | kein Vorrat im Speicherzuteiler |
+| `ANNO_SPRINGEN` | nicht gesuchte Spalten einzeln lesen |
+| `ANNO_RANS_SCHNELL` | rANS Ordnung 0 mit Prüfung je Wort |
+| `ANNO_BREIT_EINMAL` | breite Tabellenblöcke in jedem Thread entpacken |
+| `ANNO_CSQ_DIREKT` | CSQ-Felder über Zwischenliste |
+| `ANNO_CDNA_ZAHL` | Exons je Aufruf sortieren, cDNA-Position über Text |
+| `ANNO_ORD_MERKEN` | Exon-Reihenfolge je Aufruf prüfen, alle Exons durchlaufen |
+| `ANNO_HGVSC_DIREKT` | HGVSc über `format!` |
+| `ANNO_NUM_DIREKT` | EXON/INTRON, Positionen und Zahlen über `format!` |
+| `ANNO_ZEILE_DIREKT` | Ausgabezeile und Transkriptname über `format!` |
+| `ANNO_FMT6` | AF-Text über zwei Formatierungen |
+| `ANNO_FMT6_GANZ` | AF-Ziffern über `format!` statt ganzzahlig |
+| `ANNO_GTF_PARALLEL` | GTF auf einem Thread lesen |
+
+## Pakete bauen
+
+| Variable | Wirkung |
+|---|---|
+| `ANNO_FORMAT2=0` | Format 1 schreiben |
+| `ANNO_TAB_SNV=0` | Tabellen ohne SNV-Code-Byte |
+| `ANNO_SPIELRAUM=<x>` | Codec-Wahl: schnellster innerhalb x mal kleinster (Vorgabe 1,6; 1.1 = alter Stand) |
+| `ANNO_WB_KLEIN=0` | LZMA-Wörterbuch immer 4 MiB |
+| `ANNO_GTF_KURZ=0` | `transkripte` behält alle Attribute |
+| `ANNO_GTF_BGZF=0` | `transkripte` schreibt gzip am Stück |

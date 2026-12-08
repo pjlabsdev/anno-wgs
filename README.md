@@ -25,6 +25,10 @@ anno-wgs-paket packen gnomad.agp chr1.tsv.gz … chrY.tsv.gz
 anno-wgs-paket pruefen gnomad.agp chr1.tsv.gz … chrY.tsv.gz
 ```
 
+## Handbuch
+
+Alle Befehle, Schalter (`ANNO_*`), Dateiformate und Verfahren: [docs/handbuch/index.md](docs/handbuch/index.md). Ein Test (`tests/handbuch.rs`) prüft, dass jeder Befehl und jede Umgebungsvariable dort steht und alle Links auflösen.
+
 ## Plan
 
 - Transkript-Folgen (HGVS) gegen VEP 116 auf GIAB- und ClinVar-Stellen
