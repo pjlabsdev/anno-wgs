@@ -217,6 +217,12 @@
   gleichzeitig ebenfalls zu entpacken (`ANNO_BREIT_EINMAL=0`: wie vorher).
   HG002 ganz je dreimal im Wechsel, Median: 1:05,5 → 0:58,8, Rechenzeit
   3:36 → 3:16, byte-gleich.
+- Ausgabezeile in einem Zug gebaut (CSQ-Text nur einmal kopiert statt
+  zweimal) und Transkriptname je CSQ-Eintrag ohne `format!`
+  (`ANNO_ZEILE_DIREKT=0`: wie vorher). chr21 callgrind: memcpy 11 % und
+  format 9 % der CSQ-Befehle. HG002 ganz auf einem langsameren Cloud-Rechner,
+  je dreimal im Wechsel, Median: 1:14,7 → 1:09,0, Rechenzeit 4:19 → 4:01;
+  in allen fünf Paaren (zwei Reihen) schneller, byte-gleich.
 - `ANNO_GZ_STUFE` wählt die Stufe der BGZF-Ausgabe (Vorgabe 6 wie bisher).
   HG002 ganz: Stufe 6 1:06 (976 MB), 3 1:05 (1,14 GB), 1 0:59 (1,63 GB),
   entpackter Inhalt jeweils gleich.

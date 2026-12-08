@@ -142,7 +142,17 @@ fn annotate_allele_direkt(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln
         }
         n += 1;
         let worst = o.consequences.iter().min_by_key(|t| rank(t)).copied().unwrap_or("");
-        let id_v = tx.id_v();
+        let id_v: std::borrow::Cow<str> = if schalter_zeile_direkt() && !tx.version.is_empty() {
+            let mut x = String::with_capacity(tx.id.len() + tx.version.len() + 1);
+            x.push_str(&tx.id);
+            x.push('.');
+            x.push_str(&tx.version);
+            x.into()
+        } else if schalter_zeile_direkt() {
+            (&tx.id[..]).into()
+        } else {
+            tx.id_v().into()
+        };
         let s = |o: &mut String, k: usize, x: &Option<String>| feld(o, k, x.as_deref().unwrap_or(""), true);
         feld(out, 0, &allele, false);
         out.push('|');
@@ -310,6 +320,13 @@ fn ohne_csq(line: &str) -> String {
     o.join("\t")
 }
 
+/// Schalter ANNO_ZEILE_DIREKT=0: Ausgabezeile und Transkriptname wie vorher
+/// über format!.
+fn schalter_zeile_direkt() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_ZEILE_DIREKT").map(|v| v != "0").unwrap_or(true))
+}
+
 /// Eine VCF-Datenzeile annotieren; liefert die Zeile mit CSQ im INFO-Feld.
 fn annotate_line(ch: &Chrom, line: &str, regeln: Regeln, z: &mut Zaehler) -> String {
     let t: Vec<&str> = line.splitn(9, '\t').collect();
@@ -323,7 +340,7 @@ fn annotate_line(ch: &Chrom, line: &str, regeln: Regeln, z: &mut Zaehler) -> Str
     let r = t[3].to_ascii_uppercase();
     let mut csq = Vec::new();
     let direkt = schalter_csq_direkt();
-    let mut cs = String::new();
+    let mut cs = if schalter_zeile_direkt() { String::with_capacity(4096) } else { String::new() };
     let mut ncs = 0usize;
     for (i, alt) in t[4].split(',').enumerate() {
         let a = alt.to_ascii_uppercase();
@@ -348,6 +365,26 @@ fn annotate_line(ch: &Chrom, line: &str, regeln: Regeln, z: &mut Zaehler) -> Str
     z.eintraege += ncs as u64;
     if ncs == 0 {
         return ohne_csq(line);
+    }
+    if schalter_zeile_direkt() && schalter_csq_ersetzen() {
+        // Zeile in einem Zug: CSQ wird nur einmal kopiert (vorher zweimal,
+        // chr21 callgrind: memcpy 11 % der CSQ-Befehle).
+        let mut o = String::with_capacity(line.len() + cs.len() + 8);
+        for x in &t[..7] {
+            o.push_str(x);
+            o.push('\t');
+        }
+        for x in t[7].split(';').filter(|x| !x.is_empty() && *x != "." && !x.starts_with("CSQ=")) {
+            o.push_str(x);
+            o.push(';');
+        }
+        o.push_str("CSQ=");
+        o.push_str(&cs);
+        for x in &t[8..] {
+            o.push('\t');
+            o.push_str(x);
+        }
+        return o;
     }
     // Eine vorhandene CSQ-Angabe wird ersetzt, nicht verdoppelt.
     let info = if !schalter_csq_ersetzen() {
