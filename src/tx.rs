@@ -50,6 +50,10 @@ pub struct Tx {
     /// Introns in Transkriptrichtung, genomisch (start <= end).
     pub introns: Vec<(i64, i64)>,
     pub has_frameshift_intron: bool,
+    /// Zwischenspeicher für `exon_ord`: 0 = aufsteigend, 1 = absteigend,
+    /// 2 = ungeordnet; zweiter Wert: Exons überlappen nicht (Enden steigen
+    /// mit), dann darf `map_range` per Halbierung einsteigen.
+    pub ord_art: std::sync::OnceLock<(u8, bool)>,
 }
 
 impl Tx {
@@ -99,6 +103,13 @@ impl Tx {
         if !schalter_exon_ord() {
             return ExOrd::V(self.sorted_exons());
         }
+        if schalter_ord_merken() {
+            return match self.ord_art().0 {
+                0 => ExOrd::Auf(ex.len()),
+                1 => ExOrd::Ab(ex.len()),
+                _ => ExOrd::V(self.sorted_exons()),
+            };
+        }
         if ex.windows(2).all(|w| w[0].0 <= w[1].0) {
             ExOrd::Auf(ex.len())
         } else if ex.windows(2).all(|w| w[0].0 > w[1].0) {
@@ -106,6 +117,25 @@ impl Tx {
         } else {
             ExOrd::V(self.sorted_exons())
         }
+    }
+
+    fn ord_art(&self) -> (u8, bool) {
+        *self.ord_art.get_or_init(|| {
+            let ex = &self.exons;
+            let art = if ex.windows(2).all(|w| w[0].0 <= w[1].0) {
+                0
+            } else if ex.windows(2).all(|w| w[0].0 > w[1].0) {
+                1
+            } else {
+                2
+            };
+            let getrennt = match art {
+                0 => ex.windows(2).all(|w| w[0].1 < w[1].0),
+                1 => ex.windows(2).all(|w| w[1].1 < w[0].0),
+                _ => false,
+            };
+            (art, getrennt)
+        })
     }
 
     /// Exons genomisch aufsteigend sortiert, mit Index in Transkriptrichtung.
@@ -141,9 +171,18 @@ impl Tx {
         let mut used = false;
         let mut last_end = 0;
         let ord = self.exon_ord();
-        for k in 0..ord.len() {
+        // Getrennte, geordnete Exons: per Halbierung zum ersten Exon, das
+        // nicht vor start0 endet, und nach dem letzten überlappenden aufhören
+        // (die übersprungenen Exons ändern nichts). chr21 callgrind:
+        // genomic2cdna 8 % der CSQ-Befehle, meist Durchlaufen aller Exons.
+        let schnell = schalter_ord_merken() && self.ord_art().1;
+        let k0 = if schnell { partition_point_k(ord.len(), |k| self.exons[ord.get(k)].1 < start0) } else { 0 };
+        for k in k0..ord.len() {
             let i = ord.get(k);
             let (s, e) = self.exons[i];
+            if schnell && s > end {
+                break;
+            }
             if e < start0 || s > end {
                 continue;
             }
@@ -576,6 +615,7 @@ impl RawTxPub {
             peptide: Vec::new(),
             introns,
             has_frameshift_intron: has_fs,
+            ord_art: Default::default(),
         };
         if !r.cds.is_empty() {
             let mut lo = i64::MAX;
@@ -685,6 +725,27 @@ impl ExOrd {
             ExOrd::V(v) => v[k],
         }
     }
+}
+
+/// Erstes k in 0..n mit !p(k) (p monoton: erst wahr, dann falsch).
+fn partition_point_k(n: usize, p: impl Fn(usize) -> bool) -> usize {
+    let (mut lo, mut hi) = (0, n);
+    while lo < hi {
+        let m = (lo + hi) / 2;
+        if p(m) {
+            lo = m + 1;
+        } else {
+            hi = m;
+        }
+    }
+    lo
+}
+
+/// Schalter ANNO_ORD_MERKEN=0: Exon-Reihenfolge je Aufruf neu prüfen und in
+/// `map_range` alle Exons durchlaufen (wie vorher).
+pub(crate) fn schalter_ord_merken() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_ORD_MERKEN").map(|v| v != "0").unwrap_or(true))
 }
 
 /// Schalter ANNO_CDNA_ZAHL=0: Exons wieder je Aufruf sortieren (und

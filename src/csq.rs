@@ -1476,10 +1476,19 @@ pub(crate) fn alternate_cds(tx: &Tx, seq: &[u8], cs: i64, ce: i64) -> Option<Vec
     Some(s)
 }
 
-/// Schalter ANNO_NUM_DIREKT=0: EXON/INTRON wie vorher mit format!.
-fn schalter_num_direkt() -> bool {
+/// Schalter ANNO_NUM_DIREKT=0: EXON/INTRON, Positionen und Zahlenfelder
+/// wie vorher mit format!.
+pub(crate) fn schalter_num_direkt() -> bool {
     static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *S.get_or_init(|| std::env::var("ANNO_NUM_DIREKT").map(|v| v != "0").unwrap_or(true))
+}
+
+/// Hängt eine Zahl mit Vorzeichen an (wie `{}`).
+pub(crate) fn zahl_i(o: &mut String, n: i64) {
+    if n < 0 {
+        o.push('-');
+    }
+    zahl_an(o, n.unsigned_abs());
 }
 
 /// Hängt eine Zahl in Dezimalschreibweise an.
@@ -1536,6 +1545,29 @@ pub fn intron_overlap(s: i64, e: i64, is: i64, ie: i64, insertion: bool) -> bool
 }
 
 pub fn format_coords(s: Option<i64>, e: Option<i64>) -> String {
+    if schalter_num_direkt() {
+        let mut o = String::with_capacity(24);
+        match (s, e) {
+            (Some(a), Some(b)) => {
+                let (x, y) = if a > b { (b, a) } else { (a, b) };
+                zahl_i(&mut o, x);
+                if x != y {
+                    o.push('-');
+                    zahl_i(&mut o, y);
+                }
+            }
+            (Some(a), None) => {
+                zahl_i(&mut o, a);
+                o.push_str("-?");
+            }
+            (None, Some(b)) => {
+                o.push_str("?-");
+                zahl_i(&mut o, b);
+            }
+            (None, None) => o.push('-'),
+        }
+        return o;
+    }
     match (s, e) {
         (Some(a), Some(b)) => {
             if a > b {

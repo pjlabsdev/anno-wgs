@@ -202,6 +202,12 @@
 - HGVSc und EXON/INTRON ohne `format!` gebaut (`ANNO_HGVSC_DIREKT=0`,
   `ANNO_NUM_DIREKT=0`: wie vorher). HG002 ganz, je dreimal im Wechsel,
   Median: CSQ 109 → 98 s Rechenzeit, 1:08,5 → 1:06,2, byte-gleich.
+- Positionen (cDNA/CDS/Protein), cDNA-Text für HGVSc und Zahlenfelder ohne
+  `format!` (unter `ANNO_NUM_DIREKT`); Exon-Reihenfolge je Transkript gemerkt
+  und `genomic2cdna` per Halbierung (`ANNO_ORD_MERKEN=0`: wie vorher). chr21
+  callgrind: HG002 ganz je dreimal im
+  Wechsel: 1:04,4 → 1:03,5, Rechenzeit 3:38 → 3:36 (innerhalb der
+  Messschwankung), byte-gleich.
 - `ANNO_GZ_STUFE` wählt die Stufe der BGZF-Ausgabe (Vorgabe 6 wie bisher).
   HG002 ganz: Stufe 6 1:06 (976 MB), 3 1:05 (1,14 GB), 1 0:59 (1,63 GB),
   entpackter Inhalt jeweils gleich.

@@ -293,7 +293,6 @@ impl<'a> Ctx<'a> {
     /// sortierte Exon-Liste, wenn die Exons schon geordnet sind (chr21
     /// callgrind: 3.300 Befehle je Aufruf, davon der Großteil Text).
     fn cdna_position_zahl(&self, p: i64) -> Option<String> {
-        use std::fmt::Write;
         let tx = self.tx;
         let strand = tx.strand;
         let pos = if strand > 0 { tx.start + p - 1 } else { tx.end - p + 1 };
@@ -335,7 +334,8 @@ impl<'a> Ctx<'a> {
         let mut plus_weg = false;
         if let Some(stop) = tx.cdna_coding_end {
             if coord > stop {
-                let _ = write!(o, "*{}", coord - stop);
+                o.push('*');
+                crate::csq::zahl_i(&mut o, coord - stop);
                 star = true;
             } else if coord == stop && off.is_some() {
                 plus_weg = true;
@@ -349,9 +349,9 @@ impl<'a> Ctx<'a> {
                 if c >= st {
                     c += 1;
                 }
-                let _ = write!(o, "{}", c - st);
+                crate::csq::zahl_i(&mut o, c - st);
             } else {
-                let _ = write!(o, "{coord}");
+                crate::csq::zahl_i(&mut o, coord);
             }
         }
         if let Some((plus, x)) = off.take() {
@@ -362,7 +362,7 @@ impl<'a> Ctx<'a> {
             } else {
                 o.push('-');
             }
-            let _ = write!(o, "{x}");
+            crate::csq::zahl_i(&mut o, x);
         }
         Some(o)
     }

@@ -171,15 +171,29 @@ fn annotate_allele_direkt(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln
         s(out, 15, &o.amino_acids);
         s(out, 16, &o.codons);
         zahl.clear();
-        let _ = write!(zahl, "{allele_num}");
+        if crate::csq::schalter_num_direkt() {
+            crate::csq::zahl_an(&mut zahl, allele_num as u64);
+        } else {
+            let _ = write!(zahl, "{allele_num}");
+        }
         feld(out, 17, &zahl, false);
         zahl.clear();
         if let Some(d) = o.distance {
-            let _ = write!(zahl, "{d}");
+            if crate::csq::schalter_num_direkt() {
+                crate::csq::zahl_i(&mut zahl, d);
+            } else {
+                let _ = write!(zahl, "{d}");
+            }
         }
         feld(out, 18, &zahl, false);
         zahl.clear();
-        let _ = write!(zahl, "{}", tx.strand);
+        match tx.strand {
+            1 => zahl.push('1'),
+            -1 => zahl.push_str("-1"),
+            x => {
+                let _ = write!(zahl, "{x}");
+            }
+        }
         feld(out, 19, &zahl, false);
         out.push('|');
         match (tx.cds_start_nf, tx.cds_end_nf) {
