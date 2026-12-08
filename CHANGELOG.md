@@ -202,6 +202,9 @@
 - HGVSc und EXON/INTRON ohne `format!` gebaut (`ANNO_HGVSC_DIREKT=0`,
   `ANNO_NUM_DIREKT=0`: wie vorher). HG002 ganz, je dreimal im Wechsel,
   Median: CSQ 109 → 98 s Rechenzeit, 1:08,5 → 1:06,2, byte-gleich.
+- `ANNO_GZ_STUFE` wählt die Stufe der BGZF-Ausgabe (Vorgabe 6 wie bisher).
+  HG002 ganz: Stufe 6 1:06 (976 MB), 3 1:05 (1,14 GB), 1 0:59 (1,63 GB),
+  entpackter Inhalt jeweils gleich.
 - `anno-wgs-validate cds-filtern`: Mehrproben-Datei auf MANE-CDS-Positionen kürzen.
 - Prüfcode `haplotyp`: Schlüssel Position und ALT (vorher las er bei
   aufgeteilten mehrallelischen Stellen nur eine Zeile, 5 Fälle auf chr22 galten

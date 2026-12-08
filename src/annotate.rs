@@ -882,7 +882,10 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
     let mut w = if o.output == "-" {
         gc_io::vcf::Writer::new(Box::new(BufWriter::with_capacity(1 << 20, std::io::stdout())), header, gc_io::vcf::OutFmt::V, 1, 6)?
     } else {
-        gc_io::vcf::Writer::create(&o.output, header, out_fmt(&o.output), o.threads.clamp(1, 4))?
+        // Stufe der BGZF-Ausgabe (ANNO_GZ_STUFE, Messung im CHANGELOG).
+        let stufe = std::env::var("ANNO_GZ_STUFE").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+        let f = BufWriter::with_capacity(1 << 20, File::create(&o.output)?);
+        gc_io::vcf::Writer::new(Box::new(f), header, out_fmt(&o.output), o.threads.clamp(1, 4), stufe)?
     };
     if schalter_pipeline() {
         return pipeline(o, rdr, w, fa, raw, haplo, pk.as_ref(), tb.as_ref(), rs.as_ref());
