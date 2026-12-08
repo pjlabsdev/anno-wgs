@@ -11,6 +11,13 @@
 //! anno-wgs-paket dbsnp-pruefen <rsid.awt> <dbsnp.vcf.bgz>   (jedes Allel zurücklesen)
 //! anno-wgs-paket transkripte <gencode.gtf.gz> <aus.gtf.gz>  (nur die Zeilen, die annotate liest)
 //! anno-wgs-paket umpacken <ein.agp|ein.awt> <aus> [threads]  (ins Format 2, jeder Block geprüft)
+//! anno-wgs-paket zweiteilen <ein.agp> <aus.agp> [schwelle] [threads]  (häufig/selten, AF-Schwelle 1e-4)
+//! anno-wgs-paket zweiteilen <ein.awt> <aus.awt> <gnomad-häufig.agp> [threads]  (rsIDs nach gnomAD)
+
+
+/// Blockgröße des seltenen Teils: 4.096 Einträge (30 gnomAD-Stichprobenblöcke,
+/// nur seltene Einträge: 5,59 B je Eintrag bei 65.536, 6,11 bei 4.096, 6,46 bei 2.048).
+const KLEIN: usize = 4096;
 
 use std::io::{BufWriter, Write};
 
@@ -464,6 +471,28 @@ fn main() {
                 }
             }
         }
+        Some("zweiteilen") if (4..=6).contains(&a.len()) => {
+            let kerne = std::thread::available_parallelism().map_or(4, |n| n.get());
+            let r = if a[2].ends_with(".agp") {
+                let schwelle = a.get(4).and_then(|x| x.parse().ok()).unwrap_or(1e-4);
+                let t = a.get(5).and_then(|x| x.parse().ok()).unwrap_or(kerne);
+                anno_wgs::paket::zweiteilen(&a[2], &a[3], schwelle, KLEIN, t)
+            } else {
+                let Some(g) = a.get(4) else {
+                    eprintln!("anno-wgs-paket: zweiteilen einer Tabelle braucht das häufige gnomAD-Paket");
+                    std::process::exit(2);
+                };
+                let t = a.get(5).and_then(|x| x.parse().ok()).unwrap_or(kerne);
+                anno_wgs::tabelle::zweiteilen(&a[2], &a[3], g, KLEIN, t)
+            };
+            match r {
+                Ok((h, s)) => eprintln!("anno-wgs-paket: {h} häufige Einträge in {}, {s} seltene in {}", a[3], anno_wgs::paket::selten_pfad(&a[3])),
+                Err(e) => {
+                    eprintln!("anno-wgs-paket: Fehler: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Some("transkripte") if a.len() == 4 => match transkripte(&a[2], &a[3]) {
             Ok((n, b)) => eprintln!("anno-wgs-paket: {b} von {n} Zeilen in {}", a[3]),
             Err(e) => {
@@ -478,6 +507,8 @@ fn main() {
             eprintln!("       anno-wgs-paket clinvar <clinvar.vcf.gz> <aus.awt>");
             eprintln!("       anno-wgs-paket clinvar-pruefen <clinvar.awt> <clinvar.vcf.gz>");
             eprintln!("       anno-wgs-paket zusammenfuegen <aus.agp> <teil.agp>...");
+            eprintln!("       anno-wgs-paket zweiteilen <ein.agp> <aus.agp> [schwelle] [threads]");
+            eprintln!("       anno-wgs-paket zweiteilen <ein.awt> <aus.awt> <gnomad-häufig.agp> [threads]");
             eprintln!("       anno-wgs-paket dbsnp <dbsnp.vcf.bgz|-> <aus.awt>");
             eprintln!("       anno-wgs-paket dbsnp-pruefen <rsid.awt> <dbsnp.vcf.bgz>");
             eprintln!("       anno-wgs-paket transkripte <gencode.gtf.gz> <aus.gtf.gz>");

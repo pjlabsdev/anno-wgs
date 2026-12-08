@@ -191,9 +191,17 @@ fn basis(c: &[u8]) -> Option<u8> {
 }
 const BASEN: [u8; 4] = *b"ACGT";
 
+fn wb_klein() -> bool {
+    static W: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *W.get_or_init(|| std::env::var("ANNO_WB_KLEIN").map(|v| v != "0").unwrap_or(true))
+}
+
 pub(crate) fn packen(b: &[u8]) -> io::Result<Vec<u8>> {
     let mut o = lzma_rust2::Lzma2Options::with_preset(9);
-    o.lzma_options.dict_size = DICT;
+    // Wörterbuch nicht größer als die Daten (wie beim Entpacken): das volle
+    // 4-MiB-Wörterbuch je kleinem Strom anzulegen machte das Zweiteilen in
+    // 4096er-Blöcke rund 10x langsamer, die Ausgabe bleibt gleich lesbar.
+    o.lzma_options.dict_size = if wb_klein() { (b.len().max(4096).next_power_of_two() as u32).min(DICT) } else { DICT };
     let mut w = lzma_rust2::Lzma2Writer::new(Vec::new(), o);
     w.write_all(b)?;
     w.finish()
@@ -693,6 +701,178 @@ pub fn verzeichnis_schreiben<W: Write>(w: &mut W, bloecke: &[BlockInfo], pos: u6
     w.write_all(ENDE)
 }
 
+/// Ausgabe mit fester Blockgröße, deren volle Blöcke gesammelt und dann
+/// gleichzeitig gepackt werden (für `zweiteilen`).
+struct Ausgabe {
+    w: io::BufWriter<File>,
+    pos: u64,
+    bloecke: Vec<BlockInfo>,
+    chrom: String,
+    puffer: Vec<Eintrag>,
+    groesse: usize,
+    bereit: Vec<(String, Vec<Eintrag>)>,
+    n: u64,
+}
+
+impl Ausgabe {
+    fn neu(pfad: &str, groesse: usize) -> io::Result<Ausgabe> {
+        let mut w = io::BufWriter::with_capacity(1 << 22, File::create(pfad)?);
+        w.write_all(MAGIC2)?;
+        Ok(Ausgabe { w, pos: MAGIC2.len() as u64, bloecke: Vec::new(), chrom: String::new(), puffer: Vec::new(), groesse, bereit: Vec::new(), n: 0 })
+    }
+    fn add(&mut self, chrom: &str, e: Eintrag) {
+        if chrom != self.chrom {
+            self.abschliessen();
+            self.chrom = chrom.to_string();
+        }
+        self.puffer.push(e);
+        if self.puffer.len() == self.groesse {
+            self.abschliessen();
+        }
+    }
+    fn abschliessen(&mut self) {
+        if !self.puffer.is_empty() {
+            self.bereit.push((self.chrom.clone(), std::mem::take(&mut self.puffer)));
+        }
+    }
+    /// Packt alle bereiten Blöcke gleichzeitig, prüft sie und schreibt sie.
+    fn schreiben(&mut self, threads: usize) -> io::Result<()> {
+        let bl = std::mem::take(&mut self.bereit);
+        let k = threads.max(1).min(bl.len().max(1));
+        let mut fertig: Vec<(usize, io::Result<Vec<u8>>)> = std::thread::scope(|sc| {
+            let h: Vec<_> = (0..k)
+                .map(|j| {
+                    let bl = &bl;
+                    sc.spawn(move || {
+                        (j..bl.len())
+                            .step_by(k)
+                            .map(|q| {
+                                let r = (|| {
+                                    let d = block_kodieren2(&bl[q].1)?;
+                                    if block_dekodieren2(&d)? != bl[q].1 {
+                                        return Err(fehler("Paket: geteilter Block weicht ab"));
+                                    }
+                                    Ok(d)
+                                })();
+                                (q, r)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            h.into_iter().flat_map(|x| x.join().unwrap()).collect()
+        });
+        fertig.sort_by_key(|x| x.0);
+        for (q, d) in fertig {
+            let d = d?;
+            let (c, es) = &bl[q];
+            self.w.write_all(&d)?;
+            self.bloecke.push(BlockInfo { chrom: c.clone(), erste: es[0].pos, letzte: es.last().unwrap().pos, n: es.len() as u32, beginn: self.pos, laenge: d.len() as u64 });
+            self.pos += d.len() as u64;
+            self.n += es.len() as u64;
+        }
+        Ok(())
+    }
+    fn fertig(mut self, threads: usize) -> io::Result<u64> {
+        self.abschliessen();
+        self.schreiben(threads)?;
+        verzeichnis_schreiben(&mut self.w, &self.bloecke, self.pos)?;
+        self.w.flush()?;
+        Ok(self.n)
+    }
+}
+
+/// Schlüssel (siehe `tabelle::zweiteilen`) aller Einträge eines Chromosoms.
+pub(crate) fn schluessel_menge(p: &Paket, chrom: &str, threads: usize) -> io::Result<std::collections::HashSet<u64>> {
+    let Some(&(a0, a1)) = p.bereiche.get(chrom) else { return Ok(Default::default()) };
+    let idx: Vec<usize> = (a0..=a1).collect();
+    let k = threads.max(1);
+    let teile: Vec<io::Result<Vec<u64>>> = std::thread::scope(|sc| {
+        let h: Vec<_> = (0..k)
+            .map(|j| {
+                let idx = &idx;
+                sc.spawn(move || {
+                    let mut v = Vec::new();
+                    for &i in idx.iter().skip(j).step_by(k) {
+                        let b = &p.bloecke[i];
+                        for e in dekodieren(&lesen_bei(&p.f, b.beginn, b.laenge as usize)?, p.v2)? {
+                            v.push(crate::tabelle::schluessel_pub(e.pos, &e.r#ref, &e.alt));
+                        }
+                    }
+                    Ok(v)
+                })
+            })
+            .collect();
+        h.into_iter().map(|x| x.join().unwrap()).collect()
+    });
+    let mut m = std::collections::HashSet::new();
+    for t in teile {
+        m.extend(t?);
+    }
+    Ok(m)
+}
+
+/// Teilt ein Paket in häufige Einträge (AF = AC/AN ≥ `schwelle`, Blöcke zu
+/// 65.536, Datei `aus`) und seltene (Blöcke zu `klein`, Datei
+/// `<aus>.selten`). Eine Probe trifft fast nur häufige Varianten (HG002: 99,7 %
+/// der Allele mit AF ≥ 1e-4, in gnomAD aber nur 12 % der Einträge); der
+/// häufige Teil wird wie bisher ganz durchlaufen, vom seltenen nur die
+/// kleinen Blöcke der Fehlgriffe. Jeder Block wird nach dem Packen geprüft.
+/// Gibt (häufig, selten) zurück.
+pub fn zweiteilen(ein: &str, aus: &str, schwelle: f64, klein: usize, threads: usize) -> io::Result<(u64, u64)> {
+    let p = Paket::open(ein)?;
+    if p.selten.is_some() {
+        return Err(fehler("Paket: Eingabe ist schon zweigeteilt"));
+    }
+    let mut f = File::open(ein)?;
+    let sp = selten_pfad(aus);
+    let (ta, ts) = (format!("{aus}.tmp"), format!("{sp}.tmp"));
+    let mut oh = Ausgabe::neu(&ta, BLOCK)?;
+    let mut os = Ausgabe::neu(&ts, klein)?;
+    let th = threads.max(1);
+    let haeufig = |e: &Eintrag| e.an > 0 && e.ac as f64 >= schwelle * e.an as f64;
+    for teil in p.bloecke.chunks(th * 4) {
+        let mut roh = Vec::with_capacity(teil.len());
+        for b in teil {
+            let mut d = vec![0u8; b.laenge as usize];
+            f.seek(SeekFrom::Start(b.beginn))?;
+            f.read_exact(&mut d)?;
+            roh.push(d);
+        }
+        let k = th.min(teil.len());
+        let mut es: Vec<(usize, io::Result<Vec<Eintrag>>)> = std::thread::scope(|sc| {
+            let h: Vec<_> = (0..k)
+                .map(|j| {
+                    let roh = &roh;
+                    sc.spawn(move || (j..teil.len()).step_by(k).map(|q| (q, dekodieren(&roh[q], p.v2))).collect::<Vec<_>>())
+                })
+                .collect();
+            h.into_iter().flat_map(|x| x.join().unwrap()).collect()
+        });
+        es.sort_by_key(|x| x.0);
+        for (q, r) in es {
+            let r = r?;
+            if r.len() != teil[q].n as usize {
+                return Err(fehler("Paket: Block hat falsche Anzahl"));
+            }
+            for e in r {
+                if haeufig(&e) {
+                    oh.add(&teil[q].chrom, e);
+                } else {
+                    os.add(&teil[q].chrom, e);
+                }
+            }
+        }
+        oh.schreiben(th)?;
+        os.schreiben(th)?;
+    }
+    let nh = oh.fertig(th)?;
+    let ns = os.fertig(th)?;
+    std::fs::rename(&ts, &sp)?;
+    std::fs::rename(&ta, aus)?;
+    Ok((nh, ns))
+}
+
 /// Packt ein Paket (Format 1 oder 2) ins Format 2 um; jeder Block wird nach
 /// dem Packen zurückgelesen und mit dem alten verglichen. Gibt die Anzahl
 /// Einträge zurück.
@@ -840,7 +1020,10 @@ impl Suche for Sicht<'_> {
                 }
             }
         }
-        Ok(None)
+        match &self.pk.selten {
+            Some(s) => s.einzeln(chrom, pos, r, a),
+            None => Ok(None),
+        }
     }
 }
 
@@ -859,6 +1042,20 @@ pub struct Paket {
     vorrat: std::collections::HashMap<usize, (Vec<u32>, Vec<Eintrag>)>,
     /// Format 2 (AWGPAK2)?
     pub v2: bool,
+    /// Seltene Einträge in kleinen Blöcken (Datei `<pfad>.selten`, siehe
+    /// `zweiteilen`); gesucht wird dort nur, was hier fehlt.
+    pub selten: Option<Box<Paket>>,
+}
+
+/// Schalter ANNO_SELTEN=0: den seltenen Teil eines zweigeteilten Pakets nicht
+/// öffnen (dann fehlen dessen Einträge; nur zum Messen).
+pub(crate) fn schalter_selten() -> bool {
+    std::env::var("ANNO_SELTEN").map(|v| v != "0").unwrap_or(true)
+}
+
+/// Pfad des seltenen Teils zu einem Paket- oder Tabellenpfad.
+pub fn selten_pfad(pfad: &str) -> String {
+    format!("{pfad}.selten")
 }
 
 fn dekodieren(d: &[u8], v2: bool) -> io::Result<Vec<Eintrag>> {
@@ -919,7 +1116,9 @@ impl Paket {
                 return Err(fehler("Paket: Blöcke nicht nach Position sortiert"));
             }
         }
-        Ok(Paket { f, bloecke, bereiche, cache: None, vorrat: Default::default(), v2 })
+        let sp = selten_pfad(pfad);
+        let selten = if schalter_selten() && std::path::Path::new(&sp).exists() { Some(Box::new(Paket::open(&sp)?)) } else { None };
+        Ok(Paket { f, bloecke, bereiche, cache: None, vorrat: Default::default(), v2, selten })
     }
 
     /// Blöcke, in denen eine Position stehen kann.
@@ -987,6 +1186,27 @@ impl Paket {
 
     /// Sucht eine Variante (REF/ALT minimal und links ausgerichtet wie in gnomAD).
     pub fn suche(&mut self, chrom: &str, pos: u32, r: &[u8], a: &[u8]) -> io::Result<Option<Eintrag>> {
+        let e = self.suche_hier(chrom, pos, r, a)?;
+        match (&e, &self.selten) {
+            (None, Some(s)) => s.einzeln(chrom, pos, r, a),
+            _ => Ok(e),
+        }
+    }
+
+    /// Sucht eine Variante nur lesend: je möglichem Block ein Auszug an dieser
+    /// Position (für den seltenen Teil mit kleinen Blöcken).
+    pub fn einzeln(&self, chrom: &str, pos: u32, r: &[u8], a: &[u8]) -> io::Result<Option<Eintrag>> {
+        for i in self.bloecke_bei(chrom, pos) {
+            let b = &self.bloecke[i];
+            let es = block_auszug(&lesen_bei(&self.f, b.beginn, b.laenge as usize)?, self.v2, &[pos])?;
+            if let Some(e) = es.into_iter().find(|e| e.pos == pos && e.r#ref == r && e.alt == a) {
+                return Ok(Some(e));
+            }
+        }
+        Ok(None)
+    }
+
+    fn suche_hier(&mut self, chrom: &str, pos: u32, r: &[u8], a: &[u8]) -> io::Result<Option<Eintrag>> {
         // Blöcke eines Chromosoms liegen hintereinander und sind nach Position sortiert;
         // eine Position kann an einer Blockgrenze in zwei Blöcken stehen.
         for i in self.bloecke_bei(chrom, pos) {
@@ -1188,5 +1408,78 @@ mod tests {
             assert_eq!(pk.suche("chr22", 5030319, b"C", b"T").unwrap(), None);
             std::fs::remove_file(p).ok();
         }
+    }
+
+    /// Zweigeteiltes Paket und zweigeteilte Tabelle finden dasselbe wie das
+    /// ungeteilte, auch über Blockgrenzen und mit mehreren Allelen je Position.
+    #[test]
+    fn zweiteilen_gleich() {
+        let basis = "chr21\t5030319\tC\tT\tPASS\t2\t16838\t0\t.\tnfe\t0\t3524\t0\t1832\t0\t384\t0\t658\t0\t1342\t0\t74\t2\t8002\t0\t634\t.\t.";
+        let (_, e0) = tsv_eintrag(basis).unwrap().unwrap();
+        let alts: [&[u8]; 3] = [b"A", b"G", b"T"];
+        let mut alle: Vec<(String, Eintrag)> = Vec::new();
+        for (c, n) in [("chr1", 70_000u32), ("chr2", 7000)] {
+            for k in 0..n {
+                let mut e = e0.clone();
+                e.pos = 1000 + k / 3;
+                e.r#ref = b"C".to_vec();
+                e.alt = alts[(k % 3) as usize].to_vec();
+                e.an = 20_000;
+                e.ac = if k % 11 == 0 { 50 } else { 1 + (k % 2) as u64 };
+                alle.push((c.to_string(), e));
+            }
+        }
+        let d = std::env::temp_dir().join(format!("awgp-zwei-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let pf = |n: &str| d.join(n).to_str().unwrap().to_string();
+        let mut s = Schreiber::mit_format(Vec::new(), true).unwrap();
+        for (c, e) in &alle {
+            s.add(c, e.clone()).unwrap();
+        }
+        std::fs::write(pf("g.agp"), s.finish().unwrap()).unwrap();
+        let (h, sl) = zweiteilen(&pf("g.agp"), &pf("g2.agp"), 1e-3, 512, 3).unwrap();
+        assert_eq!(h + sl, alle.len() as u64);
+        assert!(h > 0 && sl > 0);
+        let mut ganz = Paket::open(&pf("g.agp")).unwrap();
+        let mut zwei = Paket::open(&pf("g2.agp")).unwrap();
+        assert!(zwei.selten.is_some());
+        let stellen: Vec<(&str, u32)> = alle.iter().step_by(13).map(|(c, e)| (c.as_str(), e.pos)).collect();
+        let mut sicht = zwei.sicht(&stellen).unwrap();
+        for (k, (c, e)) in alle.iter().enumerate().step_by(13) {
+            let a = ganz.suche(c, e.pos, &e.r#ref, &e.alt).unwrap();
+            assert_eq!(a.as_ref(), Some(e));
+            assert_eq!(sicht.suche(c, e.pos, &e.r#ref, &e.alt).unwrap(), a, "{k}");
+        }
+        assert_eq!(sicht.suche("chr1", 1000, b"C", b"C").unwrap(), None);
+        assert_eq!(sicht.suche("chr3", 1000, b"C", b"A").unwrap(), None);
+        drop(sicht);
+        for (c, e) in alle.iter().step_by(35) {
+            assert_eq!(zwei.suche(c, e.pos, &e.r#ref, &e.alt).unwrap().as_ref(), Some(e));
+        }
+        // Tabelle nach dem häufigen Teil: Zeilen mit mehreren Treffern je Variante.
+        let mut ts = crate::tabelle::Schreiber::mit_format(Vec::new(), &["ID"], true).unwrap();
+        let mut zeilen = Vec::new();
+        for (c, e) in alle.iter().step_by(2) {
+            for w in 0..(1 + e.pos % 2) {
+                let z = crate::tabelle::Zeile { pos: e.pos, r#ref: e.r#ref.clone(), alt: e.alt.clone(), felder: vec![format!("{}", e.pos * 3 + w).into_bytes()] };
+                ts.add(c, z.clone()).unwrap();
+                zeilen.push((c.clone(), z));
+            }
+        }
+        std::fs::write(pf("r.awt"), ts.finish().unwrap()).unwrap();
+        let (h, sl) = crate::tabelle::zweiteilen(&pf("r.awt"), &pf("r2.awt"), &pf("g2.agp"), 512, 2).unwrap();
+        assert_eq!(h + sl, zeilen.len() as u64);
+        assert!(h > 0 && sl > 0);
+        let mut tg = crate::tabelle::Tabelle::open(&pf("r.awt")).unwrap();
+        let tz = crate::tabelle::Tabelle::open(&pf("r2.awt")).unwrap();
+        let mut sicht = tz.sicht(&stellen).unwrap();
+        use crate::tabelle::Suche as _;
+        for (c, z) in zeilen.iter().step_by(11) {
+            let a = tg.suche(c, z.pos, &z.r#ref, &z.alt).unwrap();
+            assert!(!a.is_empty());
+            assert_eq!(sicht.suche(c, z.pos, &z.r#ref, &z.alt).unwrap(), a);
+        }
+        drop(sicht);
+        std::fs::remove_dir_all(d).ok();
     }
 }

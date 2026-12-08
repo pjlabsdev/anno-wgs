@@ -472,6 +472,164 @@ fn verzeichnis_schreiben<W: Write>(w: &mut W, felder: &[String], bloecke: &[Bloc
     w.write_all(ENDE)
 }
 
+/// Wie `paket::Ausgabe` für Tabellen.
+struct Ausgabe {
+    w: std::io::BufWriter<File>,
+    pos: u64,
+    bloecke: Vec<BlockInfo>,
+    chrom: String,
+    puffer: Vec<Zeile>,
+    groesse: usize,
+    nf: usize,
+    bereit: Vec<(String, Vec<Zeile>)>,
+    n: u64,
+}
+
+impl Ausgabe {
+    fn neu(pfad: &str, groesse: usize, nf: usize) -> io::Result<Ausgabe> {
+        let mut w = std::io::BufWriter::with_capacity(1 << 22, File::create(pfad)?);
+        w.write_all(MAGIC2)?;
+        Ok(Ausgabe { w, pos: MAGIC2.len() as u64, bloecke: Vec::new(), chrom: String::new(), puffer: Vec::new(), groesse, nf, bereit: Vec::new(), n: 0 })
+    }
+    fn add(&mut self, chrom: &str, z: Zeile) {
+        if chrom != self.chrom {
+            self.abschliessen();
+            self.chrom = chrom.to_string();
+        }
+        self.puffer.push(z);
+        if self.puffer.len() >= self.groesse {
+            self.abschliessen();
+        }
+    }
+    fn abschliessen(&mut self) {
+        if !self.puffer.is_empty() {
+            self.bereit.push((self.chrom.clone(), std::mem::take(&mut self.puffer)));
+        }
+    }
+    fn schreiben(&mut self, threads: usize) -> io::Result<()> {
+        let bl = std::mem::take(&mut self.bereit);
+        let nf = self.nf;
+        let k = threads.max(1).min(bl.len().max(1));
+        let mut fertig: Vec<(usize, io::Result<Vec<u8>>)> = std::thread::scope(|sc| {
+            let h: Vec<_> = (0..k)
+                .map(|j| {
+                    let bl = &bl;
+                    sc.spawn(move || {
+                        (j..bl.len())
+                            .step_by(k)
+                            .map(|q| {
+                                let r = (|| {
+                                    let d = block_kodieren2(&bl[q].1, nf)?;
+                                    if block_dekodieren2(&d, bl[q].1.len(), nf)? != bl[q].1 {
+                                        return Err(fehler("Tabelle: geteilter Block weicht ab"));
+                                    }
+                                    Ok(d)
+                                })();
+                                (q, r)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            h.into_iter().flat_map(|x| x.join().unwrap()).collect()
+        });
+        fertig.sort_by_key(|x| x.0);
+        for (q, d) in fertig {
+            let d = d?;
+            let (c, zs) = &bl[q];
+            self.w.write_all(&d)?;
+            self.bloecke.push(BlockInfo { chrom: c.clone(), erste: zs[0].pos, letzte: zs.last().unwrap().pos, n: zs.len() as u32, beginn: self.pos, laenge: d.len() as u64 });
+            self.pos += d.len() as u64;
+            self.n += zs.len() as u64;
+        }
+        Ok(())
+    }
+    fn fertig(mut self, felder: &[String], threads: usize) -> io::Result<u64> {
+        self.abschliessen();
+        self.schreiben(threads)?;
+        verzeichnis_schreiben(&mut self.w, felder, &self.bloecke, self.pos)?;
+        self.w.flush()?;
+        Ok(self.n)
+    }
+}
+
+/// Schlüssel einer Variante für die Zweiteilung (64-Bit-Prüfsumme; fällt eine
+/// seltene Variante zufällig auf den Schlüssel einer häufigen, landet sie im
+/// häufigen Teil: das Suchergebnis bleibt dasselbe, weil alle Zeilen eines
+/// Schlüssels im selben Teil stehen).
+fn schluessel(pos: u32, r: &[u8], a: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (pos, r, a).hash(&mut h);
+    h.finish()
+}
+
+/// Teilt eine Tabelle (rsIDs) nach den Varianten im häufigen Teil eines
+/// zweigeteilten gnomAD-Pakets: Zeilen, deren Variante dort steht, in `aus`
+/// (Blöcke zu 65.536), alle anderen in `<aus>.selten` (Blöcke zu `klein`).
+/// Jeder Block wird nach dem Packen geprüft. Gibt (häufig, selten) zurück.
+pub fn zweiteilen(ein: &str, aus: &str, gnomad_haeufig: &str, klein: usize, threads: usize) -> io::Result<(u64, u64)> {
+    let t = Tabelle::open(ein)?;
+    if t.selten.is_some() {
+        return Err(fehler("Tabelle: Eingabe ist schon zweigeteilt"));
+    }
+    let gp = crate::paket::Paket::open(gnomad_haeufig)?;
+    let (v2, nf) = (t.v2, t.felder.len());
+    let mut f = File::open(ein)?;
+    let sp = crate::paket::selten_pfad(aus);
+    let (ta, ts) = (format!("{aus}.tmp"), format!("{sp}.tmp"));
+    let mut oh = Ausgabe::neu(&ta, BLOCK, nf)?;
+    let mut os = Ausgabe::neu(&ts, klein, nf)?;
+    let th = threads.max(1);
+    let mut chrom = String::new();
+    let mut menge: std::collections::HashSet<u64> = Default::default();
+    for teil in t.bloecke.chunks(th * 4) {
+        let mut roh = Vec::with_capacity(teil.len());
+        for b in teil {
+            let mut d = vec![0u8; b.laenge as usize];
+            f.seek(SeekFrom::Start(b.beginn))?;
+            f.read_exact(&mut d)?;
+            roh.push(d);
+        }
+        let k = th.min(teil.len());
+        let mut zs: Vec<(usize, io::Result<Vec<Zeile>>)> = std::thread::scope(|sc| {
+            let h: Vec<_> = (0..k)
+                .map(|j| {
+                    let roh = &roh;
+                    sc.spawn(move || (j..teil.len()).step_by(k).map(|q| (q, block_auszug(&roh[q], v2, teil[q].n as usize, nf, None))).collect::<Vec<_>>())
+                })
+                .collect();
+            h.into_iter().flat_map(|x| x.join().unwrap()).collect()
+        });
+        zs.sort_by_key(|x| x.0);
+        for (q, r) in zs {
+            let c = &teil[q].chrom;
+            if *c != chrom {
+                chrom = c.clone();
+                menge = crate::paket::schluessel_menge(&gp, &chrom, th)?;
+            }
+            for z in r? {
+                if menge.contains(&schluessel(z.pos, &z.r#ref, &z.alt)) {
+                    oh.add(c, z);
+                } else {
+                    os.add(c, z);
+                }
+            }
+        }
+        oh.schreiben(th)?;
+        os.schreiben(th)?;
+    }
+    let nh = oh.fertig(&t.felder, th)?;
+    let ns = os.fertig(&t.felder, th)?;
+    std::fs::rename(&ts, &sp)?;
+    std::fs::rename(&ta, aus)?;
+    Ok((nh, ns))
+}
+
+pub(crate) fn schluessel_pub(pos: u32, r: &[u8], a: &[u8]) -> u64 {
+    schluessel(pos, r, a)
+}
+
 /// Packt eine Tabelle (Format 1 oder 2) ins Format 2 um; jeder Block wird
 /// nach dem Packen zurückgelesen und mit dem alten verglichen. Gibt die Anzahl
 /// Zeilen zurück.
@@ -546,6 +704,9 @@ pub struct Tabelle {
     /// Ganz entpackte breite Blöcke (z. B. ClinVar, ein Block über viele Mb),
     /// von allen Threads gemeinsam genutzt; die zuletzt gebrauchten zuerst.
     breit: std::sync::Mutex<Vec<(usize, std::sync::Arc<Vec<Zeile>>)>>,
+    /// Seltener Teil (Datei `<pfad>.selten`, siehe `zweiteilen`): Zeilen,
+    /// deren Variante nicht im häufigen Teil steht.
+    pub selten: Option<Box<Tabelle>>,
 }
 
 /// Blöcke über mehr als so viele Basen werden ganz entpackt und geteilt:
@@ -644,6 +805,11 @@ impl Suche for Sicht<'_> {
                 if z.r#ref == r && z.alt == a {
                     out.push(z.clone());
                 }
+            }
+        }
+        if out.is_empty() {
+            if let Some(s) = &self.tb.selten {
+                return s.einzeln(chrom, pos, r, a);
             }
         }
         Ok(out)
@@ -755,7 +921,12 @@ impl Tabelle {
                 return Err(fehler("Tabelle: Blöcke nicht nach Position sortiert"));
             }
         }
-        Ok(Tabelle { f, felder, bloecke, bereiche, cache: None, vorrat: Default::default(), v2, breit: Default::default() })
+        let sp = crate::paket::selten_pfad(pfad);
+        let selten = if crate::paket::schalter_selten() && std::path::Path::new(&sp).exists() { Some(Box::new(Tabelle::open(&sp)?)) } else { None };
+        if selten.as_ref().is_some_and(|t| t.felder != felder) {
+            return Err(fehler("Tabelle: seltener Teil hat andere Felder"));
+        }
+        Ok(Tabelle { f, felder, bloecke, bereiche, cache: None, vorrat: Default::default(), v2, breit: Default::default(), selten })
     }
 
     pub fn block(&mut self, i: usize) -> io::Result<&[Zeile]> {
@@ -772,6 +943,30 @@ impl Tabelle {
 
     /// Alle Zeilen mit genau dieser Position, REF und ALT (in Dateireihenfolge).
     pub fn suche(&mut self, chrom: &str, pos: u32, r: &[u8], a: &[u8]) -> io::Result<Vec<Zeile>> {
+        let out = self.suche_hier(chrom, pos, r, a)?;
+        match (&self.selten, out.is_empty()) {
+            (Some(s), true) => s.einzeln(chrom, pos, r, a),
+            _ => Ok(out),
+        }
+    }
+
+    /// Nur lesend, je möglichem Block ein Auszug an dieser Position (für den
+    /// seltenen Teil mit kleinen Blöcken).
+    pub fn einzeln(&self, chrom: &str, pos: u32, r: &[u8], a: &[u8]) -> io::Result<Vec<Zeile>> {
+        let mut out = Vec::new();
+        for i in self.bloecke_bei(chrom, pos) {
+            let b = &self.bloecke[i];
+            let d = crate::paket::lesen_bei(&self.f, b.beginn, b.laenge as usize)?;
+            for z in block_auszug(&d, self.v2, b.n as usize, self.felder.len(), Some(&[pos]))? {
+                if z.pos == pos && z.r#ref == r && z.alt == a {
+                    out.push(z);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn suche_hier(&mut self, chrom: &str, pos: u32, r: &[u8], a: &[u8]) -> io::Result<Vec<Zeile>> {
         let mut out = Vec::new();
         for i in self.bloecke_bei(chrom, pos) {
             let zs = match self.vorrat.get(&i) {

@@ -186,6 +186,19 @@
   genug Daten da sind (`ANNO_RANS_SCHNELL=0`), −6 % Befehle. HG002 ganz, je
   zweimal im Wechsel: gnomAD 141/133 → 121/118 s Rechenzeit, gesamt
   2:01/1:53 → 1:52/1:50, byte-gleich.
+- LZMA-Packen mit Wörterbuch in Datengröße statt immer 4 MiB
+  (`ANNO_WB_KLEIN=0`: wie vorher). Gepackte Bytes gleich, 4096er-gnomAD-Blöcke
+  2,1x schneller gepackt (10,6 → 5,0 µs je Eintrag).
+- Pakete zweigeteilt (`anno-wgs-paket zweiteilen`): gnomAD-Einträge mit
+  AF ≥ 1e-4 bleiben in Blöcken zu 65.536 (`gnomad.agp`, 1,65 GB), alle
+  anderen kommen in Blöcke zu 4096 (`gnomad.agp.selten`, 3,90 GB); rsIDs nach
+  demselben Schlüssel (0,49 + 5,27 GB). HG002 trifft zu 99,7 % den häufigen
+  Teil; der seltene wird nur blockweise an der gesuchten Stelle gelesen.
+  Grundpaket 5,40 → 5,73 GB (unter 6 GB). `ANNO_SELTEN=0` lässt den seltenen
+  Teil weg (nur zum Messen). HG002 ganz, 4 Threads, je dreimal warm, Median:
+  1:32 → 1:10 (kalt 1:36 → 1:14), Rechenzeit 5:14 → 3:58 (gnomAD 100 → 27 s,
+  rsID 59 → 11 s), byte-gleich. Gebündeltes paralleles Vorablesen der
+  seltenen Blöcke wurde gemessen und verworfen (1:12 → 1:14).
 - `anno-wgs-validate cds-filtern`: Mehrproben-Datei auf MANE-CDS-Positionen kürzen.
 - Prüfcode `haplotyp`: Schlüssel Position und ALT (vorher las er bei
   aufgeteilten mehrallelischen Stellen nur eine Zeile, 5 Fälle auf chr22 galten
