@@ -1476,11 +1476,45 @@ pub(crate) fn alternate_cds(tx: &Tx, seq: &[u8], cs: i64, ce: i64) -> Option<Vec
     Some(s)
 }
 
+/// Schalter ANNO_NUM_DIREKT=0: EXON/INTRON wie vorher mit format!.
+fn schalter_num_direkt() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_NUM_DIREKT").map(|v| v != "0").unwrap_or(true))
+}
+
+/// Hängt eine Zahl in Dezimalschreibweise an.
+pub(crate) fn zahl_an(o: &mut String, mut n: u64) {
+    let mut b = [0u8; 20];
+    let mut i = b.len();
+    loop {
+        i -= 1;
+        b[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    // SAFETY: nur ASCII-Ziffern.
+    o.push_str(unsafe { std::str::from_utf8_unchecked(&b[i..]) });
+}
+
 fn num_string(nums: &mut [usize], total: usize) -> Option<String> {
     if nums.is_empty() {
         return None;
     }
     nums.sort();
+    if schalter_num_direkt() {
+        // Ohne format! (chr21 callgrind: num_string 4,8 % der CSQ-Befehle).
+        let mut o = String::with_capacity(16);
+        zahl_an(&mut o, nums[0] as u64);
+        if nums.len() > 1 {
+            o.push('-');
+            zahl_an(&mut o, nums[nums.len() - 1] as u64);
+        }
+        o.push('/');
+        zahl_an(&mut o, total as u64);
+        return Some(o);
+    }
     let s = if nums.len() > 1 { format!("{}-{}", nums[0], nums[nums.len() - 1]) } else { nums[0].to_string() };
     Some(format!("{s}/{total}"))
 }

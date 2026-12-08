@@ -199,6 +199,9 @@
   1:32 → 1:10 (kalt 1:36 → 1:14), Rechenzeit 5:14 → 3:58 (gnomAD 100 → 27 s,
   rsID 59 → 11 s), byte-gleich. Gebündeltes paralleles Vorablesen der
   seltenen Blöcke wurde gemessen und verworfen (1:12 → 1:14).
+- HGVSc und EXON/INTRON ohne `format!` gebaut (`ANNO_HGVSC_DIREKT=0`,
+  `ANNO_NUM_DIREKT=0`: wie vorher). HG002 ganz, je dreimal im Wechsel,
+  Median: CSQ 109 → 98 s Rechenzeit, 1:08,5 → 1:06,2, byte-gleich.
 - `anno-wgs-validate cds-filtern`: Mehrproben-Datei auf MANE-CDS-Positionen kürzen.
 - Prüfcode `haplotyp`: Schlüssel Position und ALT (vorher las er bei
   aufgeteilten mehrallelischen Stellen nur eine Zeile, 5 Fälle auf chr22 galten

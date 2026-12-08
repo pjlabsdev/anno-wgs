@@ -258,6 +258,12 @@ fn clip(n: &mut Notation, protein: bool, v116: bool) {
     }
 }
 
+/// Schalter ANNO_HGVSC_DIREKT=0: HGVSc wie vorher mit format! bauen.
+fn schalter_hgvsc_direkt() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_HGVSC_DIREKT").map(|v| v != "0").unwrap_or(true))
+}
+
 fn s(v: &[u8]) -> String {
     String::from_utf8_lossy(v).to_string()
 }
@@ -502,6 +508,48 @@ impl<'a> Ctx<'a> {
             std::mem::swap(&mut st, &mut en);
         }
         let numbering = if tx.cdna_coding_start.is_some() { "c" } else { "n" };
+        if schalter_hgvsc_direkt() {
+            // Ein String statt vier format!-Aufrufen (chr21 callgrind: format
+            // war 15 % der Befehle im CSQ-Teil); gleiche Ausgabe.
+            let typ = n.typ.as_str();
+            let gut = matches!(typ, ">" | "inv" | "del" | "dup" | "delins" | "ins") || typ.starts_with('[');
+            if !gut {
+                return None;
+            }
+            let mut o = String::with_capacity(tx.id.len() + tx.version.len() + st.len() + en.len() + n.r.len() + n.a.len() + 12);
+            o.push_str(&tx.id);
+            if !tx.version.is_empty() {
+                o.push('.');
+                o.push_str(&tx.version);
+            }
+            o.push(':');
+            o.push_str(numbering);
+            o.push('.');
+            if typ == ">" || (typ == "inv" && n.r.len() == 1) {
+                o.push_str(&st);
+                o.push_str(&String::from_utf8_lossy(&n.r));
+                o.push('>');
+                o.push_str(&String::from_utf8_lossy(&n.a));
+                return Some(o);
+            }
+            o.push_str(&st);
+            if st != en {
+                o.push('_');
+                o.push_str(&en);
+            }
+            match typ {
+                "delins" => {
+                    o.push_str("delins");
+                    o.push_str(&String::from_utf8_lossy(&n.a));
+                }
+                "ins" => {
+                    o.push_str("ins");
+                    o.push_str(&String::from_utf8_lossy(&n.a));
+                }
+                _ => o.push_str(typ),
+            }
+            return Some(o);
+        }
         let coords = if st == en { st.clone() } else { format!("{st}_{en}") };
         let body = match n.typ.as_str() {
             ">" => format!("{}{}>{}", st, s(&n.r), s(&n.a)),
