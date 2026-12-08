@@ -73,6 +73,13 @@ pub fn fmt6(v: f64) -> String {
     if !schalter_fmt6() {
         return fmt6_alt(v);
     }
+    if schalter_fmt6_ganz() {
+        if let Some((q, ex)) = sechs_ziffern(v) {
+            if (-4..6).contains(&ex) {
+                return fmt6_aus(q, ex);
+            }
+        }
+    }
     // Die Ziffern aus "{:.5e}" sind dieselben, die "{:.*}" an derselben Stelle
     // rundet; so reicht eine Formatierung (Test fmt6_wie_vorher).
     let s = format!("{:.5e}", v);
@@ -96,6 +103,96 @@ pub fn fmt6(v: f64) -> String {
             o.push('0');
         }
         o.push_str(std::str::from_utf8(&d).unwrap());
+    }
+    o
+}
+
+/// Schalter ANNO_FMT6_GANZ=0: Ziffern wieder über format! statt ganzzahlig.
+fn schalter_fmt6_ganz() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_FMT6_GANZ").map(|v| v != "0").unwrap_or(true))
+}
+
+/// Sechs gültige Ziffern von v wie "{:.5e}" (exakter Dezimalwert der Zahl,
+/// halbe Stelle zur geraden Ziffer), ganzzahlig in u128 gerechnet:
+/// (q, Exponent) mit 100000 <= q < 1000000. None außerhalb des schnellen
+/// Bereichs. chr21 callgrind: fmt6 6,7 % der Befehle mit gnomAD.
+fn sechs_ziffern(v: f64) -> Option<(u32, i32)> {
+    if !(v > 0.0 && v.is_finite()) {
+        return None;
+    }
+    let b = v.to_bits();
+    let e2 = ((b >> 52) & 0x7ff) as i32;
+    if e2 == 0 {
+        return None;
+    }
+    let mant = ((b & ((1u64 << 52) - 1)) | (1u64 << 52)) as u128;
+    // v = mant / 2^k
+    let k = 1075 - e2;
+    if !(1..=100).contains(&k) {
+        return None;
+    }
+    let p10 = |n: i32| -> u128 { 10u128.pow(n as u32) };
+    // 10^e <= v  <=>  10^e * 2^k <= mant (e >= 0)  bzw.  2^k <= mant * 10^-e.
+    let ge = |e: i32| -> bool {
+        if e >= 0 {
+            let a = p10(e);
+            e <= 12 && a.leading_zeros() > k as u32 && (a << k) <= mant
+        } else {
+            (1u128 << k) <= mant * p10(-e)
+        }
+    };
+    let mut ex = v.log10().floor() as i32;
+    if !(-6..=6).contains(&ex) {
+        return None;
+    }
+    while !ge(ex) {
+        ex -= 1;
+    }
+    while ex < 6 && ge(ex + 1) {
+        ex += 1;
+    }
+    if !(-5..=5).contains(&ex) {
+        return None;
+    }
+    let n = mant * p10(5 - ex);
+    let mut q = n >> k;
+    let r = n & ((1u128 << k) - 1);
+    let half = 1u128 << (k - 1);
+    if r > half || (r == half && q & 1 == 1) {
+        q += 1;
+    }
+    let (mut q, mut ex) = (q as u32, ex);
+    if q == 1_000_000 {
+        q = 100_000;
+        ex += 1;
+    }
+    Some((q, ex))
+}
+
+fn fmt6_aus(q: u32, ex: i32) -> String {
+    let mut buf = [0u8; 6];
+    let mut x = q;
+    for i in (0..6).rev() {
+        buf[i] = b'0' + (x % 10) as u8;
+        x /= 10;
+    }
+    let d = &buf[..];
+    let mut o = String::with_capacity(12);
+    // SAFETY für from_utf8_unchecked: nur ASCII-Ziffern.
+    if ex >= 0 {
+        let k = ex as usize + 1;
+        o.push_str(unsafe { std::str::from_utf8_unchecked(&d[..k]) });
+        if k < d.len() {
+            o.push('.');
+            o.push_str(unsafe { std::str::from_utf8_unchecked(&d[k..]) });
+        }
+    } else {
+        o.push_str("0.");
+        for _ in 0..(-ex - 1) {
+            o.push('0');
+        }
+        o.push_str(unsafe { std::str::from_utf8_unchecked(d) });
     }
     o
 }
@@ -1340,6 +1437,39 @@ mod tests {
         for v in xs {
             assert_eq!(fmt6(v), fmt6_alt(v), "{v}");
         }
+    }
+
+    #[test]
+    fn fmt6_ganzzahlig_wie_format() {
+        // Alle Brüche ac/an bis an = 3000, Zweierbrüche (genaue halbe Stellen)
+        // und Zufallswerte: die ganzzahligen Ziffern gleichen "{:.5e}".
+        let mut xs: Vec<f64> = Vec::new();
+        for an in 1..=3000u64 {
+            for ac in 1..=an {
+                xs.push(ac as f64 / an as f64);
+            }
+        }
+        for k in 1..60 {
+            for m in [1u64, 3, 5, 7, 99, 12345, 1_000_001, 999_999, 1_953_125] {
+                xs.push(m as f64 / (1u64 << k) as f64);
+            }
+        }
+        let mut z = 99u64;
+        for _ in 0..300_000 {
+            z = z.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            xs.push(f64::from_bits(0x3EE0_0000_0000_0000 + (z >> 12) % 0x0130_0000_0000_0000));
+        }
+        let mut n = 0;
+        for v in xs {
+            if let Some((q, ex)) = sechs_ziffern(v) {
+                n += 1;
+                let s = format!("{:.5e}", v);
+                let (m, e) = s.split_once('e').unwrap();
+                assert_eq!(e.parse::<i32>().unwrap(), ex, "{v}");
+                assert_eq!(m.replace('.', "").parse::<u32>().unwrap(), q, "{v}");
+            }
+        }
+        assert!(n > 4_000_000, "{n}");
     }
 
     #[test]
