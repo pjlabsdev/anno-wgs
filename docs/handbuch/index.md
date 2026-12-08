@@ -14,6 +14,7 @@ anno-wgs annotiert Varianten aus VCF/BCF lokal, ohne Netz: Folgen auf Transkript
 - [gnomAD-Paket `.agp`](formate/agp.md)
 - [Tabelle `.awt` (ClinVar, rsIDs)](formate/awt.md)
 - [Ausgabe-VCF](formate/ausgabe.md)
+- [Protokoll `genome.log.v1`](formate/protokoll.md)
 
 ## Verfahren
 
@@ -21,6 +22,10 @@ anno-wgs annotiert Varianten aus VCF/BCF lokal, ohne Netz: Folgen auf Transkript
 - [Haplotyp-Folgen (HCSQ)](verfahren/hcsq.md)
 - [Zweiteilung häufig/selten](verfahren/zweiteilung.md)
 - [Tempo: Pipeline und Messung](verfahren/tempo.md)
+
+## Fehler
+
+- [Fehlercodes `AW-E…`](fehler.md)
 
 ## Schalter
 

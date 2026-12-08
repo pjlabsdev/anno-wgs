@@ -78,3 +78,17 @@ fn jeder_befehl_steht_im_handbuch() {
     }
     assert!(h.contains("anno-wgs annotate"));
 }
+
+/// Der Kopf des Protokolls nennt jeden Schalter mit Vorgabe.
+#[test]
+fn jede_umgebungsvariable_steht_im_protokollkopf() {
+    let mut v = Vec::new();
+    dateien(&wurzel().join("src"), "rs", &mut v);
+    for p in &v {
+        let t = fs::read_to_string(p).unwrap();
+        for teil in t.split("var(\"ANNO_").skip(1) {
+            let n = format!("ANNO_{}", teil.split('"').next().unwrap());
+            assert!(anno_wgs::protokoll::SCHALTER.iter().any(|(k, _)| *k == n), "{n} fehlt in protokoll::SCHALTER");
+        }
+    }
+}

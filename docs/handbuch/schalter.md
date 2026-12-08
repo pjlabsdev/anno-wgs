@@ -8,6 +8,8 @@ Jede Tempo-Änderung hat einen Schalter, der den alten Weg herstellt; die Ausgab
 |---|---|
 | `ANNO_ZEIT=1` | Rechenzeit je Schritt (CSQ, HCSQ, gnomAD, ClinVar, rsID, Anhängen) ausgeben |
 | `ANNO_GZ_STUFE=<0-9>` | Stufe der BGZF-Ausgabe (Vorgabe 6) |
+| `ANNO_PROTOKOLL=0` | kein [Protokoll](formate/protokoll.md) schreiben |
+| `ANNO_TRACE=<chr:pos,rsID>` | Stellen verfolgen wie `--trace` |
 | `ANNO_SELTEN=0` | seltenen Teil zweigeteilter Pakete nicht öffnen (nur zum Messen, ändert das Ergebnis) |
 
 ## Ergebnis (ändern die Ausgabe)

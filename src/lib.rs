@@ -3,10 +3,12 @@
 pub mod annotate;
 pub mod csq;
 pub mod fasta;
+pub mod fehler;
 pub mod haplo;
 pub mod hgvs;
 pub mod index;
 pub mod paket;
+pub mod protokoll;
 pub mod rans;
 pub mod seq;
 pub mod spalte;

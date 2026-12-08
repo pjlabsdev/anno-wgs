@@ -46,6 +46,29 @@ pub struct Zaehler {
     pub rsid_treffer: u64,
     /// HCSQ-Angaben (Codon mit mehreren Varianten auf einem Haplotyp).
     pub hcsq: u64,
+    /// Geschriebene Zeilen (muss `zeilen` gleichen; Protokoll).
+    pub zeilen_aus: u64,
+    /// Zeilen auf Chromosomen ohne Referenzsequenz (ohne CSQ weitergegeben).
+    pub ohne_referenz: u64,
+}
+
+impl Zaehler {
+    /// Zählungen für das Protokoll (genome.log.v1).
+    pub fn json(&self) -> crate::protokoll::J {
+        use crate::protokoll::J;
+        J::o(vec![
+            ("lines_in", J::U(self.zeilen)),
+            ("lines_out", J::U(self.zeilen_aus)),
+            ("lines_without_reference", J::U(self.ohne_referenz)),
+            ("alleles_annotated", J::U(self.allele)),
+            ("alleles_skipped_symbolic", J::U(self.uebersprungen)),
+            ("csq_entries", J::U(self.eintraege)),
+            ("hcsq", J::U(self.hcsq)),
+            ("gnomad_hits", J::U(self.gnomad_treffer)),
+            ("clinvar_hits", J::U(self.clinvar_treffer)),
+            ("rsid_hits", J::U(self.rsid_treffer)),
+        ])
+    }
 }
 
 /// Wirkung je Folge (VEP Constants, IMPACT).
@@ -878,12 +901,17 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
     if !schalter_gcio() {
         return run_text(o);
     }
+    use crate::protokoll::{self as pr, J};
     let mut fa = Fasta::open(Path::new(&o.fasta))?;
     let t = std::time::Instant::now();
+    let schritt = pr::beginn("transcripts");
     let mut raw: HashMap<String, Vec<RawTxPub>> = HashMap::new();
+    let mut n_tx = 0u64;
     for r in read_gtf(Path::new(&o.gtf), &[])? {
         raw.entry(r.chrom().to_string()).or_default().push(r);
+        n_tx += 1;
     }
+    schritt.ende(J::o(vec![("transcripts", J::U(n_tx)), ("chromosomes", J::U(raw.len() as u64))]));
     if std::env::var("ANNO_ZEIT").is_ok_and(|v| v == "1") {
         eprintln!("anno-wgs: GTF gelesen in {:.1} s", t.elapsed().as_secs_f64());
     }
@@ -895,6 +923,20 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
     }
     header.push_meta(&csq_header(o))?;
     let haplo = crate::haplo::schalter() && !header.samples.is_empty();
+    pr::entscheidung(
+        "annotate",
+        "HCSQ",
+        if haplo { "on" } else { "off" },
+        if !crate::haplo::schalter() {
+            "switched off with ANNO_HAPLOTYP=0"
+        } else if header.samples.is_empty() {
+            "the VCF has no sample columns, so no haplotypes"
+        } else {
+            "the VCF has sample columns: SNVs in the same codon on the same haplotype are combined"
+        },
+        J::o(vec![("samples", J::U(header.samples.len() as u64))]),
+    );
+    let schritt = pr::beginn("packs");
     if haplo {
         header.lines.retain(|l| !(l.key == "INFO" && l.id() == Some("HCSQ")));
         header.push_meta(&format!(
@@ -930,16 +972,23 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
         }
         None => None,
     };
+    schritt.ende(J::o(vec![("gnomad", J::B(pk.is_some())), ("clinvar", J::B(tb.is_some())), ("rsid", J::B(rs.is_some()))]));
     let mut w = if o.output == "-" {
         gc_io::vcf::Writer::new(Box::new(BufWriter::with_capacity(1 << 20, std::io::stdout())), header, gc_io::vcf::OutFmt::V, 1, 6)?
     } else {
         // Stufe der BGZF-Ausgabe (ANNO_GZ_STUFE, Messung im CHANGELOG).
         let stufe = std::env::var("ANNO_GZ_STUFE").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+        if matches!(out_fmt(&o.output), gc_io::vcf::OutFmt::Z) {
+            pr::entscheidung("write", "compression", &format!("BGZF level {stufe}"), "level 6 is the default (ANNO_GZ_STUFE)", J::o(vec![("level", J::U(stufe as u64))]));
+        }
         let f = BufWriter::with_capacity(1 << 20, File::create(&o.output)?);
         gc_io::vcf::Writer::new(Box::new(f), header, out_fmt(&o.output), o.threads.clamp(1, 4), stufe)?
     };
+    let schritt = pr::beginn("annotate");
     if schalter_pipeline() {
-        return pipeline(o, rdr, w, fa, raw, haplo, pk.as_ref(), tb.as_ref(), rs.as_ref());
+        let z = pipeline(o, rdr, w, fa, raw, haplo, pk.as_ref(), tb.as_ref(), rs.as_ref())?;
+        schritt.ende(z.json());
+        return Ok(z);
     }
     let mut z = Zaehler::default();
     let mut cur: Option<Chrom> = None;
@@ -957,7 +1006,10 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
                 }
                 v
             }
-            None => block.iter().map(|l| ohne_csq(l)).collect(),
+            None => {
+                z.ohne_referenz += block.len() as u64;
+                block.iter().map(|l| ohne_csq(l)).collect()
+            }
         };
         // In Stücken: die gleichzeitig entpackten gnomAD-Blöcke brauchen viel
         // Speicher (rund 10 MB je Block), 2.000 Zeilen berühren meist wenige.
@@ -996,6 +1048,8 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
                     Some(rs) => rsid_anhaengen(rs, l, z)?,
                     None => l,
                 };
+                spur_pruefen(&l);
+                z.zeilen_aus += 1;
                 w.write_line(l.as_bytes())?;
             }
         }
@@ -1026,6 +1080,7 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
     }
     flush(&cur, &mut block, &mut w, &mut z)?;
     w.finish()?;
+    schritt.ende(z.json());
     Ok(z)
 }
 
@@ -1047,6 +1102,8 @@ impl Zaehler {
         self.clinvar_treffer += o.clinvar_treffer;
         self.rsid_treffer += o.rsid_treffer;
         self.hcsq += o.hcsq;
+        self.zeilen_aus += o.zeilen_aus;
+        self.ohne_referenz += o.ohne_referenz;
     }
 }
 
@@ -1056,6 +1113,82 @@ static ZEIT: [std::sync::atomic::AtomicU64; 6] = [const { std::sync::atomic::Ato
 
 fn zeit(k: usize, t: std::time::Instant) {
     ZEIT[k].fetch_add(t.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Spur (`--trace`): eine geschriebene Zeile, deren Stelle (chr:pos) oder rsID
+/// verfolgt wird, kommt mit den Spalten 1 bis 8 ins Protokoll (nie die Proben).
+fn spur_pruefen(l: &str) {
+    let spur = crate::protokoll::spur();
+    if spur.is_empty() {
+        return;
+    }
+    let t: Vec<&str> = l.splitn(9, '\t').collect();
+    if t.len() < 8 {
+        return;
+    }
+    let stelle = format!("{}:{}", t[0], t[1]);
+    let rs: Vec<&str> = t[2].split(';').chain(t[7].split(';').filter_map(|f| f.strip_prefix("dbSNP="))).flat_map(|x| x.split(',')).collect();
+    for s in spur {
+        if *s == stelle || rs.iter().any(|r| r == s || s.strip_prefix("rs") == Some(*r)) {
+            use crate::protokoll::J;
+            let mut info: Vec<(&str, J)> = vec![("chrom", J::s(t[0])), ("pos", J::s(t[1])), ("id", J::s(t[2])), ("ref", J::s(t[3])), ("alt", J::s(t[4]))];
+            for f in t[7].split(';') {
+                let (k, v) = f.split_once('=').unwrap_or((f, ""));
+                if k == "CSQ" || k == "HCSQ" || k == "dbSNP" || k.starts_with("gnomAD_") || k.starts_with("ClinVar_") {
+                    info.push((k, J::s(v)));
+                }
+            }
+            crate::protokoll::spur_ereignis(s, "output", J::o(info));
+        }
+    }
+}
+
+/// Lebenszeichen höchstens alle 10 s, Restzeit aus dem Anteil der Hauptchromosomen.
+struct Fortschritt {
+    gesamt: u64,
+    fertig: u64,
+    aktuell: u64,
+    seit: f64,
+    zuletzt: f64,
+}
+
+fn hauptchromosom(c: &str) -> bool {
+    let k = c.strip_prefix("chr").unwrap_or(c);
+    matches!(k, "X" | "Y" | "M" | "MT") || k.parse::<u32>().is_ok_and(|n| (1..=22).contains(&n))
+}
+
+impl Fortschritt {
+    fn neu(fa: &Fasta) -> Fortschritt {
+        let mut gesamt = 0;
+        for k in (1..=22).map(|n| n.to_string()).chain(["X", "Y", "M", "MT"].map(String::from)) {
+            for c in [format!("chr{k}"), k.clone()] {
+                gesamt += fa.len(&c).unwrap_or(0);
+            }
+        }
+        let t = crate::protokoll::sek();
+        Fortschritt { gesamt, fertig: 0, aktuell: 0, seit: t, zuletzt: t }
+    }
+    fn chromosom(&mut self, fa: &Fasta, c: &str) {
+        self.fertig += self.aktuell;
+        self.aktuell = if hauptchromosom(c) { fa.len(c).unwrap_or(0) } else { 0 };
+    }
+    fn melden(&mut self, line: &str, zeilen: u64) {
+        let t = crate::protokoll::sek();
+        if t - self.zuletzt < 10.0 || !crate::protokoll::aktiv() {
+            return;
+        }
+        self.zuletzt = t;
+        let pos = if self.aktuell > 0 { (pos_von(line).max(0) as u64).min(self.aktuell) } else { 0 };
+        use crate::protokoll::J;
+        let chrom = line.split('\t').next().unwrap_or("");
+        crate::protokoll::fortschritt(
+            "annotate",
+            self.fertig + pos,
+            self.gesamt.max(self.fertig + pos),
+            self.seit,
+            J::o(vec![("lines_read", J::U(zeilen)), ("at", J::s(format!("{chrom}:{}", pos_von(line))))]),
+        );
+    }
 }
 
 /// Ein Block vollständig: CSQ, HCSQ, dann gnomAD, ClinVar, rsIDs je Zeile.
@@ -1082,7 +1215,10 @@ fn block_fertig(
             zeit(1, t);
             v
         }
-        None => block.iter().map(|l| ohne_csq(l)).collect(),
+        None => {
+            z.ohne_referenz += block.len() as u64;
+            block.iter().map(|l| ohne_csq(l)).collect()
+        }
     };
     if pk.is_none() && tb.is_none() && rs.is_none() {
         return Ok((zeilen, z));
@@ -1156,8 +1292,10 @@ fn pipeline(
             for (k, r) in rx_out {
                 warte.insert(k, r);
                 while let Some(r) = warte.remove(&naechster) {
-                    let (v, zz) = r?;
+                    let (v, mut zz) = r?;
                     for l in v {
+                        spur_pruefen(&l);
+                        zz.zeilen_aus += 1;
                         w.write_line(l.as_bytes())?;
                     }
                     z.dazu(&zz);
@@ -1173,6 +1311,7 @@ fn pipeline(
         let mut k = 0u64;
         let mut buf = Vec::new();
         let mut gesendet = true;
+        let mut fs = Fortschritt::neu(&fa);
         let mut senden = |cur: &Option<Arc<Chrom>>, block: &mut Vec<String>| {
             if !block.is_empty() {
                 gesendet &= tx_in.send((k, cur.clone(), std::mem::take(block))).is_ok();
@@ -1185,6 +1324,7 @@ fn pipeline(
             let c = line.split('\t').next().unwrap_or("").to_string();
             if cur.as_ref().map(|x| x.name != c).unwrap_or(true) {
                 senden(&cur, &mut block);
+                fs.chromosom(&fa, &c);
                 cur = None;
                 if fa.has(&c) {
                     fa.keep_only(&c);
@@ -1196,6 +1336,7 @@ fn pipeline(
             // Blockgrenzen wie ohne Pipeline (HCSQ braucht beide Partner im Block).
             if block.len() >= BLOCK && (!haplo || pos_von(&line) > block.last().map(|l| pos_von(l)).unwrap_or(0) + 2) {
                 senden(&cur, &mut block);
+                fs.melden(&line, z.zeilen);
             }
             block.push(line);
         }

@@ -239,3 +239,20 @@
   Paketordner, AGP, AWT, Ausgabe; Verfahren CSQ, HCSQ, Zweiteilung, Tempo).
   `tests/handbuch.rs` prüft, dass alle Links auflösen und jeder Befehl und jede
   im Quelltext gelesene Umgebungsvariable eine Stelle im Handbuch hat.
+- Protokoll `genome.log.v1` je Lauf (`PREFIX.log.jsonl` und `PREFIX.log.txt`,
+  zeilenweise sofort geschrieben; `--log`, abschaltbar mit `ANNO_PROTOKOLL=0`):
+  Kopf mit Version, Commit, Plattform, Parametern, gesetzten und allen
+  Schaltern mit Vorgabe, Eingaben mit Größe und CRC-32; Schritte
+  `transcripts`, `packs`, `annotate` mit Dauer, Spitzenspeicher und Zählungen,
+  die aufgehen (Zeilen ein = aus, Allele annotiert + symbolisch übersprungen);
+  Entscheidungen mit Grund (Paketdateien, HCSQ, Stufe der Ausgabe);
+  Lebenszeichen alle 10 s mit Restzeit; Spur `--trace chr:pos,rsID`. Keine
+  Genotypen und keine Ordner im Protokoll. Die VCF-Ausgabe bleibt byte-gleich
+  (HG002 ganz md5 d14a517f…). Kosten auf HG002 ganz, je 3 Läufe abwechselnd:
+  Median 66,4 s mit und 65,6 s ohne Protokoll (innerhalb der Streuung, Kopf
+  mit Prüfsummen 0,1 s).
+- Feste Fehlercodes `AW-E001` bis `AW-E099` mit Was, Ursache und was zu tun ist
+  (`src/fehler.rs`, `docs/handbuch/fehler.md`, Test: jeder Code im Handbuch);
+  falscher Aufruf endet mit Rückgabewert 2, sonst 1; Panics werden `AW-E099`.
+- `anno-wgs diag PREFIX`: Diagnosepaket `PREFIX.diag.tar` (Protokoll und
+  Version, keine Ergebnisse).
