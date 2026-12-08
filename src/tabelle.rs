@@ -704,6 +704,9 @@ pub struct Tabelle {
     /// Ganz entpackte breite Blöcke (z. B. ClinVar, ein Block über viele Mb),
     /// von allen Threads gemeinsam genutzt; die zuletzt gebrauchten zuerst.
     breit: std::sync::Mutex<Vec<(usize, std::sync::Arc<Vec<Zeile>>)>>,
+    /// Wie `breit`, aber je Block eine Zelle, die nur ein Thread füllt
+    /// (`ANNO_BREIT_EINMAL`).
+    breit_zellen: std::sync::Mutex<Vec<(usize, BreitZelle)>>,
     /// Seltener Teil (Datei `<pfad>.selten`, siehe `zweiteilen`): Zeilen,
     /// deren Variante nicht im häufigen Teil steht.
     pub selten: Option<Box<Tabelle>>,
@@ -713,6 +716,16 @@ pub struct Tabelle {
 /// ein ClinVar-Block (rund 50 Mb) wurde sonst von jedem Arbeitsblock (20.000
 /// Zeilen, bei HG002 rund 15 Mb) neu entpackt (HG002 ganz: 41 s Rechenzeit).
 const BREIT: u32 = 5_000_000;
+type BreitZelle = std::sync::Arc<std::sync::OnceLock<Result<std::sync::Arc<Vec<Zeile>>, String>>>;
+
+/// Schalter ANNO_BREIT_EINMAL=0: einen breiten Block entpacken alle Threads,
+/// die ihn gleichzeitig brauchen (wie vorher). Mit Pipeline greifen die
+/// Arbeitsblöcke fast gleichzeitig auf denselben ClinVar-Block zu.
+fn schalter_breit_einmal() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_BREIT_EINMAL").map(|v| v != "0").unwrap_or(true))
+}
+
 /// So viele breite Blöcke bleiben entpackt.
 const BREIT_HALTEN: usize = 8;
 
@@ -759,6 +772,34 @@ impl Tabelle {
     }
 
     fn breit_holen(&self, i: usize) -> io::Result<std::sync::Arc<Vec<Zeile>>> {
+        if schalter_breit_einmal() {
+            let zelle = {
+                let mut g = self.breit_zellen.lock().unwrap();
+                match g.iter().position(|x| x.0 == i) {
+                    Some(k) => {
+                        let e = g.remove(k);
+                        let z = e.1.clone();
+                        g.insert(0, e);
+                        z
+                    }
+                    None => {
+                        let z: BreitZelle = Default::default();
+                        g.insert(0, (i, z.clone()));
+                        g.truncate(BREIT_HALTEN);
+                        z
+                    }
+                }
+            };
+            // Außerhalb der Sperre; weitere Threads warten in get_or_init.
+            let r = zelle.get_or_init(|| {
+                let b = &self.bloecke[i];
+                crate::paket::lesen_bei(&self.f, b.beginn, b.laenge as usize)
+                    .and_then(|d| block_auszug(&d, self.v2, b.n as usize, self.felder.len(), None))
+                    .map(std::sync::Arc::new)
+                    .map_err(|e| e.to_string())
+            });
+            return r.clone().map_err(|e| crate::paket::fehler(&e));
+        }
         {
             let mut g = self.breit.lock().unwrap();
             if let Some(k) = g.iter().position(|x| x.0 == i) {
@@ -926,7 +967,7 @@ impl Tabelle {
         if selten.as_ref().is_some_and(|t| t.felder != felder) {
             return Err(fehler("Tabelle: seltener Teil hat andere Felder"));
         }
-        Ok(Tabelle { f, felder, bloecke, bereiche, cache: None, vorrat: Default::default(), v2, breit: Default::default(), selten })
+        Ok(Tabelle { f, felder, bloecke, bereiche, cache: None, vorrat: Default::default(), v2, breit: Default::default(), breit_zellen: Default::default(), selten })
     }
 
     pub fn block(&mut self, i: usize) -> io::Result<&[Zeile]> {

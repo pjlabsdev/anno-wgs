@@ -212,6 +212,11 @@
   Zahl statt über `format!` (`ANNO_FMT6_GANZ=0`: wie vorher); ein Test
   vergleicht 4,5 Mio. Werte mit `format!`. HG002 ganz je dreimal im Wechsel:
   Anhängen 56 → 51 s Rechenzeit, 1:06,3 → 1:05,0, byte-gleich.
+- Breite Tabellenblöcke (ClinVar, ein Block über viele Mb) entpackt nur
+  noch ein Thread; die anderen warten auf ihn statt denselben Block
+  gleichzeitig ebenfalls zu entpacken (`ANNO_BREIT_EINMAL=0`: wie vorher).
+  HG002 ganz je dreimal im Wechsel, Median: 1:05,5 → 0:58,8, Rechenzeit
+  3:36 → 3:16, byte-gleich.
 - `ANNO_GZ_STUFE` wählt die Stufe der BGZF-Ausgabe (Vorgabe 6 wie bisher).
   HG002 ganz: Stufe 6 1:06 (976 MB), 3 1:05 (1,14 GB), 1 0:59 (1,63 GB),
   entpackter Inhalt jeweils gleich.
