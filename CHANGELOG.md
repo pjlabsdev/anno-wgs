@@ -256,3 +256,10 @@
   falscher Aufruf endet mit Rückgabewert 2, sonst 1; Panics werden `AW-E099`.
 - `anno-wgs diag PREFIX`: Diagnosepaket `PREFIX.diag.tar` (Protokoll und
   Version, keine Ergebnisse).
+- `anno-wgs mcp`: MCP-Server über stdio für Claude und andere Agenten
+  (`src/mcp.rs`, Handbuch `befehle/mcp.md`). Werkzeuge `run_start`,
+  `run_status`, `run_cancel`, `result_read` (Filter Stelle, Bereich, rsID, Gen,
+  Folge; CSQ nach Feldnamen zerlegt, nur Spalten 1 bis 8), `log_read`,
+  `explain`, `version`; Ressourcen Handbuch und Protokolle. Nur lokal, keine
+  Genotypen. `tests/mcp.rs` ruft jedes Werkzeug auf. Neue Abhängigkeit
+  `serde_json` 1.0.154 (reines Rust, feste Version).

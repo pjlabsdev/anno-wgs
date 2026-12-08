@@ -7,7 +7,7 @@ use anno_wgs::protokoll::{self as pr, J};
 
 fn usage() -> ! {
     eprintln!(
-        "anno-wgs {}\n\nAufruf:\n  anno-wgs annotate --gtf <gencode.gtf.gz> --fasta <ref.fa> -i <ein.vcf[.gz]|ein.bcf> -o <aus.vcf[.gz]|aus.bcf|-> [--paket <ordner>] [--gnomad <gnomad.agp>] [--clinvar <clinvar.awt>] [--rsid <rsid.awt>] [--regeln 116|105] [--threads N] [--log <prefix>] [--trace <chr:pos|rsID,...>]\n  anno-wgs diag <prefix>\n  anno-wgs --version\n\nEingabe VCF, VCF.gz oder BCF; Ausgabe nach Endung (.bcf, .vcf.gz, sonst VCF).",
+        "anno-wgs {}\n\nAufruf:\n  anno-wgs annotate --gtf <gencode.gtf.gz> --fasta <ref.fa> -i <ein.vcf[.gz]|ein.bcf> -o <aus.vcf[.gz]|aus.bcf|-> [--paket <ordner>] [--gnomad <gnomad.agp>] [--clinvar <clinvar.awt>] [--rsid <rsid.awt>] [--regeln 116|105] [--threads N] [--log <prefix>] [--trace <chr:pos|rsID,...>]\n  anno-wgs diag <prefix>\n  anno-wgs mcp   (MCP-Server über stdio)\n  anno-wgs --version\n\nEingabe VCF, VCF.gz oder BCF; Ausgabe nach Endung (.bcf, .vcf.gz, sonst VCF).",
         env!("CARGO_PKG_VERSION")
     );
     std::process::exit(2);
@@ -39,6 +39,7 @@ fn main() {
     match a.get(1).map(|s| s.as_str()) {
         Some("--version") | Some("-V") => println!("anno-wgs {} ({})", env!("CARGO_PKG_VERSION"), pr::commit()),
         Some("diag") => pr::diag(&a[2..]),
+        Some("mcp") => anno_wgs::mcp::run(),
         Some("annotate") => {
             let mut o = Optionen {
                 gtf: String::new(),

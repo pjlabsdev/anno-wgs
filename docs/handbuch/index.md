@@ -5,6 +5,7 @@ anno-wgs annotiert Varianten aus VCF/BCF lokal, ohne Netz: Folgen auf Transkript
 ## Befehle
 
 - [annotate](befehle/annotate.md): VCF annotieren
+- [mcp](befehle/mcp.md): MCP-Server für Claude und andere Agenten
 - [anno-wgs-paket](befehle/paket.md): Datenpakete bauen, prüfen, umpacken, zweiteilen
 - [anno-wgs-validate](befehle/validate.md): gegen VEP, ClinVar und Haplotyp-Wahrheit messen
 
