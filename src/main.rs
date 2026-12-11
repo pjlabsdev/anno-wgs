@@ -7,7 +7,7 @@ use anno_wgs::protokoll::{self as pr, J};
 
 fn usage() -> ! {
     eprintln!(
-        "anno-wgs {}\n\nAufruf:\n  anno-wgs annotate --gtf <gencode.gtf.gz> --fasta <ref.fa> -i <ein.vcf[.gz]|ein.bcf> -o <aus.vcf[.gz]|aus.bcf|-> [--paket <ordner>] [--gnomad <gnomad.agp>] [--clinvar <clinvar.awt>] [--rsid <rsid.awt>] [--regeln 116|105] [--threads N] [--log <prefix>] [--trace <chr:pos|rsID,...>]\n  anno-wgs diag <prefix>\n  anno-wgs mcp   (MCP-Server über stdio)\n  anno-wgs --version\n\nEingabe VCF, VCF.gz oder BCF; Ausgabe nach Endung (.bcf, .vcf.gz, sonst VCF).",
+        "anno-wgs {}\n\nAufruf:\n  anno-wgs annotate --gtf <gencode.gtf.gz> --fasta <ref.fa> -i <ein.vcf[.gz]|ein.bcf> -o <aus.vcf[.gz]|aus.bcf|-> [--paket <ordner>] [--gnomad <gnomad.agp>] [--clinvar <clinvar.awt>] [--rsid <rsid.awt>] [--kette <grch37_to_grch38.over.chain.gz>] [--regeln 116|105] [--threads N] [--log <prefix>] [--trace <chr:pos|rsID,...>]\n  anno-wgs diag <prefix>\n  anno-wgs mcp   (MCP-Server über stdio)\n  anno-wgs --version\n\nEingabe VCF, VCF.gz oder BCF; Ausgabe nach Endung (.bcf, .vcf.gz, sonst VCF).",
         env!("CARGO_PKG_VERSION")
     );
     std::process::exit(2);
@@ -51,6 +51,7 @@ fn main() {
                 gnomad: None,
                 clinvar: None,
                 rsid: None,
+                kette: None,
             };
             let mut paket: Option<String> = None;
             let mut log: Option<String> = None;
@@ -73,6 +74,7 @@ fn main() {
                     "--gnomad" => o.gnomad = Some(val),
                     "--clinvar" => o.clinvar = Some(val),
                     "--rsid" => o.rsid = Some(val),
+                    "--kette" | "--chain" => o.kette = Some(val),
                     "--paket" | "--pack" => paket = Some(val),
                     "--threads" => o.threads = val.parse().ok().filter(|&n| n > 0).unwrap_or_else(|| falsch(&format!("--threads {val}: eine Zahl ab 1"))),
                     "--log" => log = Some(val),
@@ -95,19 +97,35 @@ fn main() {
                     .filter(|p| p.ends_with(".gtf.gz"))
                     .collect();
                 gtf.sort();
+                // Transkripte zum Build der Referenz: GRCh37-Dateien (GENCODE v19 oder
+                // Name mit grch37) nur für GRCh37, die übrigen nur für GRCh38.
+                let b37 = !o.fasta.is_empty()
+                    && anno_wgs::fasta::Fasta::open(std::path::Path::new(&o.fasta))
+                        .ok()
+                        .and_then(|fa| anno_wgs::build::erkenne(fa.contigs()).ok().flatten())
+                        == Some(anno_wgs::build::Build::GRCh37)
+                    && anno_wgs::build::schalter();
+                let ist37 = |p: &str| {
+                    let n = std::path::Path::new(p).file_name().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+                    n.contains("gencode.v19.") || n.contains("grch37")
+                };
+                gtf.retain(|p| ist37(p) == b37);
                 if o.gtf.is_empty() {
                     let n = gtf.len();
-                    o.gtf = gtf.pop().unwrap_or_else(|| abbruch("AW-E013", &format!("keine Transkriptdatei *.gtf.gz in {}", d.display())));
-                    paket_wahl.push(("transcripts".into(), if n > 1 { format!("{n} *.gtf.gz im Ordner, die nach Namen letzte gewählt") } else { "einzige *.gtf.gz im Ordner".into() }));
+                    let bn = if b37 { "GRCh37" } else { "GRCh38" };
+                    o.gtf = gtf.pop().unwrap_or_else(|| abbruch("AW-E013", &format!("keine Transkriptdatei *.gtf.gz für {bn} in {}", d.display())));
+                    paket_wahl.push(("transcripts".into(), if n > 1 { format!("{n} *.gtf.gz für {bn} im Ordner, die nach Namen letzte gewählt") } else { format!("einzige *.gtf.gz für {bn} im Ordner") }));
                 } else {
                     paket_wahl.push(("transcripts".into(), "mit --gtf angegeben".into()));
                 }
-                for (f, ziel) in [("gnomad.agp", &mut o.gnomad), ("clinvar.awt", &mut o.clinvar), ("rsid.awt", &mut o.rsid)] {
+                for (f, ziel) in [("gnomad.agp", &mut o.gnomad), ("clinvar.awt", &mut o.clinvar), ("rsid.awt", &mut o.rsid), ("grch37_to_grch38.over.chain.gz", &mut o.kette)] {
                     if ziel.is_some() {
                         paket_wahl.push((f.into(), "einzeln angegeben".into()));
                     } else if d.join(f).is_file() {
                         *ziel = Some(d.join(f).to_string_lossy().into_owned());
                         paket_wahl.push((f.into(), "im Paketordner gefunden".into()));
+                    } else if f.ends_with(".chain.gz") {
+                        paket_wahl.push((f.into(), "nicht im Paketordner (nur für GRCh37 mit gnomAD, ClinVar oder rsIDs nötig)".into()));
                     } else {
                         paket_wahl.push((f.into(), "nicht im Paketordner, Spalten entfallen".into()));
                     }
@@ -117,6 +135,9 @@ fn main() {
                 falsch("--gtf (oder --paket), --fasta und -i sind nötig");
             }
             let mut eingaben: Vec<(&str, String)> = vec![("input", o.input.clone()), ("transcripts", o.gtf.clone()), ("reference", o.fasta.clone())];
+            if let Some(k) = &o.kette {
+                eingaben.push(("chain", k.clone()));
+            }
             for (r, p) in [("gnomad", &o.gnomad), ("clinvar", &o.clinvar), ("rsid", &o.rsid)] {
                 if let Some(p) = p {
                     eingaben.push((r, p.clone()));

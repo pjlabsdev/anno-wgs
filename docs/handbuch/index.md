@@ -23,6 +23,7 @@ anno-wgs annotiert Varianten aus VCF/BCF lokal, ohne Netz: Folgen auf Transkript
 - [Haplotyp-Folgen (HCSQ)](verfahren/hcsq.md)
 - [Zweiteilung häufig/selten](verfahren/zweiteilung.md)
 - [Tempo: Pipeline und Messung](verfahren/tempo.md)
+- [GRCh37: Erkennung und Übertragung nach GRCh38](verfahren/grch37.md)
 
 ## Fehler
 

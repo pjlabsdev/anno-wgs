@@ -23,6 +23,9 @@ Eingabe oder Paket beschädigt: ungültiges VCF/BCF, falsches Paketformat oder a
 ## AW-E015
 Lesen oder Schreiben fehlgeschlagen: Datenträger getrennt, Netzlaufwerk weg oder Platte voll. Auf eine lokale Platte mit freiem Platz kopieren und neu starten.
 
+## AW-E016
+Genome-Build nicht unterstützt: VCF oder FASTA liegen weder auf GRCh38 noch auf GRCh37 (erkannt an den Längen der Hauptchromosomen), mischen Contigs zweier Builds, oder VCF und Referenz gehören zu verschiedenen Builds. VCF und Referenz desselben Builds angeben; andere Builds zuerst umrechnen. `ANNO_BUILD_PRUEFEN=0` schaltet die Prüfung ab (dann gilt GRCh38).
+
 ## AW-E020
 Ergebnis oder Protokoll lässt sich nicht schreiben: Ausgabeordner fehlt oder ist schreibgeschützt.
 

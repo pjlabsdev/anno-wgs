@@ -17,6 +17,8 @@ anno-wgs annotate --gtf gencode.v39.annotation.gtf.gz --fasta GRCh38.fa \
   -i ein.vcf.gz -o aus.vcf.gz [--gnomad gnomad.agp] [--regeln 116|105] [--threads N]
 ```
 
+GRCh38 und GRCh37 (b37, hs37d5, hg19) werden an den Chromosomenlängen erkannt. Auf GRCh37 laufen Folgen und HGVS mit GENCODE v19; gnomAD, ClinVar und rsIDs kommen aus denselben GRCh38-Paketen über die Kette GRCh37→GRCh38 (`--kette` oder im Paketordner), siehe [GRCh37](docs/handbuch/verfahren/grch37.md).
+
 Datenpaket gnomAD (exakt, gnomAD joint v4.1, Format in `src/paket.rs`):
 
 ```sh

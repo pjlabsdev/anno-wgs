@@ -10,7 +10,7 @@
 
 use anno_wgs::csq::{Ctx, Regeln, Var};
 use anno_wgs::fasta::Fasta;
-use anno_wgs::hgvs::{grch38_accession, hgvsg};
+use anno_wgs::hgvs::hgvsg;
 use anno_wgs::index::Index;
 use anno_wgs::tx::{read_gtf, Tx};
 use flate2::read::MultiGzDecoder;
@@ -90,18 +90,21 @@ fn run_clinvar(a: &[String]) {
     let rules = if a[6] == "105" { Regeln::V105 } else { Regeln::V116 };
     let chrom = a[5].clone();
     let short = chrom.strip_prefix("chr").unwrap_or(&chrom).to_string();
-    let acc = grch38_accession(&chrom).expect("Chromosom ohne RefSeq-Kennung");
     let t0 = std::time::Instant::now();
     let mut fa = Fasta::open(Path::new(&a[3])).expect("FASTA");
     let seq = fa.chrom(&chrom).expect("Chromosom").to_vec();
-    let raws = read_gtf(Path::new(&a[2]), std::slice::from_ref(&chrom)).expect("GTF");
+    // Kennung nach dem Build, erkannt an der Chromosomenlänge (GRCh37: NC_000021.8 usw.)
+    let build = anno_wgs::build::erkenne([(chrom.as_str(), seq.len() as u64)]).ok().flatten().unwrap_or(anno_wgs::build::Build::GRCh38);
+    let acc = anno_wgs::hgvs::accession(build, &chrom).expect("Chromosom ohne RefSeq-Kennung");
+    let namen = [chrom.clone(), format!("chr{short}")];
+    let raws = read_gtf(Path::new(&a[2]), &namen).expect("GTF");
     let idx = Index::new(raws.into_iter().map(|r| r.build(&seq)).collect());
     let mut out: Box<dyn Write> = match a.get(7) {
         Some(p) => Box::new(BufWriter::new(File::create(p).expect("Ausgabe"))),
         None => Box::new(std::io::sink()),
     };
     let rdr = BufReader::with_capacity(1 << 20, MultiGzDecoder::new(File::open(&a[4]).expect("ClinVar")));
-    let (mut n, mut g_eq, mut g_ne, mut g_none) = (0u64, 0u64, 0u64, 0u64);
+    let (mut n, mut g_eq, mut g_ne, mut g_none, mut g_aeq) = (0u64, 0u64, 0u64, 0u64, 0u64);
     let mut mc: BTreeMap<String, (u64, u64)> = BTreeMap::new();
     let mut mc_nogene = 0u64;
     for line in rdr.lines() {
@@ -130,6 +133,14 @@ fn run_clinvar(a: &[String]) {
                     g_none += 1;
                 } else {
                     g_ne += 1;
+                    // andere Schreibweise derselben Variante? Beide in die Referenz einsetzen.
+                    let w = 400 + t[3].len() + alt.len();
+                    let (lo, hi) = ((pos as usize).saturating_sub(w).max(1), (pos as usize + w).min(seq.len()));
+                    if let (Some(x), Some(y)) = (hgvs_einsetzen(&seq, &c, lo, hi), hgvs_einsetzen(&seq, o.as_deref().unwrap_or(""), lo, hi)) {
+                        if x == y {
+                            g_aeq += 1;
+                        }
+                    }
                 }
                 let _ = writeln!(out, "HGVSg\t{}\t{}\t{}\t{}\t{}\t{}", chrom, pos, t[3], alt, c, o.clone().unwrap_or_default());
             }
@@ -178,6 +189,7 @@ fn run_clinvar(a: &[String]) {
     println!("ClinVar {chrom}: {n} Varianten");
     let tot = (g_eq + g_ne + g_none).max(1);
     println!("HGVSg gleich {g_eq}, ungleich {g_ne}, ohne Angabe {g_none} ({:.4} % gleich)", 100.0 * g_eq as f64 / tot as f64);
+    println!("HGVSg ungleich, aber dieselbe Sequenz {g_aeq}");
     println!("MC: Varianten ohne GENCODE-Gen gleichen Namens {mc_nogene}");
     for (k, (y, no)) in mc {
         println!("  {:36} gefunden {:>7}  fehlt {:>5}  ({:.3} %)", k, y, no, 100.0 * y as f64 / (y + no).max(1) as f64);
@@ -795,6 +807,14 @@ fn main() {
         run_vergleich(&a);
         return;
     }
+    if a.len() >= 6 && a[1] == "liftover" {
+        run_liftover(&a);
+        return;
+    }
+    if a.len() >= 6 && a[1] == "builds" {
+        run_builds(&a);
+        return;
+    }
     if a.len() >= 7 && a[1] == "clinvar" {
         run_clinvar(&a);
         return;
@@ -805,12 +825,17 @@ fn main() {
     }
     let vcf = a[1] == "vcf";
     let pos_norm = |x: &str| if vcf { x.to_string() } else { gnomad_pos(x) };
-    let rules = if a[6] == "105" { Regeln::V105 } else { Regeln::V116 };
+    // "85": gnomAD 2.1.1 (GRCh37) lief mit VEP 85; gerechnet wird nach Regeln 105, und
+    // Schreibweisen, die VEP seit 85 geändert hat, werden vor dem Vergleich angeglichen.
+    let rules = if a[6] == "105" || a[6] == "85" { Regeln::V105 } else { Regeln::V116 };
+    let vep85 = a[6] == "85";
     let chrom = a[5].clone();
     let t0 = std::time::Instant::now();
     let mut fa = Fasta::open(Path::new(&a[3])).expect("FASTA");
     let seq = fa.chrom(&chrom).expect("Chromosom").to_vec();
-    let raws = read_gtf(Path::new(&a[2]), std::slice::from_ref(&chrom)).expect("GTF");
+    // GRCh37: b37 heißt "21", GENCODE v19 "chr21"
+    let namen = [chrom.clone(), format!("chr{chrom}")];
+    let raws = read_gtf(Path::new(&a[2]), &namen).expect("GTF");
     let txs: Vec<Tx> = raws.into_iter().map(|r| r.build(&seq)).collect();
     eprintln!("{} Transkripte geladen in {:.1} s", txs.len(), t0.elapsed().as_secs_f64());
     let idx = Index::new(txs);
@@ -834,9 +859,16 @@ fn main() {
     let mut varianten = 0u64;
     let mut andere_chrom = 0u64;
     let mut art: BTreeMap<String, u64> = BTreeMap::new();
+    // Feldnummern aus dem Kopf: gnomAD 2.1.1 hat vor ALLELE_NUM noch Existing_variation
+    let (mut f_allele_num, mut f_dist) = (F_ALLELE_NUM, F_DIST);
     for line in rdr.lines() {
         let line = line.expect("Lesen");
         if line.starts_with('#') {
+            if let Some(fmt) = line.strip_prefix("##INFO=<ID=").filter(|x| x.starts_with("CSQ,") || x.starts_with("vep,")).and_then(|x| x.split_once("Format: ")).map(|x| x.1) {
+                let n: Vec<&str> = fmt.trim_end_matches(['"', '>']).split('|').collect();
+                f_allele_num = n.iter().position(|x| *x == "ALLELE_NUM").unwrap_or(F_ALLELE_NUM);
+                f_dist = n.iter().position(|x| *x == "DISTANCE").unwrap_or(F_DIST);
+            }
             continue;
         }
         let t0: Vec<&str> = line.split('\t').collect();
@@ -851,13 +883,14 @@ fn main() {
             if t0.len() < 8 {
                 continue;
             }
-            let csq = t0[7].split(';').find_map(|x| x.strip_prefix("CSQ=")).unwrap_or("");
+            // gnomAD 4.1 schreibt CSQ=, gnomAD 2.1.1 (GRCh37) vep=
+            let csq = t0[7].split(';').find_map(|x| x.strip_prefix("CSQ=").or_else(|| x.strip_prefix("vep="))).unwrap_or("");
             let alts: Vec<&str> = t0[4].split(',').collect();
             for (i, alt) in alts.iter().enumerate() {
                 let e: Vec<&str> = csq
                     .split(',')
                     .filter(|x| {
-                        let n = x.split('|').nth(F_ALLELE_NUM).and_then(|y| y.parse::<usize>().ok());
+                        let n = x.split('|').nth(f_allele_num).and_then(|y| y.parse::<usize>().ok());
                         n.map(|n| n == i + 1).unwrap_or(alts.len() == 1)
                     })
                     .collect();
@@ -931,10 +964,14 @@ fn main() {
                 f[F_PROT].to_string(),
                 f[F_AA].to_string(),
                 f[F_CODONS].to_string(),
-                f[F_DIST].to_string(),
+                f[f_dist].to_string(),
                 vcf_unescape(f[F_HGVSC]),
                 vcf_unescape(f[F_HGVSP]),
             ];
+            let mut vep = vep;
+            if vep85 {
+                angleichen85(&mut wir, &mut vep);
+            }
             for k in 0..11 {
                 if wir[k] == vep[k] {
                     gleich[k] += 1;
@@ -983,4 +1020,279 @@ fn main() {
         );
     }
     eprintln!("Laufzeit {:.1} s", t0.elapsed().as_secs_f64());
+}
+
+/// Liftover GRCh37 → GRCh38 gegen ClinVar: ClinVar führt jede Variante mit
+/// derselben VariationID in beiden Builds (eigene Abbildung von NCBI, nicht über
+/// die Kette). Für jede Variante der GRCh37-VCF, deren ID auch in der GRCh38-VCF
+/// steht (je ein ALT), wird der Schlüssel aus `liftover::Kette::variante` mit
+/// dem GRCh38-Eintrag verglichen.
+/// Schreibweisen von VEP 85 und VEP 105 angleichen (Feldreihenfolge wie FELDER):
+/// - Folgen, die es in VEP 85 noch nicht gab, fallen bei uns weg
+///   (splice_polypyrimidine_tract_variant; splice_donor_region_variant und
+///   splice_donor_5th_base_variant hießen damals splice_region_variant);
+/// - VEP 85 schreibt zu non_coding_transcript_exon_variant noch non_coding_transcript_variant;
+/// - HGVSc del/dup mit den Basen dahinter (c.5delA), VEP 105 ohne (c.5del);
+/// - stille Varianten: VEP 85 HGVSp "c.16A>C(p.=)", VEP 105 "p.Arg6=".
+fn angleichen85(wir: &mut [String; 11], vep: &mut [String; 11]) {
+    let mut w: Vec<&str> = wir[0].split('&').filter(|x| !x.is_empty()).collect();
+    let neu_region = w.iter().any(|x| *x == "splice_donor_region_variant" || *x == "splice_donor_5th_base_variant");
+    w.retain(|x| !matches!(*x, "splice_polypyrimidine_tract_variant" | "splice_donor_region_variant" | "splice_donor_5th_base_variant"));
+    if neu_region && !w.iter().any(|x| matches!(*x, "splice_region_variant" | "splice_donor_variant" | "splice_acceptor_variant")) {
+        w.push("splice_region_variant");
+    }
+    w.sort();
+    wir[0] = w.join("&");
+    let mut v: Vec<&str> = vep[0].split('&').collect();
+    if v.contains(&"non_coding_transcript_exon_variant") {
+        v.retain(|x| *x != "non_coding_transcript_variant");
+    }
+    vep[0] = v.join("&");
+    let h = vep[9].clone();
+    for op in ["del", "dup"] {
+        if let Some(i) = h.rfind(op) {
+            let rest = &h[i + 3..];
+            if !rest.is_empty() && rest.bytes().all(|c| b"ACGTN".contains(&c)) {
+                vep[9] = h[..i + 3].to_string();
+                break;
+            }
+        }
+    }
+    if vep[10].ends_with("(p.=)") && wir[10].ends_with('=') {
+        vep[10] = wir[10].clone();
+    }
+}
+
+/// Aufruf: liftover <kette.chain.gz> <grch37.fasta> <clinvar_grch37.vcf.gz> <clinvar_grch38.vcf.gz> [abweichungen.tsv]
+fn run_liftover(a: &[String]) {
+    use anno_wgs::liftover::{Kette, Lift};
+    let kette = Kette::lesen(&a[2]).expect("Kettendatei");
+    let mut fa = Fasta::open(Path::new(&a[3])).expect("FASTA GRCh37");
+    let lesen = |p: &str| BufReader::new(MultiGzDecoder::new(File::open(p).expect("VCF")));
+    let mut g38: HashMap<String, (String, u32, Vec<u8>, Vec<u8>)> = HashMap::new();
+    for l in lesen(&a[5]).lines() {
+        let l = l.unwrap();
+        if l.starts_with('#') {
+            continue;
+        }
+        let t: Vec<&str> = l.splitn(6, '\t').collect();
+        if t[4] == "." || t[4].contains(',') {
+            continue;
+        }
+        let (p, r, x) = anno_wgs::paket::minimal(t[1].parse().unwrap(), t[3].as_bytes(), t[4].as_bytes());
+        let c = if t[0] == "MT" { "chrM".to_string() } else { format!("chr{}", t[0]) };
+        g38.insert(t[2].to_string(), (c, p, r, x));
+    }
+    eprintln!("GRCh38: {} Varianten", g38.len());
+    let mut out = a.get(6).map(|p| BufWriter::new(File::create(p).unwrap()));
+    let (mut gleich, mut anders, mut fehlt, mut grenze, mut alt, mut ohne) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    let mut cur = String::new();
+    let mut seq: Vec<u8> = Vec::new();
+    for l in lesen(&a[4]).lines() {
+        let l = l.unwrap();
+        if l.starts_with('#') {
+            continue;
+        }
+        let t: Vec<&str> = l.splitn(6, '\t').collect();
+        if t[4] == "." || t[4].contains(',') || !t[3].bytes().chain(t[4].bytes()).all(|b| b"ACGTN".contains(&b)) {
+            continue;
+        }
+        let Some(soll) = g38.get(t[2]) else {
+            ohne += 1;
+            continue;
+        };
+        if t[0] != cur {
+            cur = t[0].to_string();
+            seq = if fa.has(&cur) { fa.chrom(&cur).unwrap().to_ascii_uppercase() } else { Vec::new() };
+        }
+        match kette.variante(t[0], t[1].parse().unwrap(), t[3].as_bytes(), t[4].as_bytes(), &seq) {
+            Lift::Ja(c, p, r, x) => {
+                if (&c, p, &r, &x) == (&soll.0, soll.1, &soll.2, &soll.3) {
+                    gleich += 1;
+                } else {
+                    anders += 1;
+                    if let Some(o) = out.as_mut() {
+                        writeln!(o, "{}\t{}:{} {}>{}\tanno-wgs {}:{} {}>{}\tClinVar {}:{} {}>{}", t[2], t[0], t[1], t[3], t[4], c, p, String::from_utf8_lossy(&r), String::from_utf8_lossy(&x), soll.0, soll.1, String::from_utf8_lossy(&soll.2), String::from_utf8_lossy(&soll.3)).unwrap();
+                    }
+                }
+            }
+            Lift::Fehlt => fehlt += 1,
+            Lift::Grenze => grenze += 1,
+            Lift::Alt => alt += 1,
+        }
+    }
+    let n = gleich + anders + fehlt + grenze + alt;
+    println!("liftover\tgleich\t{gleich}\tanders\t{anders}\tohne_kette\t{fehlt}\tblockgrenze\t{grenze}\tnur_alt\t{alt}\tgesamt\t{n}\tid_nur_grch37\t{ohne}");
+}
+
+/// Werte eines Allels aus den Paketen (gnomAD_*, ClinVar_*, dbSNP) als Text, Felder sortiert.
+fn paketwerte(info: &str, i: usize) -> String {
+    let mut v: Vec<String> = info
+        .split(';')
+        .filter(|x| x.starts_with("gnomAD_") || x.starts_with("ClinVar_") || x.starts_with("dbSNP="))
+        .filter_map(|x| {
+            let (k, w) = x.split_once('=')?;
+            let w = w.split(',').nth(i)?;
+            (w != ".").then(|| format!("{k}={w}"))
+        })
+        .collect();
+    v.sort();
+    v.join(";")
+}
+
+/// Aufruf: builds <kette.chain.gz> <grch37.fasta> <anno37.vcf.gz> <anno38.vcf.gz> [abw.tsv]
+/// Dieselbe Probe auf GRCh37 und GRCh38 annotiert: jedes GRCh37-Allel wird übertragen und,
+/// wenn die GRCh38-Datei dasselbe Allel hat, die gnomAD-, ClinVar- und rsID-Werte verglichen.
+fn run_builds(a: &[String]) {
+    use anno_wgs::liftover::{Kette, Lift};
+    let kette = Kette::lesen(&a[2]).expect("Kettendatei");
+    let mut fa = Fasta::open(Path::new(&a[3])).expect("FASTA GRCh37");
+    let lesen = |p: &str| BufReader::with_capacity(1 << 20, MultiGzDecoder::new(File::open(p).expect("VCF")));
+    let mut g38: HashMap<(String, u32, Vec<u8>, Vec<u8>), String> = HashMap::new();
+    for l in lesen(&a[5]).lines() {
+        let l = l.unwrap();
+        if l.starts_with('#') {
+            continue;
+        }
+        let t: Vec<&str> = l.splitn(9, '\t').collect();
+        for (i, alt) in t[4].split(',').enumerate() {
+            let (p, r, x) = anno_wgs::paket::minimal(t[1].parse().unwrap(), t[3].as_bytes(), alt.as_bytes());
+            g38.insert((t[0].to_string(), p, r, x), paketwerte(t[7], i));
+        }
+    }
+    eprintln!("GRCh38: {} Allele", g38.len());
+    let mut out = a.get(6).map(|p| BufWriter::new(File::create(p).unwrap()));
+    let (mut gleich, mut anders, mut nur37, mut nicht, mut beide_leer) = (0u64, 0u64, 0u64, 0u64, 0u64);
+    let mut feld_anders: BTreeMap<String, u64> = BTreeMap::new();
+    let mut cur = String::new();
+    let mut seq: Vec<u8> = Vec::new();
+    for l in lesen(&a[4]).lines() {
+        let l = l.unwrap();
+        if l.starts_with('#') {
+            continue;
+        }
+        let t: Vec<&str> = l.splitn(9, '\t').collect();
+        if t[0] != cur {
+            cur = t[0].to_string();
+            seq = if fa.has(&cur) { fa.chrom(&cur).unwrap().to_vec() } else { Vec::new() };
+        }
+        for (i, alt) in t[4].split(',').enumerate() {
+            let w37 = paketwerte(t[7], i);
+            let Lift::Ja(c, p, r, x) = kette.variante(t[0], t[1].parse().unwrap(), t[3].as_bytes(), alt.as_bytes(), &seq) else {
+                nicht += 1;
+                continue;
+            };
+            let Some(w38) = g38.get(&(c.clone(), p, r, x)) else {
+                nur37 += 1;
+                continue;
+            };
+            if w37 == *w38 {
+                gleich += 1;
+                if w37.is_empty() {
+                    beide_leer += 1;
+                }
+            } else {
+                anders += 1;
+                let m37: HashMap<&str, &str> = w37.split(';').filter_map(|x| x.split_once('=')).collect();
+                let m38: HashMap<&str, &str> = w38.split(';').filter_map(|x| x.split_once('=')).collect();
+                let mut ks: Vec<&str> = m37.keys().chain(m38.keys()).copied().collect();
+                ks.sort();
+                ks.dedup();
+                for k in ks {
+                    if m37.get(k) != m38.get(k) {
+                        *feld_anders.entry(k.to_string()).or_default() += 1;
+                    }
+                }
+                if let Some(o) = out.as_mut() {
+                    let _ = writeln!(o, "{}\t{}\t{}\t{}\t{}:{}\t{}\t{}", t[0], t[1], t[3], alt, c, p, w37, w38);
+                }
+            }
+        }
+    }
+    println!("builds\tgleich\t{gleich}\tdavon_ohne_werte\t{beide_leer}\tanders\t{anders}\tnur_grch37\t{nur37}\tnicht_uebertragen\t{nicht}");
+    for (k, n) in feld_anders {
+        println!("  anders {k}: {n}");
+    }
+}
+
+/// Genomisches HGVS (g. oder m.) in die Referenz einsetzen und den Bereich [lo, hi]
+/// (1-basiert) als Sequenz zurückgeben. Versteht >, del, dup, ins, delins, inv und
+/// Wiederholungen `X[n]`, auch die alten Schreibweisen mit Basen oder Längen hinter
+/// del/dup (ClinVar 2018). None: nicht lesbar.
+fn hgvs_einsetzen(seq: &[u8], h: &str, lo: usize, hi: usize) -> Option<Vec<u8>> {
+    let x = h.split_once(":g.").or_else(|| h.split_once(":m."))?.1.to_ascii_uppercase();
+    let ziffern = |s: &str| s.bytes().take_while(|b| b.is_ascii_digit()).count();
+    let n1 = ziffern(&x);
+    let a: usize = x[..n1].parse().ok()?;
+    let mut rest = &x[n1..];
+    let mut e = a;
+    if let Some(r) = rest.strip_prefix('_') {
+        let n2 = ziffern(r);
+        e = r[..n2].parse().ok()?;
+        rest = &r[n2..];
+    }
+    let basen = |s: &str| s.bytes().all(|b| b"ACGTN".contains(&b));
+    if a < lo || e > hi || a == 0 || e < a {
+        return None;
+    }
+    let mid = &seq[a - 1..e];
+    let (mut von, mut bis) = (a, e);
+    let neu: Vec<u8> = if let Some((r, x)) = rest.split_once('>') {
+        if !basen(r) || !basen(x) {
+            return None;
+        }
+        x.as_bytes().to_vec()
+    } else if let Some(i) = rest.find("INS").filter(|_| rest.starts_with("DEL")) {
+        let x = &rest[i + 3..];
+        if !basen(x) {
+            return None;
+        }
+        x.as_bytes().to_vec()
+    } else if let Some(r) = rest.strip_prefix("DEL") {
+        if !(basen(r) || r.bytes().all(|b| b.is_ascii_digit())) {
+            return None;
+        }
+        Vec::new()
+    } else if let Some(r) = rest.strip_prefix("DUP") {
+        if !(basen(r) || r.bytes().all(|b| b.is_ascii_digit())) {
+            return None;
+        }
+        [mid, mid].concat()
+    } else if let Some(r) = rest.strip_prefix("INS") {
+        if !basen(r) || r.is_empty() || e != a + 1 {
+            return None;
+        }
+        [&mid[..1], r.as_bytes(), &mid[1..]].concat()
+    } else if let Some(r) = rest.strip_prefix("INV") {
+        if !basen(r) {
+            return None;
+        }
+        mid.iter().rev().map(|b| match b {
+            b'A' => b'T',
+            b'C' => b'G',
+            b'G' => b'C',
+            b'T' => b'A',
+            x => *x,
+        }).collect()
+    } else if let Some((u, n)) = rest.strip_suffix(']').and_then(|r| r.split_once('[')) {
+        // Wiederholung ab a: vorhandene Einheiten zählen und durch n ersetzen
+        let n: usize = n.parse().ok()?;
+        let u = if u.is_empty() { mid.to_vec() } else if basen(u) { u.as_bytes().to_vec() } else { return None };
+        if u.is_empty() {
+            return None;
+        }
+        let mut k = 0;
+        while seq.get(a - 1 + k * u.len()..a - 1 + (k + 1) * u.len()) == Some(&u[..]) {
+            k += 1;
+        }
+        bis = a - 1 + k * u.len();
+        von = a;
+        if bis + 1 > hi {
+            return None;
+        }
+        u.repeat(n)
+    } else {
+        return None;
+    };
+    Some([&seq[lo - 1..von - 1], &neu[..], &seq[bis..hi]].concat())
 }

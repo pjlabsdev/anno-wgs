@@ -18,6 +18,7 @@ pub const CODES: &[Code] = &[
     Code { code: "AW-E013", was: "Datenpaket unvollständig", ursache: "im Paketordner fehlt die Transkriptdatei (*.gtf.gz)", tun: "Paket vollständig entpacken oder --gtf angeben" },
     Code { code: "AW-E014", was: "Eingabe oder Paket beschädigt", ursache: "ungültiges VCF/BCF, falsches Paketformat oder abgeschnittene Datei", tun: "Datei neu laden; ein Paket mit anno-wgs-paket pruefen prüfen" },
     Code { code: "AW-E015", was: "Lesen oder Schreiben fehlgeschlagen", ursache: "Datenträger getrennt, Netzlaufwerk weg oder Platte voll", tun: "Datenträger verbinden oder auf eine lokale Platte mit freiem Platz kopieren und neu starten" },
+    Code { code: "AW-E016", was: "Genome-Build nicht unterstützt", ursache: "VCF oder FASTA liegen weder auf GRCh38 noch auf GRCh37, mischen Contigs zweier Builds oder gehören zu verschiedenen Builds", tun: "VCF und Referenz desselben Builds (GRCh38 oder GRCh37) angeben; andere Builds zuerst umrechnen" },
     Code { code: "AW-E020", was: "Ergebnis lässt sich nicht schreiben", ursache: "Ausgabeordner fehlt oder ist schreibgeschützt", tun: "einen beschreibbaren Ordner mit freiem Platz für -o wählen" },
     Code { code: "AW-E021", was: "Protokoll nicht lesbar", ursache: "anno-wgs diag findet PREFIX.log.jsonl oder PREFIX.log.txt nicht", tun: "das Präfix der Ausgabe eines Laufs angeben (aus.vcf.gz → aus)" },
     Code { code: "AW-E099", was: "interner Fehler", ursache: "ein Zustand, den das Programm nicht erwartet (ein Programmfehler)", tun: "das Diagnosepaket (anno-wgs diag PREFIX) mit einer Beschreibung an den Issue-Tracker schicken" },
@@ -46,6 +47,7 @@ pub fn code_fuer(e: &std::io::Error) -> &'static str {
         K::NotFound => "AW-E010",
         K::InvalidData | K::UnexpectedEof => "AW-E014",
         K::PermissionDenied => "AW-E020",
+        K::Unsupported => "AW-E016",
         _ => "AW-E015",
     }
 }

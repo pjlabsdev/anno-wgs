@@ -5,12 +5,14 @@ Messprogramm gegen unabhängige Wahrheiten und gegen VEP. Die Zahlen in PRs und 
 | Befehl | Zweck |
 |---|---|
 | `vep <gtf> <fasta> <vep.txt.gz> <chrom> <105\|116> [unterschiede.tsv]` | CSQ gegen eine VEP-Ausgabe vergleichen |
-| `vcf <gtf> <fasta> <datei.vcf.gz> <chrom> <105\|116> [unterschiede.tsv]` | CSQ gegen VEP-Felder in einer VCF (z. B. gnomAD) vergleichen |
+| `vcf <gtf> <fasta> <datei.vcf.gz> <chrom> <105\|116\|85> [unterschiede.tsv]` | CSQ gegen VEP-Felder in einer VCF (z. B. gnomAD) vergleichen; `85` für gnomAD v2.1.1 auf GRCh37 (Regeln 105, Schreibweisen von VEP 85 angeglichen) |
 | `clinvar ...` | HGVSg gegen ClinVar |
 | `hgvsg-vep ...` | HGVSg von VEP gegen ClinVar |
 | `namen ...` | HGVSc/HGVSp gegen ClinVar-Namen auf dem MANE-Transkript |
 | `haplotyp <proben.vcf.gz> <gtf> <fasta> <anno-wgs.vcf.gz> [vep.vcf] [faelle.tsv]` | [HCSQ](../verfahren/hcsq.md) gegen phasierte Haplotypen |
 | `cds-filtern <ein.vcf.gz\|ein.bcf> <gtf> <aus.vcf>` | Mehrproben-Datei auf MANE-CDS-Positionen kürzen |
 | `vergleich ...` | zwei annotierte Dateien vergleichen |
+| `builds <kette> <grch37.fasta> <anno37.vcf.gz> <anno38.vcf.gz> [abw.tsv]` | dieselbe Probe auf GRCh37 und GRCh38 annotiert: gnomAD-, ClinVar- und rsID-Werte je übertragenem Allel vergleichen |
+| `liftover <kette> <grch37.fasta> <clinvar37.vcf.gz> <clinvar38.vcf.gz> [abw.tsv]` | Übertragung GRCh37→GRCh38 gegen ClinVar derselben VariationID ([GRCh37](../verfahren/grch37.md)) |
 
 Die genauen Argumente nennt der jeweilige Befehl, wenn sie fehlen.

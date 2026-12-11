@@ -3,7 +3,7 @@
 ```sh
 anno-wgs annotate --fasta <ref.fa> -i <ein.vcf[.gz]|ein.bcf> -o <aus.vcf[.gz]|aus.bcf|-> \
   [--paket <ordner>] [--gtf <gencode.gtf.gz>] [--gnomad <gnomad.agp>] \
-  [--clinvar <clinvar.awt>] [--rsid <rsid.awt>] [--regeln 116|105] [--threads N] \
+  [--clinvar <clinvar.awt>] [--rsid <rsid.awt>] [--kette <chain.gz>] [--regeln 116|105] [--threads N] \
   [--log <prefix>] [--trace <chr:pos|rsID,...>]
 anno-wgs diag <prefix>
 anno-wgs --version
@@ -11,13 +11,14 @@ anno-wgs --version
 
 | Option | Bedeutung |
 |---|---|
-| `--fasta` | Referenz GRCh38 (FASTA mit `.fai`), Pflicht |
+| `--fasta` | Referenz GRCh38 oder GRCh37 (FASTA mit `.fai`), Pflicht; das Build wird erkannt ([GRCh37](../verfahren/grch37.md)) |
 | `-i`, `--input` | Eingabe VCF, VCF.gz oder BCF, Pflicht |
 | `-o`, `--output` | Ausgabe nach Endung: `.bcf`, `.vcf.gz` (BGZF), sonst VCF; `-` = Standardausgabe |
 | `--paket` | [Datenpaket-Ordner](../formate/paketordner.md): Transkripte, gnomAD, ClinVar, rsIDs, soweit nicht einzeln angegeben |
 | `--gtf` | GENCODE-Transkripte (GTF, auch gekürzt aus `anno-wgs-paket transkripte`) |
 | `--gnomad` | [gnomAD-Paket](../formate/agp.md) |
 | `--clinvar`, `--rsid` | [Tabellen](../formate/awt.md) |
+| `--kette` | Kette GRCh37→GRCh38 (UCSC-Chain, gz); nur bei GRCh37 mit gnomAD, ClinVar oder rsIDs nötig |
 | `--regeln` | Folgen wie VEP 116 (Vorgabe) oder VEP 105 |
 | `--threads` | Arbeits-Threads (Vorgabe: alle Kerne) |
 | `--log` | Präfix des [Protokolls](../formate/protokoll.md); Vorgabe: Ausgabe ohne `.vcf.gz`/`.bcf` (`aus.vcf.gz` → `aus.log.jsonl`, `aus.log.txt`); bei `-o -` nur mit `--log` |

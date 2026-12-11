@@ -72,6 +72,7 @@ fn rsid_annotieren() {
         gnomad: None,
         clinvar: None,
         rsid: Some(tab.to_string_lossy().into_owned()),
+        kette: None,
     };
     let z = run(&o).unwrap();
     let text = std::fs::read_to_string(&out).unwrap();

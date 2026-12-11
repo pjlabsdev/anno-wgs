@@ -8,6 +8,7 @@ pub mod fehler;
 pub mod haplo;
 pub mod hgvs;
 pub mod index;
+pub mod liftover;
 pub mod mcp;
 pub mod paket;
 pub mod protokoll;

@@ -352,7 +352,8 @@ pub fn schluss(ok: bool, ausgaben: Vec<String>) {
 /// Jeder Schalter, den das Programm liest, mit seiner Vorgabe. Ein Test prüft,
 /// dass jede Umgebungsvariable aus dem Quelltext hier steht.
 pub const SCHALTER: &[(&str, &str)] = &[
-    ("ANNO_BUILD_PRUEFEN", "1 (Build der VCF und FASTA an den Contig-Längen prüfen)"),
+    ("ANNO_BUILD_PRUEFEN", "1 (Build der VCF und FASTA an den Contig-Längen erkennen und prüfen)"),
+    ("ANNO_LIFT_WIEDERHOLUNG", "1 (GRCh37: Wiederholungsbereich von Indels muss in einem Kettenblock liegen)"),
     ("ANNO_BREIT_EINMAL", "1 (ClinVar-Block einmal entpacken)"),
     ("ANNO_CDNA_ZAHL", "1 (cDNA-Position als Zahl)"),
     ("ANNO_CSQ_DIREKT", "1 (CSQ direkt in einen String)"),

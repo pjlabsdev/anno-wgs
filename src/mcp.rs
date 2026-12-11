@@ -33,6 +33,7 @@ pub const SEITEN: &[(&str, &str)] = &[
     ("verfahren/hcsq", include_str!("../docs/handbuch/verfahren/hcsq.md")),
     ("verfahren/tempo", include_str!("../docs/handbuch/verfahren/tempo.md")),
     ("verfahren/zweiteilung", include_str!("../docs/handbuch/verfahren/zweiteilung.md")),
+    ("verfahren/grch37", include_str!("../docs/handbuch/verfahren/grch37.md")),
 ];
 
 struct Lauf {

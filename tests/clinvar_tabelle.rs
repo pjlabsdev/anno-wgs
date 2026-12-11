@@ -95,6 +95,7 @@ fn clinvar_packen_und_annotieren() {
         gnomad: None,
         clinvar: Some(tab),
         rsid: None,
+        kette: None,
     };
     let z = run(&o).unwrap();
     assert_eq!(z.clinvar_treffer as usize, mit_alt.len() + 2);

@@ -6,7 +6,7 @@
 
 use crate::csq::{rank, Ctx, Regeln, Var};
 use crate::fasta::Fasta;
-use crate::hgvs::{grch38_accession, hgvsg};
+use crate::hgvs::hgvsg;
 use crate::index::Index;
 use crate::tx::{read_gtf, RawTxPub};
 use flate2::read::MultiGzDecoder;
@@ -30,6 +30,8 @@ pub struct Optionen {
     pub clinvar: Option<String>,
     /// rsID-Tabelle (AWGTAB1 aus `anno-wgs-paket dbsnp`), optional.
     pub rsid: Option<String>,
+    /// Kette GRCh37→GRCh38 (UCSC-Chain, gz), nötig für gnomAD/ClinVar/rsID bei GRCh37.
+    pub kette: Option<String>,
 }
 
 #[derive(Default, Debug)]
@@ -50,13 +52,16 @@ pub struct Zaehler {
     pub zeilen_aus: u64,
     /// Zeilen auf Chromosomen ohne Referenzsequenz (ohne CSQ weitergegeben).
     pub ohne_referenz: u64,
+    /// GRCh37: Allele nach GRCh38 übertragen / ohne Kette / über Blockgrenze oder
+    /// Wiederholung mit Lücke / nur auf ALT-Contigs (dann ohne gnomAD, ClinVar, rsID).
+    pub lift: [u64; 4],
 }
 
 impl Zaehler {
     /// Zählungen für das Protokoll (genome.log.v1).
     pub fn json(&self) -> crate::protokoll::J {
         use crate::protokoll::J;
-        J::o(vec![
+        let mut v = vec![
             ("lines_in", J::U(self.zeilen)),
             ("lines_out", J::U(self.zeilen_aus)),
             ("lines_without_reference", J::U(self.ohne_referenz)),
@@ -67,7 +72,15 @@ impl Zaehler {
             ("gnomad_hits", J::U(self.gnomad_treffer)),
             ("clinvar_hits", J::U(self.clinvar_treffer)),
             ("rsid_hits", J::U(self.rsid_treffer)),
-        ])
+        ];
+        if self.lift.iter().any(|&x| x > 0) {
+            // nur bei GRCh37: das Protokoll von GRCh38-Läufen bleibt wie bisher
+            v.push(("lifted_to_grch38", J::U(self.lift[0])));
+            v.push(("lift_no_chain", J::U(self.lift[1])));
+            v.push(("lift_block_boundary", J::U(self.lift[2])));
+            v.push(("lift_alt_only", J::U(self.lift[3])));
+        }
+        J::o(v)
     }
 }
 
@@ -107,6 +120,94 @@ struct Chrom {
     name: String,
     seq: Vec<u8>,
     idx: Index,
+    /// RefSeq-Kennung für HGVSg im erkannten Build
+    acc: Option<&'static str>,
+}
+
+/// Was ein Lauf über das Build weiß: GRCh37 annotiert CSQ auf GRCh37 und sucht in den
+/// GRCh38-Paketen über die Kette.
+struct Lauf {
+    build: crate::build::Build,
+    kette: Option<crate::liftover::Kette>,
+}
+
+/// Namen, unter denen ein VCF-Chromosom in FASTA und GTF stehen kann: erst genau, dann mit
+/// oder ohne "chr" und MT/M getauscht (b37 und hs37d5 "1"/"MT", GENCODE "chr1"/"chrM").
+fn namen(c: &str) -> [String; 3] {
+    let k = c.strip_prefix("chr").unwrap_or(c);
+    let k = if k == "M" { "MT" } else { k };
+    let mit = if k == "MT" { "chrM".to_string() } else { format!("chr{k}") };
+    [c.to_string(), mit, k.to_string()]
+}
+
+/// Suchschlüssel eines Allels: Chromosom, Position, REF, ALT (minimal)
+type Schluessel<'c> = (std::borrow::Cow<'c, str>, u32, Vec<u8>, Vec<u8>);
+
+/// Wie die Allele einer Zeile in den GRCh38-Paketen gesucht werden.
+#[derive(Clone, Copy)]
+enum Schl<'a> {
+    /// GRCh38: Chromosom und Position der Zeile
+    Direkt,
+    /// GRCh37: über die Kette, mit der GRCh37-Sequenz des Chromosoms
+    Lift(&'a crate::liftover::Kette, &'a [u8]),
+    /// GRCh37 ohne Referenzsequenz: keine Suche
+    Keine,
+}
+
+impl Schl<'_> {
+    fn neu<'a>(lauf: &'a Lauf, ch: Option<&'a Chrom>) -> Schl<'a> {
+        match (&lauf.kette, ch) {
+            (None, _) => Schl::Direkt,
+            (Some(k), Some(ch)) => Schl::Lift(k, &ch.seq),
+            (Some(_), None) => Schl::Keine,
+        }
+    }
+
+    /// Suchschlüssel (Chromosom, Position, REF, ALT, minimal) eines Allels; zählt die
+    /// Übertragung, wenn `z` gegeben ist.
+    fn schluessel<'c>(self, c: &'c str, pos: u32, r: &[u8], a: &[u8], z: Option<&mut Zaehler>) -> Option<Schluessel<'c>> {
+        use crate::liftover::Lift;
+        match self {
+            Schl::Direkt => {
+                let (p, rr, aa) = crate::paket::minimal(pos, r, a);
+                Some((std::borrow::Cow::Borrowed(c), p, rr, aa))
+            }
+            Schl::Keine => None,
+            Schl::Lift(k, seq) => {
+                let gut = |x: &[u8]| !x.is_empty() && x.iter().all(|b| b"ACGTN".contains(b));
+                if !gut(r) || !gut(a) {
+                    return None;
+                }
+                let l = k.variante(c, pos, r, a, seq);
+                let i = match &l {
+                    Lift::Ja(..) => 0,
+                    Lift::Fehlt => 1,
+                    Lift::Grenze => 2,
+                    Lift::Alt => 3,
+                };
+                if let Some(z) = z {
+                    z.lift[i] += 1;
+                }
+                match l {
+                    Lift::Ja(c38, p, rr, aa) => Some((std::borrow::Cow::Owned(c38), p, rr, aa)),
+                    _ => None,
+                }
+            }
+        }
+    }
+}
+
+/// Chromosom mit Sequenz und Transkripten laden; None, wenn die Referenz es nicht hat.
+fn chrom_laden(fa: &mut Fasta, raw: &HashMap<String, Vec<RawTxPub>>, c: &str, build: crate::build::Build) -> std::io::Result<Option<Chrom>> {
+    let n = namen(c);
+    let Some(f) = n.iter().find(|x| fa.has(x)) else { return Ok(None) };
+    fa.keep_only(f);
+    let seq = fa.chrom(f)?.to_vec();
+    // hg19-chrM (16.571 bp) ist nicht die rCRS, auf der GENCODE v19 und NC_012920.1 liegen
+    let mt_fremd = build == crate::build::Build::GRCh37 && n[2] == "MT" && seq.len() != 16_569;
+    let txs = if mt_fremd { vec![] } else { n.iter().find_map(|x| raw.get(x)).cloned().unwrap_or_default().into_iter().map(|r| r.build(&seq)).collect() };
+    let acc = if mt_fremd { None } else { crate::hgvs::accession(build, c) };
+    Ok(Some(Chrom { name: c.to_string(), seq, idx: Index::new(txs), acc }))
 }
 
 /// CSQ-Einträge für ein Allel.
@@ -150,7 +251,7 @@ fn annotate_allele_direkt(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln
     use std::fmt::Write;
     let allele = if v.a.is_empty() { "-".to_string() } else { String::from_utf8_lossy(&v.a).to_string() };
     let class = v.class();
-    let g = grch38_accession(&ch.name).and_then(|acc| hgvsg(&ch.seq, acc, v)).unwrap_or_default();
+    let g = ch.acc.and_then(|acc| hgvsg(&ch.seq, acc, v)).unwrap_or_default();
     let mut n = 0;
     let mut zahl = String::new();
     for ti in ch.idx.near(v.start, v.end) {
@@ -262,7 +363,7 @@ fn annotate_allele_direkt(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln
 fn annotate_allele(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln, out: &mut Vec<String>) {
     let allele = if v.a.is_empty() { "-".to_string() } else { String::from_utf8_lossy(&v.a).to_string() };
     let class = v.class();
-    let g = grch38_accession(&ch.name).and_then(|acc| hgvsg(&ch.seq, acc, v)).unwrap_or_default();
+    let g = ch.acc.and_then(|acc| hgvsg(&ch.seq, acc, v)).unwrap_or_default();
     let mut any = false;
     for ti in ch.idx.near(v.start, v.end) {
         let tx = &ch.idx.txs[ti];
@@ -676,6 +777,7 @@ fn gnomad_anhaengen(pk: &mut impl crate::paket::Suche, line: String, z: &mut Zae
 /// nacheinander, aber die Zeile (mit langem CSQ) wird nur einmal zerlegt und
 /// neu gebaut (HG002 ganz: 77 s Rechenzeit für das Anhängen).
 fn alle_anhaengen(
+    schl: Schl,
     mut pk: Option<&mut crate::paket::Sicht>,
     mut tb: Option<&mut crate::tabelle::Sicht>,
     mut rs: Option<&mut crate::tabelle::Sicht>,
@@ -700,10 +802,10 @@ fn alle_anhaengen(
     for alt in &alts {
         let a = alt.to_ascii_uppercase();
         let ok = r_ok && !a.is_empty() && a.bytes().all(|c| b"ACGTN".contains(&c));
-        let m = if ok { Some(crate::paket::minimal(pos, r.as_bytes(), a.as_bytes())) } else { None };
+        let m = if ok { schl.schluessel(t[0], pos, r.as_bytes(), a.as_bytes(), Some(z)) } else { None };
         if let Some(pk) = pk.as_deref_mut() {
             let gefunden = match &m {
-                Some((p, rr, aa)) => pk.suche(t[0], *p, rr, aa)?,
+                Some((c, p, rr, aa)) => pk.suche(c, *p, rr, aa)?,
                 None => None,
             };
             match gefunden {
@@ -719,7 +821,7 @@ fn alle_anhaengen(
         }
         if let Some(tb) = tb.as_deref_mut() {
             let zs = match &m {
-                Some((p, rr, aa)) => tb.suche(t[0], *p, rr, aa)?,
+                Some((c, p, rr, aa)) => tb.suche(c, *p, rr, aa)?,
                 None => Vec::new(),
             };
             if zs.is_empty() {
@@ -745,7 +847,7 @@ fn alle_anhaengen(
         }
         if let Some(rs) = rs.as_deref_mut() {
             let zs = match &m {
-                Some((p, rr, aa)) => rs.suche(t[0], *p, rr, aa)?,
+                Some((c, p, rr, aa)) => rs.suche(c, *p, rr, aa)?,
                 None => Vec::new(),
             };
             let mut ids: Vec<String> = Vec::new();
@@ -897,13 +999,43 @@ fn out_fmt(p: &str) -> gc_io::vcf::OutFmt {
     }
 }
 
+/// Build festlegen (Referenz vor VCF, ohne Angabe GRCh38), Kette laden und beides protokollieren.
+fn lauf_bauen(o: &Optionen, b_vcf: Option<crate::build::Build>, b_fa: Option<crate::build::Build>) -> std::io::Result<Lauf> {
+    use crate::build::Build;
+    use crate::protokoll::{self as pr, J};
+    crate::build::gleich(&o.input, b_vcf, &o.fasta, b_fa)?;
+    let build = b_fa.or(b_vcf).unwrap_or(Build::GRCh38);
+    let grund = match (b_fa, b_vcf) {
+        _ if !crate::build::schalter() => "build check off (ANNO_BUILD_PRUEFEN=0), GRCh38 assumed",
+        (Some(_), _) => "lengths of the main chromosomes in the reference",
+        (None, Some(_)) => "contig lengths in the VCF header",
+        (None, None) => "no main chromosome with known length, GRCh38 assumed",
+    };
+    pr::entscheidung("annotate", "build", build.name(), grund, J::o(vec![]));
+    let suche = o.gnomad.is_some() || o.clinvar.is_some() || o.rsid.is_some();
+    let kette = if build == Build::GRCh37 && suche {
+        let Some(k) = &o.kette else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "GRCh37: gnomAD, ClinVar und rsIDs liegen auf GRCh38 und brauchen die Kette grch37_to_grch38.over.chain.gz (im Paketordner oder mit --kette)",
+            ));
+        };
+        let k = crate::liftover::Kette::lesen(k)?;
+        pr::entscheidung("annotate", "liftover", "GRCh37 to GRCh38 for gnomAD/ClinVar/rsID lookups", "annotation packs are GRCh38; CSQ and HGVS stay on GRCh37", J::o(vec![]));
+        Some(k)
+    } else {
+        None
+    };
+    Ok(Lauf { build, kette })
+}
+
 pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
     if !schalter_gcio() {
         return run_text(o);
     }
     use crate::protokoll::{self as pr, J};
     let mut fa = Fasta::open(Path::new(&o.fasta))?;
-    crate::build::pruefe(&o.fasta, fa.contigs())?;
+    let b_fa = crate::build::pruefe(&o.fasta, fa.contigs())?;
     let t = std::time::Instant::now();
     let schritt = pr::beginn("transcripts");
     let mut raw: HashMap<String, Vec<RawTxPub>> = HashMap::new();
@@ -918,10 +1050,11 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
     }
     // VCF, VCF.gz und BCF; Datensätze kommen als VCF-Textzeilen.
     let mut rdr = gc_io::vcf::Reader::open(&o.input, o.threads.clamp(1, 4))?;
-    crate::build::pruefe(
+    let b_vcf = crate::build::pruefe(
         &o.input,
         rdr.header.lines.iter().filter(|l| l.key == "contig").filter_map(|l| Some((l.id()?, l.get("length")?.parse().ok()?))),
     )?;
+    let lauf = lauf_bauen(o, b_vcf, b_fa)?;
     let mut header = rdr.header.clone();
     if schalter_csq_ersetzen() {
         header.lines.retain(|l| !(l.key == "INFO" && l.id() == Some("CSQ")));
@@ -990,8 +1123,11 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
         gc_io::vcf::Writer::new(Box::new(f), header, out_fmt(&o.output), o.threads.clamp(1, 4), stufe)?
     };
     let schritt = pr::beginn("annotate");
+    if lauf.kette.is_some() && !schalter_pipeline() {
+        return Err(std::io::Error::other("GRCh37 mit gnomAD, ClinVar oder rsIDs läuft nur über die Pipeline (ANNO_PIPELINE=0 weglassen)"));
+    }
     if schalter_pipeline() {
-        let z = pipeline(o, rdr, w, fa, raw, haplo, pk.as_ref(), tb.as_ref(), rs.as_ref())?;
+        let z = pipeline(o, &lauf, rdr, w, fa, raw, haplo, pk.as_ref(), tb.as_ref(), rs.as_ref())?;
         schritt.ende(z.json());
         return Ok(z);
     }
@@ -1068,13 +1204,7 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
         let c = line.split('\t').next().unwrap_or("").to_string();
         if cur.as_ref().map(|x| x.name != c).unwrap_or(true) {
             flush(&cur, &mut block, &mut w, &mut z)?;
-            cur = None;
-            if fa.has(&c) {
-                fa.keep_only(&c);
-                let seq = fa.chrom(&c)?.to_vec();
-                let txs = raw.get(&c).cloned().unwrap_or_default().into_iter().map(|r| r.build(&seq)).collect();
-                cur = Some(Chrom { name: c, seq, idx: Index::new(txs) });
-            }
+            cur = chrom_laden(&mut fa, &raw, &c, lauf.build)?;
         }
         // Ein Block endet nicht innerhalb eines Codons (HCSQ braucht beide Partner):
         // geleert wird erst vor einer Zeile, die mehr als 2 Basen hinter der letzten liegt.
@@ -1109,6 +1239,9 @@ impl Zaehler {
         self.hcsq += o.hcsq;
         self.zeilen_aus += o.zeilen_aus;
         self.ohne_referenz += o.ohne_referenz;
+        for k in 0..4 {
+            self.lift[k] += o.lift[k];
+        }
     }
 }
 
@@ -1202,6 +1335,7 @@ fn block_fertig(
     ch: Option<&Chrom>,
     block: &[String],
     o: &Optionen,
+    lauf: &Lauf,
     haplo: bool,
     pk: Option<&crate::paket::Paket>,
     tb: Option<&crate::tabelle::Tabelle>,
@@ -1228,15 +1362,21 @@ fn block_fertig(
     if pk.is_none() && tb.is_none() && rs.is_none() {
         return Ok((zeilen, z));
     }
+    let schl = Schl::neu(lauf, ch);
     let (mut gs, mut cs, mut rss) = {
-        let mut st: Vec<(&str, u32)> = Vec::new();
+        let mut st_: Vec<(std::borrow::Cow<str>, u32)> = Vec::new();
         for l in &zeilen {
             let t: Vec<&str> = l.splitn(6, '\t').collect();
             let (Some(c), Some(Ok(pos)), Some(r), Some(alts)) = (t.first(), t.get(1).map(|p| p.parse::<u32>()), t.get(3), t.get(4)) else { continue };
             for a in alts.split(',') {
-                st.push((c, crate::paket::minimal(pos, r.as_bytes(), a.as_bytes()).0));
+                if let Schl::Direkt = schl {
+                    st_.push((std::borrow::Cow::Borrowed(c), crate::paket::minimal(pos, r.as_bytes(), a.as_bytes()).0));
+                } else if let Some((c38, p, _, _)) = schl.schluessel(c, pos, r.to_ascii_uppercase().as_bytes(), a.to_ascii_uppercase().as_bytes(), None) {
+                    st_.push((c38, p));
+                }
             }
         }
+        let st: Vec<(&str, u32)> = st_.iter().map(|(c, p)| (c.as_ref(), *p)).collect();
         let t = std::time::Instant::now();
         let g = pk.map(|p| p.sicht(&st)).transpose()?;
         zeit(2, t);
@@ -1251,7 +1391,7 @@ fn block_fertig(
     let t = std::time::Instant::now();
     let mut out = Vec::with_capacity(zeilen.len());
     for l in zeilen {
-        out.push(alle_anhaengen(gs.as_mut(), cs.as_mut(), rss.as_mut(), l, &mut z)?);
+        out.push(alle_anhaengen(schl, gs.as_mut(), cs.as_mut(), rss.as_mut(), l, &mut z)?);
     }
     zeit(5, t);
     Ok((out, z))
@@ -1263,6 +1403,7 @@ type Ergebnis = (u64, std::io::Result<(Vec<String>, Zaehler)>);
 #[allow(clippy::too_many_arguments)]
 fn pipeline(
     o: &Optionen,
+    lauf: &Lauf,
     mut rdr: gc_io::vcf::Reader,
     mut w: gc_io::vcf::Writer,
     mut fa: Fasta,
@@ -1284,7 +1425,7 @@ fn pipeline(
             sc.spawn(move || loop {
                 let auftrag = rx_in.lock().unwrap().recv();
                 let Ok((k, ch, block)) = auftrag else { break };
-                if tx_out.send((k, block_fertig(ch.as_deref(), &block, o, haplo, pk, tb, rs))).is_err() {
+                if tx_out.send((k, block_fertig(ch.as_deref(), &block, o, lauf, haplo, pk, tb, rs))).is_err() {
                     break;
                 }
             });
@@ -1330,13 +1471,7 @@ fn pipeline(
             if cur.as_ref().map(|x| x.name != c).unwrap_or(true) {
                 senden(&cur, &mut block);
                 fs.chromosom(&fa, &c);
-                cur = None;
-                if fa.has(&c) {
-                    fa.keep_only(&c);
-                    let seq = fa.chrom(&c)?.to_vec();
-                    let txs = raw.get(&c).cloned().unwrap_or_default().into_iter().map(|r| r.build(&seq)).collect();
-                    cur = Some(Arc::new(Chrom { name: c, seq, idx: Index::new(txs) }));
-                }
+                cur = chrom_laden(&mut fa, &raw, &c, lauf.build)?.map(Arc::new);
             }
             // Blockgrenzen wie ohne Pipeline (HCSQ braucht beide Partner im Block).
             if block.len() >= BLOCK && (!haplo || pos_von(&line) > block.last().map(|l| pos_von(l)).unwrap_or(0) + 2) {
@@ -1366,7 +1501,8 @@ fn run_text(o: &Optionen) -> std::io::Result<Zaehler> {
         return Err(std::io::Error::other("--gnomad, --clinvar und --rsid brauchen die Ein- und Ausgabe über gc-io (ANNO_GCIO=0 ist gesetzt)"));
     }
     let mut fa = Fasta::open(Path::new(&o.fasta))?;
-    crate::build::pruefe(&o.fasta, fa.contigs())?;
+    let b_fa = crate::build::pruefe(&o.fasta, fa.contigs())?;
+    let mut build = b_fa.unwrap_or(crate::build::Build::GRCh38);
     // Alle Transkripte einmal lesen, je Chromosom erst bei Bedarf bauen.
     let mut raw: HashMap<String, Vec<RawTxPub>> = HashMap::new();
     for r in read_gtf(Path::new(&o.gtf), &[])? {
@@ -1410,7 +1546,11 @@ fn run_text(o: &Optionen) -> std::io::Result<Zaehler> {
                 continue;
             }
             if let Some(c) = crate::build::contig_zeile(&line) {
-                crate::build::pruefe(&o.input, [c])?;
+                let b_vcf = crate::build::pruefe(&o.input, [c])?;
+                crate::build::gleich(&o.input, b_vcf, &o.fasta, b_fa)?;
+                if let (None, Some(v)) = (b_fa, b_vcf) {
+                    build = v;
+                }
             }
             writeln!(w, "{line}")?;
             continue;
@@ -1430,13 +1570,7 @@ fn run_text(o: &Optionen) -> std::io::Result<Zaehler> {
         let c = line.split('\t').next().unwrap_or("").to_string();
         if cur.as_ref().map(|x| x.name != c).unwrap_or(true) {
             flush(&cur, &mut block, &mut w, &mut z)?;
-            cur = None;
-            if fa.has(&c) {
-                fa.keep_only(&c);
-                let seq = fa.chrom(&c)?.to_vec();
-                let txs = raw.get(&c).cloned().unwrap_or_default().into_iter().map(|r| r.build(&seq)).collect();
-                cur = Some(Chrom { name: c, seq, idx: Index::new(txs) });
-            }
+            cur = chrom_laden(&mut fa, &raw, &c, build)?;
         }
         block.push(line);
         if block.len() >= BLOCK {

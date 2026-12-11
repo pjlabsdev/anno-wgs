@@ -2,10 +2,39 @@
 
 ## Unreleased
 
-- Build-Prüfung: anno-wgs annotiert nur GRCh38 und bricht jetzt ab, wenn ein
-  Hauptchromosom der VCF (`##contig` mit Länge) oder der FASTA (`.fai`) die
-  GRCh37-Länge (hs37d5, hg19) oder eine andere Länge hat, statt Varianten ohne
-  Warnung an falschen Stellen zu annotieren. Abschaltbar mit `ANNO_BUILD_PRUEFEN=0`.
+- GRCh37 (b37, hs37d5, hg19): das Build wird an den Längen der Hauptchromosomen in
+  der FASTA (`.fai`) und im VCF-Kopf (`##contig`) erkannt. CSQ, HGVSc und HGVSp
+  laufen auf GRCh37 mit GENCODE v19, HGVSg mit den GRCh37-Kennungen
+  (`NC_000021.8` usw.). gnomAD, ClinVar und rsIDs kommen aus denselben
+  GRCh38-Paketen: jedes Allel wird mit der Kette `grch37_to_grch38.over.chain.gz`
+  (im Paketordner oder `--kette`) übertragen, nur innerhalb eines lückenlosen
+  Blocks auf einem Hauptchromosom, bei Indels mit dem ganzen Wiederholungsbereich
+  (`ANNO_LIFT_WIEDERHOLUNG=0` schaltet das ab). Chromosomennamen `1`/`chr1` und
+  `MT`/`chrM` werden angeglichen. Ein anderes Build, gemischte Contigs oder VCF und
+  Referenz auf verschiedenen Builds brechen mit dem neuen Code AW-E016 ab
+  (`ANNO_BUILD_PRUEFEN=0` schaltet die Prüfung ab, dann gilt GRCh38). GRCh38-Ausgabe
+  HG002 byte-gleich (md5 d14a517f).
+  - Übertragung gegen ClinVar (2018-10-28 GRCh37 gegen 2025-05-04 GRCh38, gleiche
+    VariationID): 422.272 von 422.354 gleich, 53 anders (ClinVar hat die Allele neu
+    geschrieben oder verortet, Referenz in beiden Builds gleich), 29 nicht übertragen.
+    Die Wiederholungsprüfung verhindert einen falschen Fall und lässt 13 richtige weg.
+  - HG002 GIAB v4.2.1 auf GRCh37 und GRCh38 annotiert: 4.038.374 Allele in beiden
+    mit gleichen gnomAD-, ClinVar- und rsID-Werten, 0 verschieden; 6.939 nicht
+    übertragen, 36.068 nur in der GRCh37-Wahrheit. HG002 GRCh37 ganz mit Grund- und
+    rsID-Paket 47 s (Cloud, 4 Threads), Lift-Anteil kaum messbar.
+  - CSQ gegen gnomAD v2.1.1 Exome (VEP 85, GENCODE v19), Schreibweisen von VEP 85
+    angeglichen (`anno-wgs-validate vcf … 85`): chr21 Folgen 99,99 %, HGVSp
+    99,99 %, Lage, Exon, Codons 100 %; Prüfsatz chr22 Folgen 99,99 %, HGVSp 99,99 %.
+    HGVSc-Unterschiede liegen fast alle (chr22 27.683 von 28.095) auf Transkripten
+    mit unvollständigem CDS-Anfang, die VEP 85 anders zählte.
+  - HGVSg gegen ClinVar 2018 GRCh37 (CLNHGVS, alle Chromosomen): 385.254 gleich,
+    43.686 anders geschrieben, 2 ohne HGVSg (maskierte Y-PAR-Basen N). Von den anders
+    geschriebenen beschreiben 43.680 nach Einsetzen in die Referenz dieselbe Sequenz
+    (ClinVar 2018 schrieb Basen hinter del/dup und verschob nicht nach 3');
+    `anno-wgs-validate clinvar` zählt das jetzt mit.
+- Validator: `liftover` (Übertragung gegen ClinVar derselben VariationID), `builds`
+  (dieselbe Probe auf beiden Builds), `vcf … 85` (gnomAD v2.1.1), `clinvar` erkennt
+  das Build an der Chromosomenlänge.
 - Grundgerüst: Rust-Crate, CI für macOS, Linux und Windows, Lizenz, Zitierangaben.
 - Folgen je Transkript nach den Regeln von Ensembl VEP 105 (`Regeln::V105`) und
   VEP 116 (`Regeln::V116`, Vorgabe): alle SO-Begriffe für kurze Varianten,
