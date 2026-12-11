@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Build-Prüfung: anno-wgs annotiert nur GRCh38 und bricht jetzt ab, wenn ein
+  Hauptchromosom der VCF (`##contig` mit Länge) oder der FASTA (`.fai`) die
+  GRCh37-Länge (hs37d5, hg19) oder eine andere Länge hat, statt Varianten ohne
+  Warnung an falschen Stellen zu annotieren. Abschaltbar mit `ANNO_BUILD_PRUEFEN=0`.
 - Grundgerüst: Rust-Crate, CI für macOS, Linux und Windows, Lizenz, Zitierangaben.
 - Folgen je Transkript nach den Regeln von Ensembl VEP 105 (`Regeln::V105`) und
   VEP 116 (`Regeln::V116`, Vorgabe): alle SO-Begriffe für kurze Varianten,

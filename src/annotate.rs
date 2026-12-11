@@ -903,6 +903,7 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
     }
     use crate::protokoll::{self as pr, J};
     let mut fa = Fasta::open(Path::new(&o.fasta))?;
+    crate::build::pruefe(&o.fasta, fa.contigs())?;
     let t = std::time::Instant::now();
     let schritt = pr::beginn("transcripts");
     let mut raw: HashMap<String, Vec<RawTxPub>> = HashMap::new();
@@ -917,6 +918,10 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
     }
     // VCF, VCF.gz und BCF; Datensätze kommen als VCF-Textzeilen.
     let mut rdr = gc_io::vcf::Reader::open(&o.input, o.threads.clamp(1, 4))?;
+    crate::build::pruefe(
+        &o.input,
+        rdr.header.lines.iter().filter(|l| l.key == "contig").filter_map(|l| Some((l.id()?, l.get("length")?.parse().ok()?))),
+    )?;
     let mut header = rdr.header.clone();
     if schalter_csq_ersetzen() {
         header.lines.retain(|l| !(l.key == "INFO" && l.id() == Some("CSQ")));
@@ -1361,6 +1366,7 @@ fn run_text(o: &Optionen) -> std::io::Result<Zaehler> {
         return Err(std::io::Error::other("--gnomad, --clinvar und --rsid brauchen die Ein- und Ausgabe über gc-io (ANNO_GCIO=0 ist gesetzt)"));
     }
     let mut fa = Fasta::open(Path::new(&o.fasta))?;
+    crate::build::pruefe(&o.fasta, fa.contigs())?;
     // Alle Transkripte einmal lesen, je Chromosom erst bei Bedarf bauen.
     let mut raw: HashMap<String, Vec<RawTxPub>> = HashMap::new();
     for r in read_gtf(Path::new(&o.gtf), &[])? {
@@ -1402,6 +1408,9 @@ fn run_text(o: &Optionen) -> std::io::Result<Zaehler> {
         if line.starts_with("##") {
             if schalter_csq_ersetzen() && line.starts_with("##INFO=<ID=CSQ,") {
                 continue;
+            }
+            if let Some(c) = crate::build::contig_zeile(&line) {
+                crate::build::pruefe(&o.input, [c])?;
             }
             writeln!(w, "{line}")?;
             continue;

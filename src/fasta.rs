@@ -42,6 +42,11 @@ impl Fasta {
         Ok(Fasta { path: path.to_path_buf(), fai, cache: HashMap::new() })
     }
 
+    /// alle Contigs mit Länge (aus der .fai)
+    pub fn contigs(&self) -> impl Iterator<Item = (&str, u64)> {
+        self.fai.iter().map(|(n, e)| (n.as_str(), e.len))
+    }
+
     pub fn has(&self, chrom: &str) -> bool {
         self.fai.contains_key(chrom)
     }
