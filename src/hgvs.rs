@@ -258,6 +258,12 @@ fn clip(n: &mut Notation, protein: bool, v116: bool) {
     }
 }
 
+/// Schalter ANNO_HGVSC_DIREKT=0: HGVSc wie vorher mit format! bauen.
+fn schalter_hgvsc_direkt() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_HGVSC_DIREKT").map(|v| v != "0").unwrap_or(true))
+}
+
 fn s(v: &[u8]) -> String {
     String::from_utf8_lossy(v).to_string()
 }
@@ -277,6 +283,91 @@ impl<'a> Ctx<'a> {
 
     /// `_get_cDNA_position` für eine Position im Transkriptausschnitt (1-basiert).
     fn cdna_position(&self, p: i64) -> Option<String> {
+        if crate::tx::schalter_exon_ord() {
+            return self.cdna_position_zahl(p);
+        }
+        self.cdna_position_text(p)
+    }
+
+    /// Wie `cdna_position_text`, aber mit Zahlen statt Zwischentext und ohne
+    /// sortierte Exon-Liste, wenn die Exons schon geordnet sind (chr21
+    /// callgrind: 3.300 Befehle je Aufruf, davon der Großteil Text).
+    fn cdna_position_zahl(&self, p: i64) -> Option<String> {
+        let tx = self.tx;
+        let strand = tx.strand;
+        let pos = if strand > 0 { tx.start + p - 1 } else { tx.end - p + 1 };
+        let ex = &tx.exons;
+        let ord = tx.exon_ord();
+        let n = ord.len();
+        let order = |k: usize| ord.get(k);
+        // (Koordinate, Versatz mit Vorzeichen '+' oder '-')
+        let mut cp: Option<(i64, Option<(bool, i64)>)> = None;
+        for k in 0..n {
+            let i = order(k);
+            let (es, ee) = ex[i];
+            if pos > ee {
+                continue;
+            }
+            if pos >= es {
+                cp = Some((tx.exon_cdna[i].0 + if strand > 0 { pos - es } else { ee - pos }, None));
+                break;
+            }
+            let prev = order(if k == 0 { n - 1 } else { k - 1 });
+            let up = (pos - ex[prev].1).abs();
+            let down = (es - pos).abs();
+            cp = Some(if up < down || (up == down && strand >= 0) {
+                if strand >= 0 { (tx.exon_cdna[prev].1, Some((true, up))) } else { (tx.exon_cdna[prev].0, Some((false, up))) }
+            } else if strand >= 0 {
+                (tx.exon_cdna[i].0, Some((false, down)))
+            } else {
+                (tx.exon_cdna[i].1, Some((true, down)))
+            });
+            break;
+        }
+        let (coord, mut off) = cp?;
+        // Der Text-Weg liest nur führende Ziffern: negative Koordinate = None.
+        if coord < 0 {
+            return None;
+        }
+        let mut o = String::with_capacity(16);
+        let mut star = false;
+        let mut plus_weg = false;
+        if let Some(stop) = tx.cdna_coding_end {
+            if coord > stop {
+                o.push('*');
+                crate::csq::zahl_i(&mut o, coord - stop);
+                star = true;
+            } else if coord == stop && off.is_some() {
+                plus_weg = true;
+                o.push('*');
+                star = true;
+            }
+        }
+        if !star {
+            if let Some(st) = tx.cdna_coding_start {
+                let mut c = coord;
+                if c >= st {
+                    c += 1;
+                }
+                crate::csq::zahl_i(&mut o, c - st);
+            } else {
+                crate::csq::zahl_i(&mut o, coord);
+            }
+        }
+        if let Some((plus, x)) = off.take() {
+            if plus {
+                if !plus_weg {
+                    o.push('+');
+                }
+            } else {
+                o.push('-');
+            }
+            crate::csq::zahl_i(&mut o, x);
+        }
+        Some(o)
+    }
+
+    fn cdna_position_text(&self, p: i64) -> Option<String> {
         let tx = self.tx;
         let strand = tx.strand;
         let pos = if strand > 0 { tx.start + p - 1 } else { tx.end - p + 1 };
@@ -417,6 +508,48 @@ impl<'a> Ctx<'a> {
             std::mem::swap(&mut st, &mut en);
         }
         let numbering = if tx.cdna_coding_start.is_some() { "c" } else { "n" };
+        if schalter_hgvsc_direkt() {
+            // Ein String statt vier format!-Aufrufen (chr21 callgrind: format
+            // war 15 % der Befehle im CSQ-Teil); gleiche Ausgabe.
+            let typ = n.typ.as_str();
+            let gut = matches!(typ, ">" | "inv" | "del" | "dup" | "delins" | "ins") || typ.starts_with('[');
+            if !gut {
+                return None;
+            }
+            let mut o = String::with_capacity(tx.id.len() + tx.version.len() + st.len() + en.len() + n.r.len() + n.a.len() + 12);
+            o.push_str(&tx.id);
+            if !tx.version.is_empty() {
+                o.push('.');
+                o.push_str(&tx.version);
+            }
+            o.push(':');
+            o.push_str(numbering);
+            o.push('.');
+            if typ == ">" || (typ == "inv" && n.r.len() == 1) {
+                o.push_str(&st);
+                o.push_str(&String::from_utf8_lossy(&n.r));
+                o.push('>');
+                o.push_str(&String::from_utf8_lossy(&n.a));
+                return Some(o);
+            }
+            o.push_str(&st);
+            if st != en {
+                o.push('_');
+                o.push_str(&en);
+            }
+            match typ {
+                "delins" => {
+                    o.push_str("delins");
+                    o.push_str(&String::from_utf8_lossy(&n.a));
+                }
+                "ins" => {
+                    o.push_str("ins");
+                    o.push_str(&String::from_utf8_lossy(&n.a));
+                }
+                _ => o.push_str(typ),
+            }
+            return Some(o);
+        }
         let coords = if st == en { st.clone() } else { format!("{st}_{en}") };
         let body = match n.typ.as_str() {
             ">" => format!("{}{}>{}", st, s(&n.r), s(&n.a)),
@@ -844,6 +977,43 @@ pub fn grch38_accession(chrom: &str) -> Option<&'static str> {
     })
 }
 
+/// RefSeq-Kennung des Chromosoms für HGVSg im erkannten Build. GRCh37-Versionen wie in
+/// ClinVar (CLNHGVS der GRCh37-VCF); MT ist in beiden Builds die rCRS NC_012920.1.
+pub fn accession(build: crate::build::Build, chrom: &str) -> Option<&'static str> {
+    if build == crate::build::Build::GRCh38 {
+        return grch38_accession(chrom);
+    }
+    let c = chrom.strip_prefix("chr").unwrap_or(chrom);
+    Some(match c {
+        "1" => "NC_000001.10",
+        "2" => "NC_000002.11",
+        "3" => "NC_000003.11",
+        "4" => "NC_000004.11",
+        "5" => "NC_000005.9",
+        "6" => "NC_000006.11",
+        "7" => "NC_000007.13",
+        "8" => "NC_000008.10",
+        "9" => "NC_000009.11",
+        "10" => "NC_000010.10",
+        "11" => "NC_000011.9",
+        "12" => "NC_000012.11",
+        "13" => "NC_000013.10",
+        "14" => "NC_000014.8",
+        "15" => "NC_000015.9",
+        "16" => "NC_000016.9",
+        "17" => "NC_000017.10",
+        "18" => "NC_000018.9",
+        "19" => "NC_000019.9",
+        "20" => "NC_000020.10",
+        "21" => "NC_000021.8",
+        "22" => "NC_000022.10",
+        "X" => "NC_000023.10",
+        "Y" => "NC_000024.9",
+        "M" | "MT" => "NC_012920.1",
+        _ => return None,
+    })
+}
+
 /// Genomisches HGVS nach HGVS-Empfehlung: 3'-Regel auf dem Plusstrang,
 /// Einfügung gleich der vorangehenden Sequenz als `dup`, sonst `ins`,
 /// gleich lange Allele ab zwei Basen als `delins` (Umkehrung als `inv`).
@@ -923,3 +1093,4 @@ pub fn hgvsg(chrom: &[u8], acc: &str, v: &Var) -> Option<String> {
     }
     Some(if v.start == v.end { format!("{acc}:g.{}delins{a_s}", v.start) } else { format!("{acc}:g.{}_{}delins{a_s}", v.start, v.end) })
 }
+
