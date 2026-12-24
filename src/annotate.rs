@@ -4,7 +4,7 @@
 //! Reihenfolge wie die gnomAD-4.1-Annotation), damit die Ausgabe direkt mit
 //! VEP verglichen werden kann.
 
-use crate::csq::{rank, Ctx, Regeln, Var};
+use crate::csq::{rank, Regeln, Var};
 use crate::fasta::Fasta;
 use crate::hgvs::hgvsg;
 use crate::index::Index;
@@ -294,8 +294,7 @@ fn annotate_allele_direkt(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln
     let mut zahl = String::new();
     for ti in ch.idx.near(v.start, v.end) {
         let tx = &ch.idx.txs[ti];
-        let mut c = Ctx::new(tx, v, regeln);
-        let o = c.output(Some(&ch.seq));
+        let o = crate::lage::ausgabe(tx, v, regeln, &ch.seq);
         if o.consequences == ["intergenic_variant"] {
             continue;
         }
@@ -405,8 +404,7 @@ fn annotate_allele(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln, out: 
     let mut any = false;
     for ti in ch.idx.near(v.start, v.end) {
         let tx = &ch.idx.txs[ti];
-        let mut c = Ctx::new(tx, v, regeln);
-        let o = c.output(Some(&ch.seq));
+        let o = crate::lage::ausgabe(tx, v, regeln, &ch.seq);
         if o.consequences == ["intergenic_variant"] {
             continue;
         }
@@ -511,6 +509,12 @@ fn ref_passt(seq: &[u8], pos: i64, r: &[u8]) -> bool {
     seq.get(pos as usize - 1..pos as usize - 1 + r.len()).is_some_and(|s| s.iter().zip(r).all(|(x, y)| x == y || !klar(x) || !klar(y)))
 }
 
+/// Schalter `ANNO_ALLEL_LINKS=0`: Allele kürzen wie VEP `--minimal`, erst links, dann rechts.
+fn schalter_allel_links() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_ALLEL_LINKS").map(|x| x != "0").unwrap_or(true))
+}
+
 /// Eine VCF-Datenzeile annotieren; liefert die Zeile mit CSQ im INFO-Feld.
 fn annotate_line(ch: &Chrom, line: &str, regeln: Regeln, z: &mut Zaehler) -> String {
     let t: Vec<&str> = line.splitn(9, '\t').collect();
@@ -544,7 +548,12 @@ fn annotate_line(ch: &Chrom, line: &str, regeln: Regeln, z: &mut Zaehler) -> Str
         }
         z.allele += 1;
         let mut v = Var::from_vcf(pos, r.as_bytes(), a.as_bytes());
-        v.minimise();
+        if regeln == Regeln::V116 && schalter_allel_links() {
+            v.knapp();
+            crate::lage::links(&mut v, &ch.seq);
+        } else {
+            v.minimise();
+        }
         if direkt {
             ncs += annotate_allele_direkt(ch, &v, i + 1, regeln, &mut cs);
         } else {

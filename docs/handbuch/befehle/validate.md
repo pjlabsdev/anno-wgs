@@ -7,6 +7,9 @@ Measures against independent truths and against VEP. The numbers in pull request
 | `vep <gtf> <fasta> <vep.txt.gz> <chrom> <105\|116> [differences.tsv]` | compare CSQ with a VEP output |
 | `vcf <gtf> <fasta> <file.vcf.gz> <chrom> <105\|116\|85> [differences.tsv]` | compare CSQ with VEP fields in a VCF (e.g. gnomAD); `85` for gnomAD v2.1.1 on GRCh37 (rules 105, spellings of VEP 85 aligned) |
 | `protein <gtf> <fasta> <chrom> <number> [seed] [116\|105] [errors.tsv]` | HGVSc, HGVSp and consequence of simulated variants against the sequence itself, without VEP: put the variant into the transcript, translate, compare ([how](../verfahren/csq.md)) |
+| `hgvs <gtf> <fasta> <chrom> <number> [seed] [116\|105] [errors.tsv]` | every HGVSc, `n.` and HGVSg name in exon, intron and UTR, positions, codons, EXON/INTRON, splice and UTR consequences of simulated variants, read back on the genome, without VEP ([how](../verfahren/csq.md)) |
+| `spiegel <gtf> <fasta> <chrom> <number> [seed] [116\|105] [cases.tsv]` | mirror test: chromosome, transcripts and variants turned to the opposite strand must give the same consequences and names |
+| `wechsel <old.vcf> <new.vcf> [cases.tsv]` | two outputs of `annotate` for the same input: how many variants lose or gain a consequence with IMPACT HIGH, by ClinVar classification |
 | `clinvar ...` | HGVSg against ClinVar |
 | `hgvsg-vep ...` | HGVSg of VEP against ClinVar |
 | `namen ...` | HGVSc/HGVSp against ClinVar names on the MANE transcript |

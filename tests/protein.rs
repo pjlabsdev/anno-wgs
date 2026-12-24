@@ -139,8 +139,8 @@ fn bekannte_faelle() {
         // Mitochondrien: eigene Codontabelle, ATT, ATC und ATA als Start
         (true, 3342, "C", "CA", "ENST00000361390", "frameshift_variant", "p.Ile13AsnfsTer17"), // Ter39
         (true, 4087, "AC", "A", "ENST00000361390", "frameshift_variant", "p.Lys262Ter"), // p.Lys262ArgfsTer?
-        (true, 4472, "T", "C", "ENST00000361453", "synonymous_variant", "p.Met1="), // p.Ile1=
-        (true, 10_061, "A", "C", "ENST00000361227", "synonymous_variant", "p.Met1="), // start_lost
+        (true, 4472, "T", "C", "ENST00000361453", "start_retained_variant", "p.Met1="), // synonymous_variant, p.Ile1=
+        (true, 10_061, "A", "C", "ENST00000361227", "start_retained_variant", "p.Met1="), // start_lost
         (true, 8526, "A", "AATG", "ENST00000361851", "inframe_insertion", "p.Trp55dup"), // p.Trp55_Thr56insTrp
         // MT-ND1 c.3_8del: ATA CCC ATG wird ATG, der Start bleibt
         (true, 3307, "ATACCCA", "A", "ENST00000361390", "inframe_deletion", "p.Pro2_Met3del"),

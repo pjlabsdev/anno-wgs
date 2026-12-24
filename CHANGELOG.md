@@ -26,7 +26,7 @@ development history with every single measurement is in German:
   protein names on all chromosomes 0 are wrong, by the rules of VEP 22,046.
   - HGVSp of indels and MNVs comes from comparing both proteins (`ANNO_HGVSP_PROTEIN=0`: as VEP).
   - Mitochondria use codon table 2 throughout, and ATA, ATC, ATG and ATT are start codons
-    (`ANNO_MT=0`). VEP translates frameshifts there with the nuclear table: 2,777 of 10,167 names
+    (`ANNO_MT=0`); a change between them is `start_retained_variant`. VEP translates frameshifts there with the nuclear table: 2,777 of 10,167 names
     on chrM wrong.
   - `start_lost`, `stop_lost`, `stop_gained` and `stop_retained_variant` of indels and MNVs follow
     the protein (`ANNO_FOLGE=0`): 3,337 wrong consequences at start and stop, now 0.
@@ -34,12 +34,31 @@ development history with every single measurement is in German:
     shift would leave the transcript; now the shift stops at the last base. VEP 116 also cuts
     off variants that reach beyond the transcript, so that a deletion of 17 bases is named as a
     deletion of 1; they now get an HGVSc only if an equivalent position lies fully inside. Around
-    the ends of all coding transcripts 0 of 50,047,023 HGVSc are wrong or missing, 12,737,750 by
-    VEP rules; of the consequences and protein names there 0 of 2,896,408 are wrong, 191,744 by
+    the ends of all coding transcripts 0 of 50,046,257 HGVSc are wrong or missing, 12,737,750 by
+    VEP rules; of the consequences and protein names there 0 of 2,895,578 are wrong, 191,744 by
     VEP rules.
   - If the stop codon ends exactly at the exon end, intron bases behind it are `c.1170+431`, not
     `c.*431`, a position in the 3' UTR (`ANNO_HGVSC_STOPP=0`: as VEP).
-  - HG002, whole genome: 2,255 of 4,048,342 lines change. 549 HGVSc are new, 108 cut-off ones are
+  - Consequences of indels in repeats no longer depend on which end of the repeat the VCF names
+    (`ANNO_SPLEISS_LAGE=0`: as VEP). They follow the most 3' position, as HGVSc does, and a splice
+    site counts as lost only if no equivalent position leaves it intact. Of the ClinVar indels
+    added after the rule was chosen (64,062), 24 benign and 19 pathogenic lose IMPACT HIGH, 76
+    pathogenic and 6 benign gain it. In HG002 56 variants lose it and 39 gain it, among them
+    HSD17B13 rs72613567, now `splice_donor_variant`.
+  - Splice consequences of delins and MNVs follow the bases really changed (`ANNO_SPLEISS=0`:
+    as VEP): 28,482 of 16,346,812 wrong, now 0.
+  - In transcripts whose CDS starts inside a codon all HGVSc positions count the missing bases,
+    not only those of SNVs (`ANNO_HGVSC_PHASE=0`: as VEP): of 24,877,115 names in exons and introns
+    113,167 wrong or missing, now 0.
+  - Each allele of a line with several is trimmed and left-aligned, so that it gets the same
+    result as in a line of its own (`ANNO_ALLEL_LINKS=0`: as VEP `--minimal`).
+  - An insertion at the stop codon that leaves the protein unchanged is `stop_retained_variant`
+    alone, on both strands (`ANNO_STOPP_GLEICH=0`: as VEP).
+  - Two new checks without VEP over all chromosomes: `anno-wgs-validate hgvs` reads every name,
+    position and splice consequence back on the genome, `spiegel` turns everything to the opposite
+    strand ([results](validation/results/lage_unabhaengig/README.md)). With all switches at 0 the
+    output is byte-identical to before; HG002 takes 62 s as before.
+  - HG002, whole genome, before the last five points: 2,255 of 4,048,342 lines change. 549 HGVSc are new, 108 cut-off ones are
     removed and 2,656 corrected. The number after `extTer` is now the position of the new stop,
     as HGVS defines it.
 - Against VEP 116.3 (GTF mode, chr21, 17,867,266 pairs): all fields except FLAGS at least

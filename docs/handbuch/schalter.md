@@ -24,6 +24,11 @@ Every change made for speed has a switch that restores the old way; the output i
 | `ANNO_FOLGE` | consequence of indels and MNVs at start and stop as in VEP, not following the effect on the protein |
 | `ANNO_HGVSC_ENDE` | HGVSc at the transcript end as in VEP: missing if the 3' shift goes beyond it, cut off if the variant does |
 | `ANNO_HGVSC_STOPP` | intron bases after a stop codon at the very end of an exon are named `c.*1` as in VEP, not `c.N+1` |
+| `ANNO_HGVSC_PHASE` | in transcripts whose CDS starts inside a codon, only SNVs count the missing bases in HGVSc, indels and introns do not, as in VEP |
+| `ANNO_SPLEISS` | splice and UTR consequences of delins, MNVs and at CDS borders without UTR as in VEP |
+| `ANNO_ALLEL_LINKS` | alleles are trimmed from the left first, as `--minimal` in VEP, and not left-aligned |
+| `ANNO_SPLEISS_LAGE` | the consequence of an indel in a repeat follows its position in the VCF, as in VEP |
+| `ANNO_STOPP_GLEICH` | consequence of insertions at the stop codon as in VEP, which differs by strand |
 | `ANNO_UNSICHER` | the report ignores the flag `UNSURE` of the variant caller |
 | `ANNO_REF_PRUEFEN` | REF is not compared with the reference; lines with a wrong REF get a CSQ as in VEP |
 | `ANNO_HCSQ_RASTER` | HCSQ joins frameshifts only in the same codon, not those that restore the reading frame further on |

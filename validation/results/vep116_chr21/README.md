@@ -29,3 +29,7 @@ abgeglichen):
   GTF-Modus lässt den Intronteil weg, der VEP-105-Cache und anno-wgs nicht.
   Offen, ob das eine Änderung in VEP 116 oder eine Eigenheit des GTF-Modus ist;
   klärbar erst mit dem VEP-116-Cache (pjs Mac).
+
+Stand vor den eigenen Regeln: Heute weicht die Vorgabe dort ab, wo VEP nachweislich falsch liegt
+([protein_unabhaengig](../protein_unabhaengig/README.md), [lage_unabhaengig](../lage_unabhaengig/README.md)).
+Mit den Schaltern aus dem Handbuch auf 0 gilt die Tabelle weiter.

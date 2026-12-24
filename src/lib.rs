@@ -12,6 +12,7 @@ pub mod hgvs;
 pub mod index;
 pub mod laden;
 pub mod netz;
+pub mod lage;
 pub mod liftover;
 pub mod mcp;
 pub mod mirna;

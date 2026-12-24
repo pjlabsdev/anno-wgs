@@ -222,9 +222,12 @@ fn schalter_folge() -> bool {
 /// Folge an die Wirkung auf das Protein anpassen. VEP entscheidet an Start und Stopp nach
 /// den betroffenen Codons der unverschobenen Lage und liegt bei Indels manchmal daneben:
 /// start_lost bei c.1dup, kein stop_lost bei TAG>ACC, stop_retained trotz Verkürzung.
-pub(crate) fn folge_anpassen(f: &mut Vec<&'static str>, w: Wirkung) {
+pub(crate) fn folge_anpassen(f: &mut Vec<&'static str>, w: Wirkung, neuer_stopp: bool, raster: bool) {
     if !schalter_folge() {
         return;
+    }
+    if schalter_stopp_gleich() {
+        stopp_gleich(f, w, neuer_stopp, raster);
     }
     // VEP findet für manche MNV am Stopp gar keine Folge und nennt sie dann intergenic_variant.
     if f[..] == ["intergenic_variant"] {
@@ -274,6 +277,38 @@ pub(crate) fn folge_anpassen(f: &mut Vec<&'static str>, w: Wirkung) {
         f.push(if w == Wirkung::ProteinGleich { "synonymous_variant" } else { "coding_sequence_variant" });
     }
     f.sort_by_key(|t| crate::csq::rank(t));
+}
+
+/// Schalter `ANNO_STOPP_GLEICH=0`: Folge von Einfügungen am Stoppcodon wie bisher.
+fn schalter_stopp_gleich() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_STOPP_GLEICH").map(|x| x != "0").unwrap_or(true))
+}
+
+/// VEP prüft bei Einfügungen, ob sie das Stoppcodon treffen, je Strang mit anderer Grenze und
+/// nennt deshalb für dieselbe Änderung einmal stop_retained_variant und einmal nicht.
+/// Hier entscheidet das Protein: Ist es gleich, bleibt nur der Stopp erhalten (taa>taGCTAa ist
+/// keine inframe_insertion); ist das Raster verschoben, kann er nicht erhalten sein.
+fn stopp_gleich(f: &mut Vec<&'static str>, w: Wirkung, neuer_stopp: bool, raster: bool) {
+    const LAENGE: &[&str] = &["frameshift_variant", "inframe_insertion", "inframe_deletion", "protein_altering_variant", "coding_sequence_variant"];
+    let hat = |f: &Vec<&'static str>, x: &str| f.contains(&x);
+    let dazu = match w {
+        Wirkung::ProteinGleich if f.iter().any(|x| LAENGE.contains(x)) => "stop_retained_variant",
+        Wirkung::Raster if hat(f, "stop_retained_variant") => {
+            f.retain(|x| *x != "stop_retained_variant");
+            if neuer_stopp && !hat(f, "stop_gained") {
+                f.push("stop_gained");
+            }
+            "frameshift_variant"
+        }
+        Wirkung::StoppWeg if raster && hat(f, "inframe_insertion") => "frameshift_variant",
+        Wirkung::StoppNeu if raster && f[..] == ["stop_gained"] => "frameshift_variant",
+        _ => return,
+    };
+    f.retain(|x| !LAENGE.contains(x));
+    if !hat(f, dazu) {
+        f.push(dazu);
+    }
 }
 
 /// Schalter `ANNO_HGVSP_PROTEIN=0`: HGVSp für Indels aus den Codons wie in VEP.
@@ -420,6 +455,15 @@ impl<'a> Ctx<'a> {
         self.v116() && *S.get_or_init(|| std::env::var("ANNO_HGVSC_STOPP").map(|x| x != "0").unwrap_or(true))
     }
 
+    /// Beginnt das CDS mitten in einem Codon, zählen CDS_position, HGVSp und die HGVSc einer SNV
+    /// die fehlenden Basen mit. VEP lässt sie bei Indels und Introns weg: gleiche Base, zwei Namen.
+    /// Schalter `ANNO_HGVSC_PHASE=0`: wie VEP.
+    fn phase(&self) -> i64 {
+        static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let an = self.v116() && *S.get_or_init(|| std::env::var("ANNO_HGVSC_PHASE").map(|x| x != "0").unwrap_or(true));
+        if an { self.tx.start_phase.max(0) } else { 0 }
+    }
+
     /// Wie `cdna_position_text`, aber mit Zahlen statt Zwischentext und ohne
     /// sortierte Exon-Liste, wenn die Exons schon geordnet sind (chr21
     /// callgrind: 3.300 Befehle je Aufruf, davon der Großteil Text).
@@ -478,7 +522,7 @@ impl<'a> Ctx<'a> {
             if let Some(st) = tx.cdna_coding_start {
                 let mut c = coord;
                 if c >= st {
-                    c += 1;
+                    c += 1 + self.phase();
                 }
                 crate::csq::zahl_i(&mut o, c - st);
             } else {
@@ -549,7 +593,7 @@ impl<'a> Ctx<'a> {
         if let (Some(st), false) = (tx.cdna_coding_start, star) {
             let mut c = coord;
             if c >= st {
-                c += 1;
+                c += 1 + self.phase();
             }
             c -= st;
             coord_s = c.to_string();
@@ -1068,7 +1112,16 @@ impl<'a> Ctx<'a> {
         self.wirkung = Some(Wirkung::StartDa);
         if rp[..rp.len() - usize::from(stopp)].contains(&b'*') {
             // Stopp mitten im Referenzprotein: Weg wie VEP, nur nicht als verlorener Start.
-            return self.start_lost().then_some(None);
+            // Bei einer Einfügung am Ende, die den letzten Stopp stehen lässt, ist es gleich.
+            if self.start_lost() {
+                return Some(None);
+            }
+            if stopp && v.r.is_empty() && schalter_stopp_gleich() && protein(tx, &acds).get(..rp.len()) == Some(&rp[..]) {
+                self.wirkung = Some(Wirkung::ProteinGleich);
+                let i = (ts as usize - 1).min(rp.len() - 1);
+                return Some(Some(format!("{}:p.{}{}=", tx.protein_id, seq3(&rp[i..i + 1]), i + 1)));
+            }
+            return None;
         }
         let diff = v.a.len() as i64 - (ce - cs + 1);
         let raster = diff % 3 != 0;
