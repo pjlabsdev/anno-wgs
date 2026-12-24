@@ -8,7 +8,7 @@
   mindestens ein Indel oder MNV. Ohne überlappende Allele, alle Teile in einem Exon.
 - Einzelangaben: die HGVSp in `CSQ` nach den Regeln von VEP 116, geschrieben von anno-wgs.
   Ensembl VEP selbst lief auf diesen Fällen nicht.
-- Echte Daten: HGDP+1KG wie in `../haplotyp_hgdp1kg`, auf MANE-CDS gekürzt. chr21 und chr22
+- Echte Daten: HGDP+1KG (HGDP und 1000 Genomes) wie in `../haplotyp_hgdp1kg`, auf MANE-CDS gekürzt. chr21 und chr22
   dienten der Entwicklung. chr19 wurde erst nach dem letzten Eingriff in das Verfahren
   geladen und einmal gemessen.
 - Simulation: `validation/skripte/haplotyp_indel_sim.py`, weil die echten Daten keine MNVs

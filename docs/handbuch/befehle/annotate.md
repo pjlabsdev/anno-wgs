@@ -1,36 +1,38 @@
 # anno-wgs annotate
 
 ```sh
-anno-wgs annotate --fasta <ref.fa> -i <ein.vcf[.gz]|ein.bcf> -o <aus.vcf[.gz]|aus.bcf|-> \
-  [--paket <ordner>] [--gtf <gencode.gtf.gz>] [--gnomad <gnomad.agp>] \
-  [--clinvar <clinvar.awt>] [--rsid <rsid.awt>] [--kette <chain.gz>] [--regeln 116|105] [--threads N] \
+anno-wgs annotate --fasta <ref.fa> -i <in.vcf[.gz]|in.bcf> -o <out.vcf[.gz]|out.bcf|-> \
+  [--pack <folder>] [--gtf <gencode.gtf.gz>] [--gnomad <gnomad.agp>] \
+  [--clinvar <clinvar.awt>] [--rsid <rsid.awt>] [--chain <chain.gz>] [--rules 116|105] [--threads N] \
   [--log <prefix>] [--trace <chr:pos|rsID,...>] [--report] [--sample <name>]
-anno-wgs report <aus.vcf.gz> [--sample <name>] [--prefix <prefix>] [--threads N]
+anno-wgs report <out.vcf.gz> [--sample <name>] [--prefix <prefix>] [--threads N]
 anno-wgs diag <prefix>
 anno-wgs --version
 ```
 
-| Option | Bedeutung |
+| Option | Meaning |
 |---|---|
-| `--fasta` | Referenz GRCh38 oder GRCh37 (FASTA mit `.fai`), Pflicht; das Build wird erkannt ([GRCh37](../verfahren/grch37.md)) |
-| `-i`, `--input` | Eingabe VCF, VCF.gz oder BCF, Pflicht |
-| `-o`, `--output` | Ausgabe nach Endung: `.bcf`, `.vcf.gz` (BGZF), sonst VCF; `-` = Standardausgabe |
-| `--paket` | [Datenpaket-Ordner](../formate/paketordner.md): Transkripte, gnomAD, ClinVar, rsIDs, soweit nicht einzeln angegeben |
-| `--gtf` | GENCODE-Transkripte (GTF, auch gekürzt aus `anno-wgs-paket transkripte`) |
-| `--gnomad` | [gnomAD-Paket](../formate/agp.md) |
-| `--clinvar`, `--rsid` | [Tabellen](../formate/awt.md) |
-| `--kette` | Kette GRCh37→GRCh38 (UCSC-Chain, gz); nur bei GRCh37 mit gnomAD, ClinVar oder rsIDs nötig |
-| `--regeln` | Folgen wie VEP 116 (Vorgabe) oder VEP 105 |
-| `--threads` | Arbeits-Threads (Vorgabe: alle Kerne) |
-| `--log` | Präfix des [Protokolls](../formate/protokoll.md); Vorgabe: Ausgabe ohne `.vcf.gz`/`.bcf` (`aus.vcf.gz` → `aus.log.jsonl`, `aus.log.txt`); bei `-o -` nur mit `--log` |
-| `--trace` | Stellen verfolgen (`chr17:43045712`, `rs80357906`, durch Komma getrennt; auch `ANNO_TRACE`): ihre fertigen Spalten 1 bis 8 kommen ins Protokoll |
-| `--report` | nach dem Lauf [Berichtsteil, Ergebnisseite und Fundliste](../formate/bericht.md) schreiben |
-| `--sample` | Probe für den Bericht (Vorgabe: die erste) |
+| `--fasta` | reference GRCh38 or GRCh37 (FASTA with `.fai`), required; the build is recognised ([GRCh37](../verfahren/grch37.md)) |
+| `-i`, `--input` | input VCF, VCF.gz or BCF, required |
+| `-o`, `--output` | output by file name: `.bcf`, `.vcf.gz` (BGZF), otherwise VCF; `-` = standard output |
+| `--pack` | [data pack folder](../formate/paketordner.md): transcripts, gnomAD, ClinVar, rsIDs, unless given on their own |
+| `--gtf` | GENCODE transcripts (GTF, also shortened by `anno-wgs-paket transkripte`) |
+| `--gnomad` | [gnomAD pack](../formate/agp.md) |
+| `--clinvar`, `--rsid` | [tables](../formate/awt.md) |
+| `--chain` | chain GRCh37→GRCh38 (UCSC chain, gz); needed only for GRCh37 with gnomAD, ClinVar or rsIDs |
+| `--rules` | consequences as VEP 116 (default) or VEP 105 |
+| `--threads` | worker threads (default: all cores) |
+| `--log` | prefix of the [run log](../formate/protokoll.md); default: output without `.vcf.gz`/`.bcf` (`out.vcf.gz` → `out.log.jsonl`, `out.log.txt`); with `-o -` only if `--log` is given |
+| `--trace` | follow sites (`chr17:43045712`, `rs80357906`, separated by commas; also `ANNO_TRACE`): their finished columns 1 to 8 go into the run log |
+| `--report` | write [report part, result page and list of findings](../formate/bericht.md) after the run |
+| `--sample` | sample for the report (default: the first) |
 
-Am Ende steht auf der Fehlerausgabe eine Zählung: Zeilen, annotierte und übersprungene Allele, CSQ-Einträge, Treffer in gnomAD, ClinVar und dbSNP, Laufzeit. Mit `ANNO_ZEIT=1` kommt die Rechenzeit je Schritt dazu.
+The German names `--paket`, `--kette` and `--regeln` work too.
 
-Was in die Ausgabe kommt: [Ausgabe-VCF](../formate/ausgabe.md). Jeder Lauf schreibt ein [Protokoll](../formate/protokoll.md); endet er mit Fehler, steht dort und auf der Fehlerausgabe ein [Fehlercode](../fehler.md).
+At the end standard error shows counts: lines, annotated and skipped alleles, CSQ entries, hits in gnomAD, ClinVar and dbSNP, run time. `ANNO_ZEIT=1` adds the computing time per step.
+
+What goes into the output: [output VCF](../formate/ausgabe.md). Every run writes a [run log](../formate/protokoll.md); if it ends with an error, the log and standard error show an [error code](../fehler.md).
 
 ## anno-wgs diag
 
-`anno-wgs diag aus` packt `aus.log.jsonl`, `aus.log.txt` und die Programmversion in `aus.diag.tar`, zum Anhängen an eine Fehlermeldung. Das Paket enthält keine Ergebnisse und keine Genotypen; Pfade stehen darin nur als Dateinamen.
+`anno-wgs diag out` packs `out.log.jsonl`, `out.log.txt` and the program version into `out.diag.tar`, to attach to a bug report. The file contains no results and no genotypes; paths appear only as file names.

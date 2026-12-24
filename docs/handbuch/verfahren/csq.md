@@ -1,5 +1,5 @@
-# Folgen und HGVS (CSQ)
+# Consequences and HGVS (CSQ)
 
-Nachbildung der Regeln von Ensembl VEP 116 (Vorgabe) und 105 (`--regeln 105`): alle SO-Begriffe für kurze Varianten, EXON/INTRON, cDNA-/CDS-/Proteinposition, Aminosäuren, Codons, DISTANCE, HGVSc und HGVSp mit 3'-Verschiebung wie VEP, HGVSg nach HGVS-Empfehlung.
+Follows the rules of Ensembl VEP 116 (default) and 105 (`--rules 105`): all SO terms for short variants, EXON/INTRON, cDNA, CDS and protein position, amino acids, codons, DISTANCE, HGVSc and HGVSp with the 3' shift as VEP, HGVSg by the HGVS recommendation.
 
-Wahrheit: gnomAD 4.1 Exome (VEP 105) für die Kern-CSQ, ClinVar-HGVSg und ClinVar-Namen für HGVS. Messung mit [anno-wgs-validate](../befehle/validate.md).
+Truth: gnomAD 4.1 exomes (VEP 105) for the core CSQ, ClinVar HGVSg and ClinVar names for HGVS. Measured with [anno-wgs-validate](../befehle/validate.md).

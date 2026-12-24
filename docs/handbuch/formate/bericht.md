@@ -1,44 +1,44 @@
-# Berichtsteil und Ergebnisseite
+# Report part and result page
 
-`anno-wgs annotate … --report` oder später `anno-wgs report aus.vcf.gz` schreibt neben die annotierte VCF:
+`anno-wgs annotate … --report`, or later `anno-wgs report out.vcf.gz`, writes next to the annotated VCF:
 
-| Datei | Inhalt |
+| File | Content |
 |---|---|
-| `PREFIX.report.json` | Berichtsteil für den Gesamtbericht von Genome, Schema `genome.report.v1`, Aufbau wie bei apoe-wgs |
-| `PREFIX.html` | Ergebnisseite in einer Datei ohne Netz: Deutsch und Englisch, Reiter „Ergebnis“ und „Details“ (beides ohne JavaScript), hell und dunkel, Druck auf A4 mit Seitenzahlen |
-| `PREFIX.variants.tsv` | volle Liste der Funde mit allen Werten, Spaltennamen englisch |
+| `PREFIX.report.json` | report part for the overall report of Genome, schema `genome.report.v1`, built as in apoe-wgs |
+| `PREFIX.html` | result page in one file, without a network: German and English, tabs "Result" and "Details" (both without JavaScript), light and dark, prints on A4 with page numbers |
+| `PREFIX.variants.tsv` | full list of findings with all values, column names in English |
 
-Der Bericht liest nur die fertige VCF und den Kopf von `PREFIX.log.jsonl`; er rechnet keine Annotation neu. HG002 ganz (4,05 Mio Zeilen): 12 s mit 4 Threads. Alles bleibt auf dem Rechner. Anders als das Protokoll enthalten die drei Dateien Genotypen.
+The report reads only the finished VCF and the header of `PREFIX.log.jsonl`; it does not compute any annotation again. Whole HG002 (4.05 million lines): 12 s with 4 threads. Everything stays on the computer. Unlike the run log, the three files contain genotypes.
 
-## Was in die Liste kommt
+## What goes into the list
 
-- `clinvar_plp`: ClinVar nennt das Allel pathogen oder wahrscheinlich pathogen, auch mit geringer Penetranz; „widersprüchlich“ zählt nicht. Die Sterne folgen der Prüfstufe von ClinVar (0 bis 4).
-- `rare_high`: selten und hohe Wirkung nach VEP auf einem maßgeblichen proteinkodierenden Transkript. Selten heißt unter 1 % in gnomAD insgesamt und in den Gruppen afr, amr, eas, nfe und sas; nicht in gnomAD zählt als selten.
-- `rare_moderate`: selten und mäßige Wirkung (z. B. Missense). Nur in der TSV.
+- `clinvar_plp`: ClinVar calls the allele pathogenic or likely pathogenic, also with low penetrance; "conflicting" does not count. The stars follow the review status in ClinVar (0 to 4).
+- `rare_high`: rare and high impact by VEP on a relevant protein-coding transcript. Rare means below 1 % in gnomAD overall and in the groups afr, amr, eas, nfe and sas; not being in gnomAD counts as rare.
+- `rare_moderate`: rare and moderate impact (e.g. missense). Only in the TSV.
 
-Gezählt werden nur Allele, die die Probe trägt (`--sample`, Vorgabe: die erste). Ohne Probe zählen alle Allele, ohne Genotyp.
+Only alleles that the sample carries are counted (`--sample`, default: the first). Without a sample all alleles count, without a genotype.
 
-## Transkript
+## Transcript
 
-Maßgeblich ist MANE Select, MANE Plus Clinical oder das kanonische Transkript; hat ein Gen keines davon (GENCODE v19 auf GRCh37), jedes proteinkodierende. Trifft eine Variante mehrere Gene, gilt: kodierend, UTR oder Spleißstelle vor Exon eines benannten RNA-Gens, vor Intron, vor Nachbarschaft (das nächste Gen); unbenannte lncRNA zuletzt.
+Relevant is MANE Select, MANE Plus Clinical or the canonical transcript; if a gene has none of these (GENCODE v19 on GRCh37), any protein-coding one. If a variant hits several genes, the order is: coding, UTR or splice site before an exon of a named RNA gene, before intron, before neighbourhood (the nearest gene); unnamed lncRNA last.
 
-## ACMG-SF-Gene
+## ACMG SF genes
 
-Liste ACMG SF v3.3 (84 Gene, doi:10.1016/j.gim.2025.101454). `acmg_sf` in der TSV:
+List ACMG SF v3.3 (84 genes, doi:10.1016/j.gim.2025.101454). `acmg_sf` in the TSV:
 
-| Wert | Bedeutung |
+| Value | Meaning |
 |---|---|
-| `yes` | Regel erfüllt: eine Kopie; bei rezessiven Genen homozygot oder hemizygot |
-| `two_variants_phase_unknown` | zwei verschiedene Varianten im selben rezessiven Gen, Phase offen |
-| `carrier` | eine Kopie in einem rezessiven Gen |
-| `.` | nicht auf der Liste oder nicht erfasst |
+| `yes` | rule met: one copy; for recessive genes homozygous or hemizygous |
+| `two_variants_phase_unknown` | two different variants in the same recessive gene, phase open |
+| `carrier` | one copy in a recessive gene |
+| `.` | not on the list or not covered |
 
-Besondere Regeln: HFE nur p.Cys282Tyr homozygot; TTN nur verkürzend; APOB und PCSK9 nur nicht verkürzend (gelistet ist die familiäre Hypercholesterinämie); ABCD1 hemizygot, homozygot oder zwei Varianten. Ob die Krankheit in ClinVar zur Liste passt, prüft der Bericht nicht.
+Special rules: HFE only p.Cys282Tyr homozygous; TTN only truncating; APOB and PCSK9 only not truncating (the list has familial hypercholesterolaemia); ABCD1 hemizygous, homozygous or two variants. The report does not check whether the disease in ClinVar matches the list.
 
-## Gut belegt
+## Well supported
 
-`well_supported = yes`: FILTER ist PASS oder leer, Tiefe ab 10, GQ ab 20 und Anteil der Variante an den Reads ab 20 %. Fehlt DP oder GQ in der VCF, gilt der Genotyp nicht als belegt. Schwach belegte Funde bleiben in der Liste und tragen ein `?`.
+`well_supported = yes`: FILTER is PASS or empty, depth from 10, GQ from 20 and share of the variant in the reads from 20 %. If DP or GQ is missing in the VCF, the genotype does not count as supported. Weakly supported findings stay in the list and carry a `?`.
 
-## Geprüft
+## Checked
 
-`anno-wgs-validate bericht` verknüpft die Eingabe-VCF selbst mit der ClinVar-VCF. Alle 306.115 pathogenen oder wahrscheinlich pathogenen Einträge aus ClinVar 2025-05-04 als künstliche Probe: 306.115 gefunden, 0 überzählig, Sterne alle gleich, Gen in 305.998 von 306.080 Fällen wie in ClinVar. HG002: 4 von 4.
+`anno-wgs-validate bericht` joins the input VCF with the ClinVar VCF itself. All 306,115 pathogenic or likely pathogenic entries from ClinVar 2025-05-04 as an artificial sample: 306,115 found, 0 too many, all stars equal, gene as in ClinVar in 305,998 of 306,080 cases. HG002: 4 of 4.

@@ -1,9 +1,9 @@
-# Ausgabe-VCF
+# Output VCF
 
-- `INFO/CSQ`: VEP-Format, 27 Felder je Transkript und Allel (die ersten 22 wie VEP `--fields`), ersetzt eine vorhandene CSQ-Angabe.
-- `INFO/HCSQ`: Folgen mehrerer Varianten im selben Codon auf demselben Haplotyp ([HCSQ](../verfahren/hcsq.md)).
-- `INFO/gnomAD_*`: 15 Felder (Number=A), AF als printf `%#.6g`, `.` ohne Treffer.
-- `INFO/ClinVar_*`: 9 Felder (Number=A), nur wenn ein Allel in ClinVar steht.
-- `INFO/dbSNP` und Spalte ID: rsIDs je Allel.
+- `INFO/CSQ`: VEP format, 27 fields per transcript and allele (the first 22 as VEP `--fields`), replaces an existing CSQ.
+- `INFO/HCSQ`: consequences of several variants in the same codon on the same haplotype ([HCSQ](../verfahren/hcsq.md)).
+- `INFO/gnomAD_*`: 15 fields (Number=A), AF as printf `%#.6g`, `.` without a hit.
+- `INFO/ClinVar_*`: 9 fields (Number=A), only if an allele is in ClinVar.
+- `INFO/dbSNP` and the ID column: rsIDs per allele.
 
-Der entpackte Inhalt hängt nicht von Thread-Zahl, gz-Stufe oder Betriebssystem ab.
+The unpacked content does not depend on the number of threads, the gz level or the operating system.

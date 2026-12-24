@@ -1,40 +1,40 @@
-# Protokoll `genome.log.v1`
+# Run log `genome.log.v1`
 
-Jeder Lauf von `anno-wgs annotate` schreibt neben die Ausgabe zwei Dateien mit demselben Inhalt, Zeile für Zeile sofort, damit auch ein abgebrochener Lauf lesbar bleibt:
+Every run of `anno-wgs annotate` writes two files with the same content next to the output, line by line at once, so that an interrupted run stays readable too:
 
-- `PREFIX.log.jsonl`: ein JSON-Objekt je Zeile, für Programme
-- `PREFIX.log.txt`: dieselben Ereignisse als Text, für Menschen
+- `PREFIX.log.jsonl`: one JSON object per line, for programs
+- `PREFIX.log.txt`: the same events as text, for people
 
-`PREFIX` ist die Ausgabe ohne `.vcf.gz`, `.vcf` oder `.bcf`, oder der Wert von `--log`. `ANNO_PROTOKOLL=0` schaltet das Protokoll ab; die VCF-Ausgabe ist mit und ohne Protokoll byte-gleich.
+`PREFIX` is the output without `.vcf.gz`, `.vcf` or `.bcf`, or the value of `--log`. `ANNO_PROTOKOLL=0` turns the run log off; the VCF output is byte-identical with and without it.
 
-## Felder jeder Zeile
+## Fields of every line
 
-| Feld | Inhalt |
+| Field | Content |
 |---|---|
-| `schema` | immer `genome.log.v1` |
-| `seq` | laufende Nummer ab 1 |
-| `t` | Sekunden seit Programmstart |
-| `kind` | Art des Ereignisses (unten) |
+| `schema` | always `genome.log.v1` |
+| `seq` | running number from 1 |
+| `t` | seconds since the start of the program |
+| `kind` | kind of event (below) |
 
-## Arten
+## Kinds
 
-| `kind` | Felder | Wann |
+| `kind` | Fields | When |
 |---|---|---|
-| `header` | `tool`, `version`, `commit`, `platform` (`os`, `arch`, `cpus`), `mode`, `command` (nur Dateinamen), `parameters`, `environment_set` (gesetzte `ANNO_*`), `defaults` (jeder Schalter mit Vorgabe), `inputs` | einmal am Anfang |
-| `decision` | `step`, `subject`, `decision`, `reason`, `values` | jede selbst getroffene Wahl: welche Paketdateien, HCSQ an oder aus, Stufe der Ausgabe |
-| `begin` / `end` | `step`; bei `end` zusätzlich `seconds`, `peak_mb`, `counts` | Schritte `transcripts`, `packs`, `annotate` |
-| `progress` | `step`, `done`, `total` (Basen der Hauptchromosomen), `eta_s`, `values` (`lines_read`, `at`) | höchstens alle 10 s |
-| `trace` | `subject`, `what`, `values` | jede Ausgabezeile einer mit `--trace` verfolgten Stelle |
-| `warn`, `note` | `step`, `text` | Hinweise |
-| `error` | `code`, `message`, `what`, `cause`, `fix` | Abbruch mit [Fehlercode](../fehler.md) |
-| `end_run` | `ok`, `seconds`, `peak_mb`, `outputs` | letzte Zeile |
+| `header` | `tool`, `version`, `commit`, `platform` (`os`, `arch`, `cpus`), `mode`, `command` (file names only), `parameters`, `environment_set` (`ANNO_*` that are set), `defaults` (every switch with its default), `inputs` | once at the start |
+| `decision` | `step`, `subject`, `decision`, `reason`, `values` | every choice the program makes: which pack files, HCSQ on or off, level of the output |
+| `begin` / `end` | `step`; for `end` also `seconds`, `peak_mb`, `counts` | steps `transcripts`, `packs`, `annotate` |
+| `progress` | `step`, `done`, `total` (bases of the main chromosomes), `eta_s`, `values` (`lines_read`, `at`) | at most every 10 s |
+| `trace` | `subject`, `what`, `values` | every output line of a site followed with `--trace` |
+| `warn`, `note` | `step`, `text` | notes |
+| `error` | `code`, `message`, `what`, `cause`, `fix` | end with an [error code](../fehler.md) |
+| `end_run` | `ok`, `seconds`, `peak_mb`, `outputs` | last line |
 
-`inputs` nennt für jede Eingabe `role` (`input`, `transcripts`, `reference`, `gnomad`, `clinvar`, `rsid`), `name`, `bytes` und `crc32`. Dateien über 256 MiB werden nur über die ersten und letzten 16 MiB geprüft (`crc32_scope`), damit Referenz und Pakete nicht zusätzlich ganz gelesen werden.
+`inputs` gives for each input `role` (`input`, `transcripts`, `reference`, `gnomad`, `clinvar`, `rsid`), `name`, `bytes` and `crc32`. Files over 256 MiB are checked only over the first and last 16 MiB (`crc32_scope`), so that reference and packs are not read in full a second time.
 
-## Zählungen von `annotate`
+## Counts of `annotate`
 
-`lines_in` = `lines_out` (sonst eine Warnung). `lines_without_reference` sind Zeilen auf Chromosomen, die die Referenz nicht kennt; sie gehen ohne CSQ weiter. Jedes Allel auf Zeilen mit Referenz ist entweder `alleles_annotated` oder `alleles_skipped_symbolic` (`<DEL>`, `*`). Dazu `csq_entries`, `hcsq`, `gnomad_hits`, `clinvar_hits`, `rsid_hits`.
+`lines_in` = `lines_out` (otherwise a warning). `lines_without_reference` are lines on chromosomes the reference does not have; they pass on without CSQ. Every allele on lines with a reference is either `alleles_annotated` or `alleles_skipped_symbolic` (`<DEL>`, `*`). Also `csq_entries`, `hcsq`, `gnomad_hits`, `clinvar_hits`, `rsid_hits`.
 
-## Datenschutz
+## Privacy
 
-Probenspalten und Genotypen stehen nie im Protokoll, auch nicht in `trace`-Zeilen (dort nur Spalten 1 bis 8). Pfade erscheinen nur als Dateinamen. `anno-wgs diag` packt nur Protokoll und Version.
+Sample columns and genotypes are never in the run log, not in `trace` lines either (only columns 1 to 8 there). Paths appear only as file names. `anno-wgs diag` packs only the run log and the version.

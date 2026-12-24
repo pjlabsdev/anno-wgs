@@ -1,20 +1,20 @@
 # anno-wgs-validate
 
-Messprogramm gegen unabhängige Wahrheiten und gegen VEP. Die Zahlen in PRs und Paper kommen aus diesen Befehlen; Ergebnisse unter `validation/results`.
+Measures against independent truths and against VEP. The numbers in pull requests and the paper come from these commands; results are in `validation/results`.
 
-| Befehl | Zweck |
+| Command | Purpose |
 |---|---|
-| `vep <gtf> <fasta> <vep.txt.gz> <chrom> <105\|116> [unterschiede.tsv]` | CSQ gegen eine VEP-Ausgabe vergleichen |
-| `vcf <gtf> <fasta> <datei.vcf.gz> <chrom> <105\|116\|85> [unterschiede.tsv]` | CSQ gegen VEP-Felder in einer VCF (z. B. gnomAD) vergleichen; `85` für gnomAD v2.1.1 auf GRCh37 (Regeln 105, Schreibweisen von VEP 85 angeglichen) |
-| `clinvar ...` | HGVSg gegen ClinVar |
-| `hgvsg-vep ...` | HGVSg von VEP gegen ClinVar |
-| `namen ...` | HGVSc/HGVSp gegen ClinVar-Namen auf dem MANE-Transkript |
-| `haplotyp <proben.vcf.gz> <gtf> <fasta> <anno-wgs.vcf.gz> [vep.vcf] [faelle.tsv]` | [HCSQ](../verfahren/hcsq.md) aus SNVs gegen phasierte Haplotypen; Codons, in denen zusätzlich ein Indel oder MNV liegt, prüft `haplotyp-indel` |
-| `haplotyp-indel <proben.vcf.gz> <gtf> <fasta> <anno-wgs.vcf.gz> [faelle.tsv]` | [HCSQ](../verfahren/hcsq.md) mit Indels und MNVs: Varianten in die mRNA einsetzen, Protein übersetzen und mit der HGVSp vergleichen |
-| `bericht <PREFIX.variants.tsv> <probe.vcf.gz> <clinvar.vcf.gz> [abw.tsv]` | ClinVar-Funde des [Berichts](../formate/bericht.md) gegen die direkte Verknüpfung der Eingabe mit der ClinVar-VCF |
-| `cds-filtern <ein.vcf.gz\|ein.bcf> <gtf> <aus.vcf>` | Mehrproben-Datei auf MANE-CDS-Positionen kürzen |
-| `vergleich ...` | zwei annotierte Dateien vergleichen |
-| `builds <kette> <grch37.fasta> <anno37.vcf.gz> <anno38.vcf.gz> [abw.tsv]` | dieselbe Probe auf GRCh37 und GRCh38 annotiert: gnomAD-, ClinVar- und rsID-Werte je übertragenem Allel vergleichen |
-| `liftover <kette> <grch37.fasta> <clinvar37.vcf.gz> <clinvar38.vcf.gz> [abw.tsv]` | Übertragung GRCh37→GRCh38 gegen ClinVar derselben VariationID ([GRCh37](../verfahren/grch37.md)) |
+| `vep <gtf> <fasta> <vep.txt.gz> <chrom> <105\|116> [differences.tsv]` | compare CSQ with a VEP output |
+| `vcf <gtf> <fasta> <file.vcf.gz> <chrom> <105\|116\|85> [differences.tsv]` | compare CSQ with VEP fields in a VCF (e.g. gnomAD); `85` for gnomAD v2.1.1 on GRCh37 (rules 105, spellings of VEP 85 aligned) |
+| `clinvar ...` | HGVSg against ClinVar |
+| `hgvsg-vep ...` | HGVSg of VEP against ClinVar |
+| `namen ...` | HGVSc/HGVSp against ClinVar names on the MANE transcript |
+| `haplotyp <samples.vcf.gz> <gtf> <fasta> <anno-wgs.vcf.gz> [vep.vcf] [cases.tsv]` | [HCSQ](../verfahren/hcsq.md) from SNVs against phased haplotypes; codons that also hold an indel or MNV are checked by `haplotyp-indel` |
+| `haplotyp-indel <samples.vcf.gz> <gtf> <fasta> <anno-wgs.vcf.gz> [cases.tsv]` | [HCSQ](../verfahren/hcsq.md) with indels and MNVs: put the variants into the mRNA, translate the protein and compare it with the HGVSp |
+| `bericht <PREFIX.variants.tsv> <sample.vcf.gz> <clinvar.vcf.gz> [diff.tsv]` | ClinVar findings of the [report](../formate/bericht.md) against a direct join of the input with the ClinVar VCF |
+| `cds-filtern <in.vcf.gz\|in.bcf> <gtf> <out.vcf>` | shorten a multi-sample file to MANE CDS positions |
+| `vergleich ...` | compare two annotated files |
+| `builds <chain> <grch37.fasta> <anno37.vcf.gz> <anno38.vcf.gz> [diff.tsv]` | the same sample annotated on GRCh37 and GRCh38: compare gnomAD, ClinVar and rsID values per transferred allele |
+| `liftover <chain> <grch37.fasta> <clinvar37.vcf.gz> <clinvar38.vcf.gz> [diff.tsv]` | transfer GRCh37→GRCh38 against ClinVar of the same VariationID ([GRCh37](../verfahren/grch37.md)) |
 
-Die genauen Argumente nennt der jeweilige Befehl, wenn sie fehlen.
+Each command prints its exact arguments when they are missing.
