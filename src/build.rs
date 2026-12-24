@@ -3,7 +3,7 @@
 //! gnomAD, ClinVar und rsIDs über die Kette GRCh37→GRCh38 (siehe liftover.rs). Erkannt wird an den
 //! Längen der Hauptchromosomen (Namen mit und ohne "chr"); Contigs ohne Länge und andere Contigs
 //! (ALT, Decoy, chrM) zählen nicht. Ein anderes Build oder VCF und FASTA auf verschiedenen Builds
-//! brechen ab (AW-E016), sonst würde ohne Warnung an falschen Stellen annotiert.
+//! brechen ab (NW-E016), sonst würde ohne Warnung an falschen Stellen annotiert.
 //! ANNO_BUILD_PRUEFEN=0 schaltet die Prüfung ab (dann gilt GRCh38).
 
 /// Längen der Hauptchromosomen 1-22, X, Y: (Name ohne "chr", GRCh38, GRCh37)
@@ -78,7 +78,7 @@ pub fn erkenne<'a>(contigs: impl IntoIterator<Item = (&'a str, u64)>) -> Result<
     Ok(b.map(|x| x.0))
 }
 
-/// Build von `quelle` (VCF oder FASTA); Fehler (Art Unsupported, AW-E016) bei anderem Build.
+/// Build von `quelle` (VCF oder FASTA); Fehler (Art Unsupported, NW-E016) bei anderem Build.
 /// Mit ANNO_BUILD_PRUEFEN=0 immer Ok(None).
 pub fn pruefe<'a>(quelle: &str, contigs: impl IntoIterator<Item = (&'a str, u64)>) -> std::io::Result<Option<Build>> {
     if !schalter() {

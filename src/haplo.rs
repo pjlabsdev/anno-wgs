@@ -6,20 +6,42 @@
 //! CSQ sind dann falsch (Beispiel HG002, GIAB v4.2.1: 26 sichere Fälle auf
 //! MANE-Transkripten). anno-wgs schreibt dafür zusätzlich INFO/HCSQ; CSQ bleibt
 //! wie VEP. Jede Probe der Datei (Feld Sample, 1-basiert); Haplotyp aus GT (`|`, oder `/` mit gleicher
-//! PS wie bei GIAB). Nur SNVs, nur Codons innerhalb eines Exons-Blocks von
-//! Zeilen (Codons über eine Exongrenze mit Partner jenseits des Introns fehlen).
-//! Abschaltbar mit `ANNO_HAPLOTYP=0`.
+//! PS wie bei GIAB). Abschaltbar mit `ANNO_HAPLOTYP=0`.
+//!
+//! Ist im Codon ein Indel oder MNV dabei, wird aus allen Varianten der Gruppe das
+//! gemeinsame Allel gebildet und wie eine einzelne Variante nach den VEP-Regeln
+//! bewertet (`mit_indels`). `ANNO_HCSQ_INDEL=0`: nur SNVs wie bisher. Gruppen mit
+//! Indel oder MNV brauchen alle Teile in einem Exon.
 
+use crate::csq::{Ctx, Regeln, Var};
 use crate::index::Index;
 use crate::seq::{comp, seq3, CodonTable};
 use crate::tx::Seg;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub const HCSQ_FIELDS: &str = "Feature|Sample|Haplotype|Positions|Codons|Amino_acids|Consequence|HGVSp";
 
 pub fn schalter() -> bool {
     static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *S.get_or_init(|| std::env::var("ANNO_HAPLOTYP").map(|v| v != "0").unwrap_or(true))
+}
+
+/// Schalter `ANNO_HCSQ_INDEL=0`: HCSQ nur aus SNVs wie vorher.
+pub fn schalter_indel() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_HCSQ_INDEL").map(|v| v != "0").unwrap_or(true))
+}
+
+/// Darf ein Block vor einer Zeile an `naechste` enden? Nur wenn keine Variante des
+/// Blocks mit ihr im selben Codon liegen kann (HCSQ braucht alle Partner). Mit Indels
+/// zählt das Ende des REF-Allels, nicht nur der Anfang der letzten Zeile.
+pub fn block_ende(block: &[String], naechste: i64) -> bool {
+    let anfang = |l: &str| l.split('\t').nth(1).and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+    let letzte = block.last().map(|l| anfang(l)).unwrap_or(0);
+    if naechste <= letzte + 2 {
+        return false;
+    }
+    !schalter_indel() || block.iter().all(|l| naechste > anfang(l) + l.split('\t').nth(3).map(|r| r.len() as i64 - 1).unwrap_or(0) + 2)
 }
 
 /// Ein SNV-Allel einer Zeile mit seiner Lage auf den beiden Haplotypen.
@@ -92,8 +114,289 @@ fn snvs(zeilen: &[String]) -> Vec<Snv> {
     out
 }
 
-/// Hängt INFO/HCSQ an die Zeilen eines Blocks (gleiches Chromosom, sortiert).
+/// Ein ersetztes Stück der Referenz: [von, bis) genomisch, 1-basiert; Einfügung: von == bis,
+/// eingefügt vor der Base `von`.
+type Stueck = (i64, i64, Vec<u8>);
+
+/// Ein Allel einer Zeile, zerlegt in seine wirklichen Änderungen.
+struct Allel {
+    zeile: usize,
+    nr: usize,
+    pos: i64,
+    snv: bool,
+    stuecke: Vec<Stueck>,
+}
+
+fn allele(zi: usize, t: &[&str]) -> Vec<Allel> {
+    let Ok(pos) = t[1].parse::<i64>() else { return vec![] };
+    let r = t[3].as_bytes();
+    let gut = |x: &[u8]| !x.is_empty() && x.iter().all(|c| b"ACGT".contains(&c.to_ascii_uppercase()));
+    if !gut(r) {
+        return vec![];
+    }
+    let mut out = Vec::new();
+    for (ai, a) in t[4].split(',').enumerate() {
+        if !gut(a.as_bytes()) {
+            continue;
+        }
+        let mut v = Var::from_vcf(pos, r, a.as_bytes());
+        v.minimise();
+        if v.r.is_empty() && v.a.is_empty() {
+            continue;
+        }
+        let stuecke: Vec<Stueck> = if v.r.len() == v.a.len() {
+            // MNV: unveränderte Basen dazwischen gehören nicht zur Variante.
+            (0..v.r.len()).filter(|&i| v.r[i] != v.a[i]).map(|i| (v.start + i as i64, v.start + i as i64 + 1, vec![v.a[i]])).collect()
+        } else {
+            vec![(v.start, v.start + v.r.len() as i64, v.a.clone())]
+        };
+        let snv = r.len() == 1 && a.len() == 1;
+        out.push(Allel { zeile: zi, nr: ai + 1, pos, snv, stuecke });
+    }
+    out
+}
+
+/// Berührte Codon-Bereiche und ob das Allel ganz im kodierenden Teil eines Exons liegt.
+type Lage = (Vec<(i64, i64)>, bool);
+
+/// Codons (0-basiert, Bereiche), die ein Allel in einem Transkript berührt, und ob es
+/// ganz im kodierenden Teil eines Exons liegt. Eine Einfügung genau zwischen zwei
+/// Codons berührt keines.
+fn beruehrt(tx: &crate::tx::Tx, a: &Allel) -> Lage {
+    let ph = tx.start_phase.max(0);
+    let (mut c, mut ganz) = (Vec::new(), true);
+    for (von, bis, _) in &a.stuecke {
+        if von == bis {
+            let cds = |g: i64| match tx.genomic2cds(g, g).as_slice() {
+                [Seg::Coord(x, _)] => Some(x - 1 + ph),
+                _ => None,
+            };
+            // x: Base davor, y: Base danach in Leserichtung des Transkripts.
+            let (x, y) = if tx.strand < 0 { (cds(*von), cds(von - 1)) } else { (cds(von - 1), cds(*von)) };
+            match (x, y) {
+                (Some(x), Some(y)) if y == x + 1 => {
+                    if y % 3 != 0 {
+                        c.push((x / 3, x / 3));
+                    }
+                }
+                (None, None) => {}
+                (x, y) => {
+                    // Am Rand eines Exons oder der CDS.
+                    ganz = false;
+                    c.extend(x.filter(|x| x % 3 != 2).map(|x| (x / 3, x / 3)));
+                    c.extend(y.filter(|y| y % 3 != 0).map(|y| (y / 3, y / 3)));
+                }
+            }
+        } else {
+            let seg = tx.genomic2cds(*von, bis - 1);
+            ganz &= matches!(seg.as_slice(), [Seg::Coord(..)]);
+            for s in seg {
+                if let Seg::Coord(x, y) = s {
+                    c.push(((x - 1 + ph) / 3, (y - 1 + ph) / 3));
+                }
+            }
+        }
+    }
+    (c, ganz)
+}
+
+/// Codon eines Haplotyps einer Probe: (Transkript, Codon, Probe, Haplotyp).
+type Ort = (usize, i64, usize, usize);
+
+/// Gemeinsame Folgen für Gruppen mit mindestens einem Indel oder MNV. Liefert die Einträge
+/// je Zeile und die Codons, für die die reine SNV-Angabe nicht mehr gilt.
+fn mit_indels(idx: &Index, seq: &[u8], regeln: Regeln, zeilen: &[String], eintraege: &mut BTreeMap<usize, Vec<String>>) -> (u64, HashSet<Ort>) {
+    let mut ersetzt: HashSet<Ort> = HashSet::new();
+    let mut n = 0u64;
+    // Anfang und letzte REF-Base je Zeile, dazu das längste REF im Block.
+    let mut lage: Vec<(i64, i64)> = Vec::with_capacity(zeilen.len());
+    let mut kern: Vec<usize> = Vec::new();
+    for (zi, l) in zeilen.iter().enumerate() {
+        let mut f = l.split('\t');
+        let pos = f.nth(1).and_then(|x| x.parse::<i64>().ok()).unwrap_or(0);
+        let r = f.nth(1).unwrap_or("");
+        let a = f.next().unwrap_or("");
+        lage.push((pos, pos + r.len().max(1) as i64 - 1));
+        if r.len() > 1 || a.split(',').any(|x| x.len() > 1 && !x.starts_with(['<', '*'])) {
+            kern.push(zi);
+        }
+    }
+    let laengstes = lage.iter().map(|x| x.1 - x.0).max().unwrap_or(0);
+    let mut fertig: HashSet<usize> = HashSet::new();
+    for zi in kern {
+        if fertig.contains(&zi) {
+            continue;
+        }
+        // Alle Zeilen, die über höchstens zwei Basen Abstand zusammenhängen.
+        let (mut lo, mut hi) = lage[zi];
+        let mut z: BTreeSet<usize> = BTreeSet::from([zi]);
+        loop {
+            let vorher = z.len();
+            let von = lage.partition_point(|x| x.0 < lo - 3 - laengstes);
+            for (k, x) in lage.iter().enumerate().skip(von).take_while(|(_, x)| x.0 <= hi + 3) {
+                if x.1 >= lo - 3 {
+                    z.insert(k);
+                }
+            }
+            for k in &z {
+                lo = lo.min(lage[*k].0);
+                hi = hi.max(lage[*k].1);
+            }
+            if z.len() == vorher {
+                break;
+            }
+        }
+        fertig.extend(z.iter().copied());
+        if z.len() < 2 {
+            continue;
+        }
+        let tis: Vec<usize> = idx.near(lo, hi + 1).into_iter().filter(|&ti| !idx.txs[ti].translateable.is_empty()).collect();
+        if tis.is_empty() {
+            continue;
+        }
+        let felder: Vec<(usize, Vec<&str>)> = z.iter().map(|&k| (k, zeilen[k].split('\t').collect::<Vec<_>>())).filter(|(_, t)| t.len() >= 10).collect();
+        let al: Vec<Allel> = felder.iter().flat_map(|(k, t)| allele(*k, t)).collect();
+        let lagen: Vec<Vec<Lage>> = tis.iter().map(|&ti| al.iter().map(|a| beruehrt(&idx.txs[ti], a)).collect()).collect();
+        // Transkripte, in denen ein Indel oder MNV ein Codon berührt.
+        let aktiv: Vec<usize> = (0..tis.len()).filter(|&j| al.iter().zip(&lagen[j]).any(|(a, b)| !a.snv && !b.0.is_empty())).collect();
+        if aktiv.is_empty() {
+            continue;
+        }
+        let keys: Vec<Vec<&str>> = felder.iter().map(|(_, t)| t[8].split(':').collect()).collect();
+        let proben = felder.iter().map(|(_, t)| t.len() - 9).min().unwrap_or(0);
+        let mut texte: HashMap<(usize, Vec<usize>), Option<String>> = HashMap::new();
+        for probe in 0..proben {
+            // Träger je Haplotyp: Allel und Phasenblock (None: homozygot).
+            let mut tr: [Vec<(usize, Option<String>)>; 2] = [vec![], vec![]];
+            for ((k, t), ks) in felder.iter().zip(&keys) {
+                let Some((g, phased, ps)) = genotyp(ks, t[9 + probe]) else { continue };
+                if g.len() != 2 || (g[0] == 0 && g[1] == 0) {
+                    continue;
+                }
+                for (ai, a) in al.iter().enumerate().filter(|(_, a)| a.zeile == *k) {
+                    let hap = [g[0] == a.nr, g[1] == a.nr];
+                    let hom = hap[0] && hap[1];
+                    if !hom && !phased && ps.is_none() {
+                        continue;
+                    }
+                    let blk = if hom { None } else { Some(ps.clone().unwrap_or_else(|| "|".into())) };
+                    for h in 0..2 {
+                        if hap[h] {
+                            tr[h].push((ai, blk.clone()));
+                        }
+                    }
+                }
+            }
+            for (h, traeger) in tr.iter().enumerate() {
+                if traeger.len() < 2 || traeger.iter().all(|(a, _)| al[*a].snv) {
+                    continue;
+                }
+                for &j in &aktiv {
+                    let ti = tis[j];
+                    let codons = |a: usize| &lagen[j][a].0;
+                    // Zusammenhängende Gruppen über gemeinsame Codons.
+                    let mut offen: Vec<usize> = (0..traeger.len()).filter(|&i| !codons(traeger[i].0).is_empty()).collect();
+                    while let Some(erster) = offen.pop() {
+                        let mut gr = vec![erster];
+                        let mut i = 0;
+                        while i < gr.len() {
+                            let c = codons(traeger[gr[i]].0);
+                            offen.retain(|&o| {
+                                let nah = codons(traeger[o].0).iter().any(|x| c.iter().any(|y| x.0 <= y.1 && y.0 <= x.1));
+                                if nah {
+                                    gr.push(o);
+                                }
+                                !nah
+                            });
+                            i += 1;
+                        }
+                        if gr.len() < 2 || gr.iter().all(|&g| al[traeger[g].0].snv) {
+                            continue;
+                        }
+                        // Verschiedene Phasenblöcke: Lage zueinander unbekannt.
+                        let mut bl = gr.iter().filter_map(|&g| traeger[g].1.as_ref());
+                        if let Some(b0) = bl.next() {
+                            if bl.any(|b| b != b0) {
+                                continue;
+                            }
+                        }
+                        let mut gl: Vec<usize> = gr.iter().map(|&g| traeger[g].0).collect();
+                        gl.sort_unstable();
+                        for &a in &gl {
+                            for (x, y) in codons(a) {
+                                ersetzt.extend((*x..=*y).map(|c| (ti, c, probe, h)));
+                            }
+                        }
+                        if gl.iter().any(|&a| !lagen[j][a].1) {
+                            continue;
+                        }
+                        let text = texte
+                            .entry((ti, gl.clone()))
+                            .or_insert_with(|| gemeinsam(&idx.txs[ti], seq, regeln, &gl.iter().map(|&a| &al[a]).collect::<Vec<_>>()));
+                        let Some(text) = text else { continue };
+                        let pos: Vec<String> = gl.iter().map(|&a| al[a].pos.to_string()).collect();
+                        let e = format!("{}|{}|{}|{}|{}", idx.txs[ti].id_v(), probe + 1, h + 1, pos.join("&"), text);
+                        n += 1;
+                        for &a in &gl {
+                            let ent = eintraege.entry(al[a].zeile).or_default();
+                            if !ent.contains(&e) {
+                                ent.push(e.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (n, ersetzt)
+}
+
+/// Codons|Amino_acids|Consequence|HGVSp des gemeinsamen Allels; None, wenn die Teile
+/// einander widersprechen (Überlappung) oder ein Intron dazwischen liegt.
+fn gemeinsam(tx: &crate::tx::Tx, seq: &[u8], regeln: Regeln, gl: &[&Allel]) -> Option<String> {
+    let mut st: Vec<&Stueck> = gl.iter().flat_map(|a| &a.stuecke).collect();
+    st.sort_by_key(|s| (s.0, s.1));
+    // Überlappende Stücke oder zwei Einfügungen an derselben Stelle.
+    if st.windows(2).any(|w| w[1].0 < w[0].1 || (w[0].0 == w[0].1 && w[1].0 == w[1].1 && w[0].0 == w[1].0)) {
+        return None;
+    }
+    let (lo, hi) = (st[0].0, st.iter().map(|s| s.1).max()?);
+    if hi > lo && !matches!(tx.genomic2cds(lo, hi - 1).as_slice(), [Seg::Coord(..)]) {
+        return None;
+    }
+    let r = seq.get((lo - 1) as usize..(hi - 1) as usize)?.to_ascii_uppercase();
+    let (mut a, mut g) = (Vec::new(), lo);
+    for (von, bis, neu) in st {
+        a.extend_from_slice(&r[(g - lo) as usize..(von - lo) as usize]);
+        a.extend_from_slice(neu);
+        g = *bis;
+    }
+    let mut v = Var { start: lo, end: hi - 1, r, a };
+    v.minimise();
+    if v.r.is_empty() && v.a.is_empty() {
+        // Die Varianten heben einander auf: dieselbe Sequenz wie die Referenz.
+        return Some(format!("||no_sequence_alteration|{}:p.=", tx.protein_id));
+    }
+    let o = Ctx::new(tx, &v, regeln).output(Some(seq));
+    let f = |x: &Option<String>| x.as_deref().filter(|x| *x != "-").unwrap_or("").to_string();
+    let mut p = f(&o.hgvsp);
+    let aas = f(&o.amino_acids);
+    if let (true, Some((x, y))) = (p.ends_with('=') && aas.len() > 1 && !aas.contains('/'), o.prot_pos.as_deref().and_then(|x| x.split_once('-'))) {
+        // VEP schreibt mehrere gleich gebliebene Aminosäuren als "p.AlaLeu338="; HGVS nennt
+        // Anfang und Ende: "p.Ala337_Leu338=".
+        let b = aas.as_bytes();
+        p = format!("{}:p.{}{x}_{}{y}=", tx.protein_id, seq3(&b[..1]), seq3(&b[b.len() - 1..]));
+    }
+    Some(format!("{}|{aas}|{}|{p}", f(&o.codons), o.consequences.join("&")))
+}
+
+/// Hängt INFO/HCSQ an die Zeilen eines Blocks (gleiches Chromosom, sortiert), nur aus SNVs.
 pub fn anhaengen(idx: &Index, zeilen: &mut [String]) -> u64 {
+    anhaengen_mit(idx, None, zeilen)
+}
+
+/// Wie `anhaengen`; mit Chromosom-Sequenz und Regeln auch für Indels und MNVs.
+pub fn anhaengen_mit(idx: &Index, seq: Option<(&[u8], Regeln)>, zeilen: &mut [String]) -> u64 {
     if !schalter() {
         return 0;
     }
@@ -113,7 +416,10 @@ pub fn anhaengen(idx: &Index, zeilen: &mut [String]) -> u64 {
         }
     }
     let mut eintraege: BTreeMap<usize, Vec<String>> = BTreeMap::new();
-    let mut n = 0u64;
+    let (mut n, ersetzt) = match seq {
+        Some((seq, regeln)) if schalter_indel() => mit_indels(idx, seq, regeln, zeilen, &mut eintraege),
+        _ => (0, HashSet::new()),
+    };
     for ((ti, k), mitglieder) in gruppen {
         if mitglieder.len() < 2 {
             continue;
@@ -124,7 +430,7 @@ pub fn anhaengen(idx: &Index, zeilen: &mut [String]) -> u64 {
         proben.dedup();
         for (probe, h) in proben.into_iter().flat_map(|p| [(p, 0), (p, 1)]) {
             let auf: Vec<&Snv> = mitglieder.iter().map(|&i| &s[i]).filter(|v| v.probe == probe && v.hap[h]).collect();
-            if auf.len() < 2 {
+            if auf.len() < 2 || ersetzt.contains(&(ti, k, probe, h)) {
                 continue;
             }
             // Zwei ALT an derselben Position auf einem Haplotyp (aufgeteilte

@@ -1,7 +1,8 @@
 //! HCSQ: zwei SNVs im selben Codon auf demselben Haplotyp ergeben eine
 //! gemeinsame Aminosäure; verschiedene Haplotypen oder unphasiert nicht.
 
-use anno_wgs::haplo::anhaengen;
+use anno_wgs::csq::Regeln;
+use anno_wgs::haplo::{anhaengen, anhaengen_mit, block_ende};
 use anno_wgs::index::Index;
 use anno_wgs::seq::{comp, CodonTable};
 use anno_wgs::tx::{read_gtf, Seg, Tx};
@@ -98,3 +99,65 @@ fn codon_auf_einem_haplotyp() {
     assert!(z[0].contains(&format!("{}|2|1|", tx.id_v())), "{}", z[0]);
 }
 
+
+/// Indel oder MNV mit einem zweiten Partner im selben Codon: ein gemeinsames Allel.
+#[test]
+fn indels_und_mnvs_im_selben_codon() {
+    let seq = chr21();
+    let txs: Vec<Tx> = read_gtf(Path::new("tests/data/gencode39_ausschnitt.gtf.gz"), &[]).unwrap().into_iter().map(|r| r.build(&seq)).collect();
+    // Ein Transkript je Strang, Codons 20 und 21 in einem Exon.
+    for strang in [1, -1] {
+        let tx = txs
+            .iter()
+            .find(|t| t.strand == strang && t.translateable.len() > 90 && t.start_phase <= 0 && !t.translateable[57..63].contains(&b'N') && (genom(t, 57) - genom(t, 62)).abs() == 5)
+            .expect("Transkript")
+            .clone();
+        let idx = Index::new(vec![tx.clone()]);
+        let lauf = |z: &mut Vec<String>| anhaengen_mit(&idx, Some((&seq, Regeln::V116)), z);
+        let text = |g: i64, n: i64| String::from_utf8(seq[(g - 1) as usize..(g - 1 + n) as usize].to_vec()).unwrap();
+        let zeile = |pos: i64, r: &str, a: &str, gt: &str| format!("chr21\t{pos}\t.\t{r}\t{a}\t.\tPASS\t.\tGT\t{gt}");
+        let feld = |l: &str, k: usize| l.split('\t').nth(7).unwrap().strip_prefix("HCSQ=").unwrap().split(',').next().unwrap().split('|').nth(k).unwrap().to_string();
+        // Codon 20 genomisch: lo, lo+1, lo+2.
+        let lo = genom(&tx, 57).min(genom(&tx, 59));
+        let tab = CodonTable(tx.table);
+        let codon = |g: [u8; 3]| if tx.strand < 0 { tab.codon(&[comp(g[2]), comp(g[1]), comp(g[0])]) } else { tab.codon(&g) };
+        let r = &seq[(lo - 1) as usize..(lo + 2) as usize];
+        // Löschung der ersten und Einfügung nach der dritten Base heben die Verschiebung auf.
+        let neu = [r[1], r[2], andere(r[2])];
+        let del = zeile(lo - 1, &text(lo - 1, 2), &text(lo - 1, 1), "0|1");
+        let ins = zeile(lo + 1, &text(lo + 1, 2), &format!("{}{}{}", r[1] as char, r[2] as char, neu[2] as char), "0|1");
+        // Die Einfügung liegt an der Codongrenze und berührt kein Codon: keine Angabe.
+        assert_eq!(lauf(&mut vec![del.clone(), ins]), 0);
+        let ins = zeile(lo + 1, &text(lo + 1, 1), &format!("{}{}", r[1] as char, neu[2] as char), "0|1");
+        let mut z = vec![del.clone(), ins.clone()];
+        assert_eq!(lauf(&mut z), 1);
+        let (ra, aa) = (codon([r[0], r[1], r[2]]), codon([r[1], neu[2], r[2]]));
+        assert_eq!(feld(&z[0], 5), if ra == aa { (ra as char).to_string() } else { format!("{}/{}", ra as char, aa as char) });
+        assert!(!feld(&z[0], 6).contains("frameshift"), "{}", z[0]);
+        assert_eq!(z[0].split('\t').nth(7), z[1].split('\t').nth(7));
+        // Verschiedene Haplotypen: nichts. Ohne Sequenz (nur SNVs): nichts.
+        assert_eq!(lauf(&mut vec![del.clone(), ins.replace("0|1", "1|0")]), 0);
+        assert_eq!(anhaengen(&idx, &mut [del, ins]), 0);
+        // MNV über zwei Basen und SNV an der dritten: Codon aus allen drei.
+        let n = [andere(r[0]), andere(r[1]), andere(r[2])];
+        let mnv = zeile(lo, &text(lo, 2), &format!("{}{}", n[0] as char, n[1] as char), "1|1");
+        let mut z = vec![mnv.clone(), zeile(lo + 2, &text(lo + 2, 1), &(n[2] as char).to_string(), "1|1")];
+        assert_eq!(lauf(&mut z), 2);
+        assert_eq!(feld(&z[1], 5), if ra == codon(n) { (ra as char).to_string() } else { format!("{}/{}", ra as char, codon(n) as char) });
+        assert_eq!(feld(&z[1], 3), format!("{lo}&{}", lo + 2));
+        // Überlappende Allele widersprechen sich: keine Angabe, auch nicht aus den SNVs allein.
+        let mut z = vec![mnv, zeile(lo + 1, &text(lo + 1, 1), &(n[1] as char).to_string(), "1|1"), zeile(lo + 2, &text(lo + 2, 1), &(n[2] as char).to_string(), "1|1")];
+        assert_eq!(lauf(&mut z), 0);
+        // Löschung und Einfügung derselben Base ergeben wieder die Referenz.
+        let x = zeile(lo, &text(lo, 2), &text(lo, 1), "1|1");
+        let y = zeile(lo + 1, &text(lo + 1, 1), &format!("{}{}", r[1] as char, r[1] as char), "1|1");
+        let mut z = vec![x, y];
+        assert_eq!(lauf(&mut z), 2);
+        assert_eq!(feld(&z[0], 6), "no_sequence_alteration");
+    }
+    // Ein Block endet nicht innerhalb des REF-Allels einer langen Löschung.
+    let b = vec![format!("chr21\t100\t.\tA{}\tA", "C".repeat(20)), "chr21\t101\t.\tC\tG".to_string()];
+    assert!(!block_ende(&b, 110));
+    assert!(!block_ende(&b, 122));
+    assert!(block_ende(&b, 123));
+}

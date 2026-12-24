@@ -94,11 +94,11 @@ fn grch37_ueber_kette() {
         assert!(t[7].contains(&format!("NC_000021.8:g.{}", e.pos as usize + VERSATZ)), "{l}");
         assert!(!t[7].contains("NC_000021.9"), "{l}");
     }
-    // VCF auf GRCh38 mit GRCh37-Referenz: Abbruch mit AW-E016
+    // VCF auf GRCh38 mit GRCh37-Referenz: Abbruch mit NW-E016
     let vcf38 = dir.join("ein38.vcf");
     std::fs::write(&vcf38, format!("##fileformat=VCFv4.2\n##contig=<ID=chr21,length={CHR21_38}>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")).unwrap();
     o.input = vcf38.to_string_lossy().into_owned();
     let e = run(&o).unwrap_err();
-    assert_eq!(anno_wgs::fehler::code_fuer(&e), "AW-E016", "{e}");
+    assert_eq!(anno_wgs::fehler::code_fuer(&e), "NW-E016", "{e}");
     std::fs::remove_dir_all(&dir).ok();
 }

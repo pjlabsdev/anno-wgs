@@ -1,6 +1,6 @@
 # GRCh37
 
-anno-wgs erkennt das Build an den Längen der Hauptchromosomen in der Referenz (`.fai`) und im VCF-Kopf (`##contig`). GRCh38 und GRCh37 (b37, hs37d5, hg19) werden angenommen; ein anderes Build, gemischte Contigs oder VCF und Referenz auf verschiedenen Builds brechen mit [AW-E016](../fehler.md) ab. Das erkannte Build steht als Entscheidung `build` im [Protokoll](../formate/protokoll.md).
+anno-wgs erkennt das Build an den Längen der Hauptchromosomen in der Referenz (`.fai`) und im VCF-Kopf (`##contig`). GRCh38 und GRCh37 (b37, hs37d5, hg19) werden angenommen; ein anderes Build, gemischte Contigs oder VCF und Referenz auf verschiedenen Builds brechen mit [NW-E016](../fehler.md) ab. Das erkannte Build steht als Entscheidung `build` im [Protokoll](../formate/protokoll.md).
 
 ## Was auf GRCh37 anders läuft
 

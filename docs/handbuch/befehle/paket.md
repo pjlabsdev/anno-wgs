@@ -1,6 +1,6 @@
 # anno-wgs-paket
 
-Baut und prüft die Datenpakete. Die Quelldaten (gnomAD, ClinVar, dbSNP, GENCODE) lädt der Nutzer selbst; Pakete werden nicht mitverteilt.
+Baut und prüft die Datenpakete. Fertige Pakete lädt [`anno-wgs paket laden`](paketladen.md); diese Befehle braucht nur, wer sie selbst baut.
 
 | Befehl | Zweck |
 |---|---|
@@ -16,5 +16,6 @@ Baut und prüft die Datenpakete. Die Quelldaten (gnomAD, ClinVar, dbSNP, GENCODE
 | `dbsnp <dbsnp.vcf.bgz\|-> <aus.awt>` | rsID-Tabelle aus dbSNP bauen |
 | `dbsnp-pruefen <rsid.awt> <dbsnp.vcf.bgz>` | rsID-Tabelle zurücklesen und vergleichen |
 | `transkripte <gencode.gtf.gz> <aus.gtf.gz>` | GTF auf die benötigten Zeilen kürzen (BGZF) |
+| `manifest <liste.tsv> <version> <quelle-url> [ordner]` | Manifest für `paket laden` ausgeben; mit `ordner` die Stücke zum Hochladen schreiben |
 
 Jeder Befehl schreibt erst unter vorläufigem Namen (`.tmp`) und benennt nach der Prüfung um.

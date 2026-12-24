@@ -1,0 +1,193 @@
+{
+  "schema": "anno-wgs.manifest.v1",
+  "version": "2026.12",
+  "source": "https://github.com/pjlabsdev/anno-wgs/releases/download/daten-2026.12",
+  "files": [
+    {
+      "name": "gencode.v49.transkripte.gtf.gz",
+      "group": "basis",
+      "bytes": 61296729,
+      "sha256": "863127f6ef2eb2c65f6fd3378365341511b9390039b22f42dc77be2f601fa4d4",
+      "release": "GENCODE 49",
+      "license": "EMBL-EBI Terms of Use (open access)"
+    },
+    {
+      "name": "clinvar.awt",
+      "group": "basis",
+      "bytes": 112337351,
+      "sha256": "50719f3c53faa9422f2284f7a3d415a036458ec0e43408d11076cc286a2cafa3",
+      "release": "ClinVar 2025-05-04",
+      "license": "public domain (NCBI)"
+    },
+    {
+      "name": "gnomad.agp",
+      "group": "basis",
+      "bytes": 1653392116,
+      "sha256": "9b0af66cdde1b69d02cac24c3697050537017ef6a34feda7442a0c41f1e8bdeb",
+      "release": "gnomAD joint 4.1",
+      "license": "gnomAD terms of use (no restriction)",
+      "parts": [
+        {
+          "name": "gnomad.agp.01",
+          "bytes": 500000000,
+          "sha256": "0ae873dcc8b9241c0b37e217ff4054fbcf49577144d9537d6bafd059c9fac958"
+        },
+        {
+          "name": "gnomad.agp.02",
+          "bytes": 500000000,
+          "sha256": "a030ba9e574759722b6f1144c63829bf87533fa0e9957d50fdb14ed28a55a8a1"
+        },
+        {
+          "name": "gnomad.agp.03",
+          "bytes": 500000000,
+          "sha256": "307490738adf2cb1d5a3726e23c06a6d1d1320471e7726c76b57201dd59c31c9"
+        },
+        {
+          "name": "gnomad.agp.04",
+          "bytes": 153392116,
+          "sha256": "3daf2fc5fad13a38b32bf6e5c9ace0f05409f6b079c93d15258eae6072aee795"
+        }
+      ]
+    },
+    {
+      "name": "gnomad.agp.selten",
+      "group": "basis",
+      "bytes": 3904676819,
+      "sha256": "13511678dcb3aa8e86aa660ed7e05a4be662e9c8b6df18fd96f9d553ece5b19b",
+      "release": "gnomAD joint 4.1",
+      "license": "gnomAD terms of use (no restriction)",
+      "parts": [
+        {
+          "name": "gnomad.agp.selten.01",
+          "bytes": 500000000,
+          "sha256": "7d89e99f03e76b9397681c509bef78c8ea0ee73851134d6ab5b2cb3204a1614f"
+        },
+        {
+          "name": "gnomad.agp.selten.02",
+          "bytes": 500000000,
+          "sha256": "30e662dd03d28d23421e998c5989ec66694b662c1dc08ca88110fdc54bb3617c"
+        },
+        {
+          "name": "gnomad.agp.selten.03",
+          "bytes": 500000000,
+          "sha256": "95b3edfdc442f189ba5816d5bbc8a699a75448e2395a72768b6923c5ffc1c8e4"
+        },
+        {
+          "name": "gnomad.agp.selten.04",
+          "bytes": 500000000,
+          "sha256": "cc0f8f9c8ef41531316de0424df36d27377b8b0de0a32a2a432a7b462decde50"
+        },
+        {
+          "name": "gnomad.agp.selten.05",
+          "bytes": 500000000,
+          "sha256": "9e12b50c66b9c664413cfddf337d95270c50804cdcb155b31fd8be2ce3d762f0"
+        },
+        {
+          "name": "gnomad.agp.selten.06",
+          "bytes": 500000000,
+          "sha256": "23cdbfceb01816647259e8d39c36f9b2696a428541763c692aba0a19ec7b1140"
+        },
+        {
+          "name": "gnomad.agp.selten.07",
+          "bytes": 500000000,
+          "sha256": "9c8d92f4203e30cf6766598695d8a3a18fa6d4f93376609e32599c1c499352f2"
+        },
+        {
+          "name": "gnomad.agp.selten.08",
+          "bytes": 404676819,
+          "sha256": "c8c9fd452ed81e22253ef9c62dd538a87bbe92285e97ad0bc70611c110f21545"
+        }
+      ]
+    },
+    {
+      "name": "rsid.awt",
+      "group": "rsid",
+      "bytes": 487894388,
+      "sha256": "52744aee8277a65e30970833c4b1932bb8bba2de9843713c1bae03014597c898",
+      "release": "dbSNP 156",
+      "license": "public domain (NCBI)"
+    },
+    {
+      "name": "rsid.awt.selten",
+      "group": "rsid",
+      "bytes": 5273261709,
+      "sha256": "7ddc1bb9bb34714eeb70fc8b813117f91bf0bdaf1e10eac9881d676e5fe799cd",
+      "release": "dbSNP 156",
+      "license": "public domain (NCBI)",
+      "parts": [
+        {
+          "name": "rsid.awt.selten.01",
+          "bytes": 500000000,
+          "sha256": "ce155bb13386a33ab379e21980d3456eba2ada8e31bf02ffd9f3f791459b6259"
+        },
+        {
+          "name": "rsid.awt.selten.02",
+          "bytes": 500000000,
+          "sha256": "6eff6fad26465ac097b25ea77e50d5a008d1e7b8647d93f7af6ce906319230ea"
+        },
+        {
+          "name": "rsid.awt.selten.03",
+          "bytes": 500000000,
+          "sha256": "8df4f7c71bc51be71b1c45460e3932f6979b3a89d68a8f959a3794626a9cec30"
+        },
+        {
+          "name": "rsid.awt.selten.04",
+          "bytes": 500000000,
+          "sha256": "71575c51bc62203b81dcb19bf898acb8df8e432263f2d07048fa90302176cd8e"
+        },
+        {
+          "name": "rsid.awt.selten.05",
+          "bytes": 500000000,
+          "sha256": "3e6443c3221153a3d9386761f005230b516318ea2f44d172939ccf231ba4fe02"
+        },
+        {
+          "name": "rsid.awt.selten.06",
+          "bytes": 500000000,
+          "sha256": "f793b7176e91d8d6b19cca398d73e8bc5cd2689798668f4a5fd2044c48091fc4"
+        },
+        {
+          "name": "rsid.awt.selten.07",
+          "bytes": 500000000,
+          "sha256": "9dcc536d23b43bf43f233ed18f07134f65b9d14786b29390e33e12131d747c8f"
+        },
+        {
+          "name": "rsid.awt.selten.08",
+          "bytes": 500000000,
+          "sha256": "3e386e8149e6877b416d1f89028da1b81b9ee9c2a28243926ba24ff217fb19bc"
+        },
+        {
+          "name": "rsid.awt.selten.09",
+          "bytes": 500000000,
+          "sha256": "d7d0ebf8e0fbc063bd79534d0f2806c217fda1aa21432b70564bfe052f302f1c"
+        },
+        {
+          "name": "rsid.awt.selten.10",
+          "bytes": 500000000,
+          "sha256": "0f71afc179901fe3e7ca4e69cef99b3339977687d41c452196b679ddcdcc629f"
+        },
+        {
+          "name": "rsid.awt.selten.11",
+          "bytes": 273261709,
+          "sha256": "b6152b72f26b3dddd55dd105300c4810a3c8330700d6e8555b420f0aca1d4638"
+        }
+      ]
+    },
+    {
+      "name": "gencode.v19.transkripte.gtf.gz",
+      "group": "grch37",
+      "bytes": 23300336,
+      "sha256": "9da563d584b422bd3fe744d6d83b4f240b957fc7252035820d0bba295968c2cc",
+      "release": "GENCODE 19",
+      "license": "EMBL-EBI Terms of Use (open access)"
+    },
+    {
+      "name": "grch37_to_grch38.over.chain.gz",
+      "group": "grch37",
+      "bytes": 224754,
+      "sha256": "bde476e07796562c4f4568d1fa7d292900241ef571e48030f2ac1aa7ede4c206",
+      "release": "UCSC hg19ToHg38",
+      "license": "UCSC Chain File, free for non-commercial use; commercial use needs a UCSC license (https://genome.ucsc.edu/license/)",
+      "url": "https://storage.googleapis.com/hail-common/references/grch37_to_grch38.over.chain.gz"
+    }
+  ]
+}

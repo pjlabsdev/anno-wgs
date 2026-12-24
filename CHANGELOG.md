@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- HCSQ auch mit Indels und MNVs: Varianten im selben Codon auf demselben Haplotyp werden
+  zu einem Allel zusammengesetzt und gemeinsam bewertet. HGDP+1KG chr19 (ungesehen): 138
+  von 138 Fällen richtig, Einzelangaben nach VEP-Regeln 0 von 138; simuliert 9.453 von
+  9.453. Prüfbefehl `anno-wgs-validate haplotyp-indel`. `ANNO_HCSQ_INDEL=0` stellt die
+  alte Ausgabe byte-gleich her (HG002 md5 d14a517f).
+- Prüfung auf GitHub: ein Lauf je Stand eines PR statt zwei, überholte Läufe enden selbst.
+- Datenpaket laden: `anno-wgs paket laden ORDNER [--rsid] [--grch37]` holt das Paket
+  nach dem eingebauten Manifest (Größe, SHA-256, Stand, Lizenz), in Stücken von
+  500 MB, mit Fortsetzen und bis zu fünf Versuchen; `paket pruefen`, `paket liste`
+  und `paket clinvar` (aktuelles ClinVar von NCBI). Neue Codes NW-E017 und NW-E018.
+  `anno-wgs-paket manifest` baut das Manifest.
+- Berichtsteil: `annotate --report` oder `anno-wgs report` schreibt
+  `PREFIX.report.json` (`genome.report.v1`), `PREFIX.html` und `PREFIX.variants.tsv`:
+  pathogene Varianten aus ClinVar, Gene der Liste ACMG SF v3.3, seltene Varianten mit
+  hoher Wirkung, Zählungen je Folge und Häufigkeit. Gegen eine eigene Verknüpfung mit
+  ClinVar (`anno-wgs-validate bericht`): 306.115 von 306.115 gefunden, 0 überzählig,
+  Gen in 305.998 von 306.080 Fällen gleich. HG002 ganz 12 s. Ohne `--report`
+  ändert sich nichts.
+- Fehlercodes heißen jetzt `NW-E…` statt `AW-E…`, weil apoe-wgs `AW-E…` seit seiner
+  Version 1.0.0 benutzt. Die Nummern bleiben.
 - GRCh37 (b37, hs37d5, hg19): das Build wird an den Längen der Hauptchromosomen in
   der FASTA (`.fai`) und im VCF-Kopf (`##contig`) erkannt. CSQ, HGVSc und HGVSp
   laufen auf GRCh37 mit GENCODE v19, HGVSg mit den GRCh37-Kennungen
@@ -11,7 +31,7 @@
   Blocks auf einem Hauptchromosom, bei Indels mit dem ganzen Wiederholungsbereich
   (`ANNO_LIFT_WIEDERHOLUNG=0` schaltet das ab). Chromosomennamen `1`/`chr1` und
   `MT`/`chrM` werden angeglichen. Ein anderes Build, gemischte Contigs oder VCF und
-  Referenz auf verschiedenen Builds brechen mit dem neuen Code AW-E016 ab
+  Referenz auf verschiedenen Builds brechen mit dem neuen Code NW-E016 ab
   (`ANNO_BUILD_PRUEFEN=0` schaltet die Prüfung ab, dann gilt GRCh38). GRCh38-Ausgabe
   HG002 byte-gleich (md5 d14a517f).
   - Übertragung gegen ClinVar (2018-10-28 GRCh37 gegen 2025-05-04 GRCh38, gleiche
@@ -284,9 +304,9 @@
   (HG002 ganz md5 d14a517f…). Kosten auf HG002 ganz, je 3 Läufe abwechselnd:
   Median 66,4 s mit und 65,6 s ohne Protokoll (innerhalb der Streuung, Kopf
   mit Prüfsummen 0,1 s).
-- Feste Fehlercodes `AW-E001` bis `AW-E099` mit Was, Ursache und was zu tun ist
+- Feste Fehlercodes `NW-E001` bis `NW-E099` mit Was, Ursache und was zu tun ist
   (`src/fehler.rs`, `docs/handbuch/fehler.md`, Test: jeder Code im Handbuch);
-  falscher Aufruf endet mit Rückgabewert 2, sonst 1; Panics werden `AW-E099`.
+  falscher Aufruf endet mit Rückgabewert 2, sonst 1; Panics werden `NW-E099`.
 - `anno-wgs diag PREFIX`: Diagnosepaket `PREFIX.diag.tar` (Protokoll und
   Version, keine Ergebnisse).
 - `anno-wgs mcp`: MCP-Server über stdio für Claude und andere Agenten

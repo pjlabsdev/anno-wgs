@@ -17,10 +17,14 @@ Jede Tempo-Änderung hat einen Schalter, der den alten Weg herstellt; die Ausgab
 | Variable | Wirkung bei `=0` |
 |---|---|
 | `ANNO_HAPLOTYP` | keine HCSQ |
+| `ANNO_HCSQ_INDEL` | HCSQ nur aus SNVs, ohne Indels und MNVs |
 | `ANNO_HGVSG_REPEAT` | HGVSg ohne Wiederholungsschreibweise |
 | `ANNO_SEQEDITS` | Referenzpeptid ohne SeqEdits (Selenocystein, initial_met) |
 | `ANNO_CSQ_ERSETZEN` | vorhandenes INFO/CSQ bleibt stehen |
 | `ANNO_BUILD_PRUEFEN` | Build der VCF und FASTA nicht prüfen (dann gilt GRCh38) |
+| `ANNO_LANG=de` | erste Sprache der [Ergebnisseite](formate/bericht.md) (`de` oder `en`; sonst nach `LANG`) |
+| `ANNO_PAKET_QUELLE=<url>` | andere Quelle für [`paket laden`](befehle/paketladen.md) |
+| `ANNO_LADEN_PAUSE_MS=<n>` | Pause vor dem zweiten Ladeversuch in Millisekunden (Vorgabe 1000, danach je doppelt) |
 | `ANNO_LIFT_WIEDERHOLUNG` | GRCh37: Wiederholungsbereich von Indels bei der Übertragung nach GRCh38 nicht prüfen ([GRCh37](verfahren/grch37.md)) |
 | `ANNO_GCIO` | Ein- und Ausgabe nur als VCF-Text/gzip |
 

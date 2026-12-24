@@ -103,14 +103,14 @@ fn protokoll_fehler_und_diag() {
     // Fehlercodes: fehlende Eingabe, leere Eingabe, falscher Aufruf, diag ohne Protokoll.
     let r = anno(&["annotate", "--gtf", gtf, "--fasta", &fa, "-i", &d("fehlt.vcf"), "-o", &d("f.vcf.gz")], &[]);
     assert_eq!(r.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&r.stderr).contains("AW-E010"));
+    assert!(String::from_utf8_lossy(&r.stderr).contains("NW-E010"));
     std::fs::write(d("leer.vcf"), b"").unwrap();
     let r = anno(&["annotate", "--gtf", gtf, "--fasta", &fa, "-i", &d("leer.vcf"), "-o", &d("f.vcf.gz")], &[]);
-    assert!(String::from_utf8_lossy(&r.stderr).contains("AW-E011"));
+    assert!(String::from_utf8_lossy(&r.stderr).contains("NW-E011"));
     let r = anno(&["annotate", "--gtf", gtf, "--fasta", &fa, "-i", &vcf, "-o", &d("f.vcf.gz"), "--wie"], &[]);
     assert_eq!(r.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&r.stderr).contains("AW-E001"));
+    assert!(String::from_utf8_lossy(&r.stderr).contains("NW-E001"));
     let r = anno(&["diag", &d("gibtsnicht")], &[]);
-    assert!(String::from_utf8_lossy(&r.stderr).contains("AW-E021"));
+    assert!(String::from_utf8_lossy(&r.stderr).contains("NW-E021"));
     let _ = std::fs::remove_dir_all(&dir);
 }
