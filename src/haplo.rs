@@ -12,6 +12,11 @@
 //! gemeinsame Allel gebildet und wie eine einzelne Variante nach den VEP-Regeln
 //! bewertet (`mit_indels`). `ANNO_HCSQ_INDEL=0`: nur SNVs wie bisher. Gruppen mit
 //! Indel oder MNV brauchen alle Teile in einem Exon.
+//!
+//! Verschiebt ein Indel das Leseraster und ein späteres auf demselben Haplotyp stellt es
+//! wieder her, gehören beide und alles dazwischen zusammen, auch in verschiedenen Codons
+//! (`ANNO_HCSQ_RASTER=0`: nur gemeinsame Codons). HGDP+1KG chr21 und chr22: 340 von 346
+//! Haplotypen mit mindestens zwei Rasterverschiebungen in einem Transkript heben sich auf.
 
 use crate::csq::{Ctx, Regeln, Var};
 use crate::index::Index;
@@ -32,6 +37,23 @@ pub fn schalter_indel() -> bool {
     *S.get_or_init(|| std::env::var("ANNO_HCSQ_INDEL").map(|v| v != "0").unwrap_or(true))
 }
 
+/// Schalter `ANNO_HCSQ_RASTER=0`: Rasterverschiebungen nur im selben Codon verbinden.
+pub fn schalter_raster() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_HCSQ_RASTER").map(|v| v != "0").unwrap_or(true))
+}
+
+/// So weit (Basen) darf die nächste Rasterverschiebung entfernt sein. In HGDP+1KG chr21
+/// und chr22 liegen alle aufhebenden Partner höchstens 25 Basen auseinander.
+pub const RASTER_WEITE: i64 = 100;
+/// Dasselbe zwischen ganzen Zeilen: POS und REF können um eine Base neben der Änderung liegen.
+const RASTER_ZEILEN: i64 = RASTER_WEITE + 2;
+
+/// Hat die Zeile ein Allel, das das Leseraster verschieben kann?
+fn raster_zeile(r: &str, a: &str) -> bool {
+    a.split(',').any(|x| !x.starts_with(['<', '*', '.']) && (x.len() as i64 - r.len() as i64) % 3 != 0)
+}
+
 /// Darf ein Block vor einer Zeile an `naechste` enden? Nur wenn keine Variante des
 /// Blocks mit ihr im selben Codon liegen kann (HCSQ braucht alle Partner). Mit Indels
 /// zählt das Ende des REF-Allels, nicht nur der Anfang der letzten Zeile.
@@ -41,7 +63,13 @@ pub fn block_ende(block: &[String], naechste: i64) -> bool {
     if naechste <= letzte + 2 {
         return false;
     }
-    !schalter_indel() || block.iter().all(|l| naechste > anfang(l) + l.split('\t').nth(3).map(|r| r.len() as i64 - 1).unwrap_or(0) + 2)
+    !schalter_indel()
+        || block.iter().all(|l| {
+            let mut f = l.split('\t').skip(3);
+            let (r, a) = (f.next().unwrap_or(""), f.next().unwrap_or(""));
+            let weite = if schalter_raster() && raster_zeile(r, a) { RASTER_ZEILEN } else { 2 };
+            naechste > anfang(l) + (r.len() as i64 - 1).max(0) + weite
+        })
 }
 
 /// Ein SNV-Allel einer Zeile mit seiner Lage auf den beiden Haplotypen.
@@ -127,6 +155,37 @@ struct Allel {
     stuecke: Vec<Stueck>,
 }
 
+impl Allel {
+    /// Um wie viele Basen das Allel das Leseraster verschiebt (0, 1 oder 2).
+    fn raster(&self) -> i64 {
+        self.stuecke.iter().map(|(von, bis, neu)| neu.len() as i64 - (bis - von)).sum::<i64>().rem_euclid(3)
+    }
+}
+
+/// Abschnitte [von, bis) zwischen einer Rasterverschiebung und der, die das Raster wieder
+/// herstellt. `raster`: (von, bis, Verschiebung, ganz im Exon, Phasenblock), in Leserichtung.
+fn raster_abschnitte(raster: &[(i64, i64, i64, bool, Option<&String>)]) -> Vec<(i64, i64)> {
+    let mut out = Vec::new();
+    let mut offen: Option<(i64, i64, i64, Option<&String>)> = None;
+    for &(von, bis, d, ganz, ps) in raster {
+        // Ein Stück über den Exonrand, eine zu große Lücke oder ein anderer Phasenblock:
+        // Wirkung auf das Raster unbekannt, neu beginnen.
+        let passt = |o: &(i64, i64, i64, Option<&String>)| von - o.1 <= RASTER_WEITE && o.0 - bis <= RASTER_WEITE && (o.3.is_none() || ps.is_none() || o.3 == ps);
+        if !ganz {
+            offen = None;
+            continue;
+        }
+        let (a, e, x, b) = offen.take().filter(passt).unwrap_or((von, bis, 0, ps));
+        let x = (x + d) % 3;
+        if x == 0 {
+            out.push((a.min(von), e.max(bis)));
+        } else {
+            offen = Some((a.min(von), e.max(bis), x, b.or(ps)));
+        }
+    }
+    out
+}
+
 fn allele(zi: usize, t: &[&str]) -> Vec<Allel> {
     let Ok(pos) = t[1].parse::<i64>() else { return vec![] };
     let r = t[3].as_bytes();
@@ -156,15 +215,16 @@ fn allele(zi: usize, t: &[&str]) -> Vec<Allel> {
     out
 }
 
-/// Berührte Codon-Bereiche und ob das Allel ganz im kodierenden Teil eines Exons liegt.
-type Lage = (Vec<(i64, i64)>, bool);
+/// Berührte Codon-Bereiche, ob das Allel ganz im kodierenden Teil eines Exons liegt und
+/// ob es ihn überhaupt berührt (auch eine Einfügung genau zwischen zwei Codons).
+type Lage = (Vec<(i64, i64)>, bool, bool);
 
 /// Codons (0-basiert, Bereiche), die ein Allel in einem Transkript berührt, und ob es
 /// ganz im kodierenden Teil eines Exons liegt. Eine Einfügung genau zwischen zwei
 /// Codons berührt keines.
 fn beruehrt(tx: &crate::tx::Tx, a: &Allel) -> Lage {
     let ph = tx.start_phase.max(0);
-    let (mut c, mut ganz) = (Vec::new(), true);
+    let (mut c, mut ganz, mut cds_da) = (Vec::new(), true, false);
     for (von, bis, _) in &a.stuecke {
         if von == bis {
             let cds = |g: i64| match tx.genomic2cds(g, g).as_slice() {
@@ -175,6 +235,7 @@ fn beruehrt(tx: &crate::tx::Tx, a: &Allel) -> Lage {
             let (x, y) = if tx.strand < 0 { (cds(*von), cds(von - 1)) } else { (cds(von - 1), cds(*von)) };
             match (x, y) {
                 (Some(x), Some(y)) if y == x + 1 => {
+                    cds_da = true;
                     if y % 3 != 0 {
                         c.push((x / 3, x / 3));
                     }
@@ -182,7 +243,7 @@ fn beruehrt(tx: &crate::tx::Tx, a: &Allel) -> Lage {
                 (None, None) => {}
                 (x, y) => {
                     // Am Rand eines Exons oder der CDS.
-                    ganz = false;
+                    (ganz, cds_da) = (false, true);
                     c.extend(x.filter(|x| x % 3 != 2).map(|x| (x / 3, x / 3)));
                     c.extend(y.filter(|y| y % 3 != 0).map(|y| (y / 3, y / 3)));
                 }
@@ -192,12 +253,13 @@ fn beruehrt(tx: &crate::tx::Tx, a: &Allel) -> Lage {
             ganz &= matches!(seg.as_slice(), [Seg::Coord(..)]);
             for s in seg {
                 if let Seg::Coord(x, y) = s {
+                    cds_da = true;
                     c.push(((x - 1 + ph) / 3, (y - 1 + ph) / 3));
                 }
             }
         }
     }
-    (c, ganz)
+    (c, ganz, cds_da)
 }
 
 /// Codon eines Haplotyps einer Probe: (Transkript, Codon, Probe, Haplotyp).
@@ -210,6 +272,8 @@ fn mit_indels(idx: &Index, seq: &[u8], regeln: Regeln, zeilen: &[String], eintra
     let mut n = 0u64;
     // Anfang und letzte REF-Base je Zeile, dazu das längste REF im Block.
     let mut lage: Vec<(i64, i64)> = Vec::with_capacity(zeilen.len());
+    // Zeilen, die das Leseraster verschieben können.
+    let mut raster: Vec<bool> = Vec::with_capacity(zeilen.len());
     let mut kern: Vec<usize> = Vec::new();
     for (zi, l) in zeilen.iter().enumerate() {
         let mut f = l.split('\t');
@@ -217,6 +281,7 @@ fn mit_indels(idx: &Index, seq: &[u8], regeln: Regeln, zeilen: &[String], eintra
         let r = f.nth(1).unwrap_or("");
         let a = f.next().unwrap_or("");
         lage.push((pos, pos + r.len().max(1) as i64 - 1));
+        raster.push(schalter_raster() && raster_zeile(r, a));
         if r.len() > 1 || a.split(',').any(|x| x.len() > 1 && !x.starts_with(['<', '*'])) {
             kern.push(zi);
         }
@@ -227,15 +292,22 @@ fn mit_indels(idx: &Index, seq: &[u8], regeln: Regeln, zeilen: &[String], eintra
         if fertig.contains(&zi) {
             continue;
         }
-        // Alle Zeilen, die über höchstens zwei Basen Abstand zusammenhängen.
+        // Alle Zeilen, die über höchstens zwei Basen Abstand zusammenhängen, dazu
+        // Rasterverschiebungen bis RASTER_WEITE und alles dazwischen.
         let (mut lo, mut hi) = lage[zi];
+        let mut rl = if raster[zi] { Some(lage[zi]) } else { None };
         let mut z: BTreeSet<usize> = BTreeSet::from([zi]);
         loop {
             let vorher = z.len();
-            let von = lage.partition_point(|x| x.0 < lo - 3 - laengstes);
-            for (k, x) in lage.iter().enumerate().skip(von).take_while(|(_, x)| x.0 <= hi + 3) {
-                if x.1 >= lo - 3 {
+            let weite = if rl.is_some() { RASTER_ZEILEN } else { 3 };
+            let von = lage.partition_point(|x| x.0 < lo - weite - laengstes);
+            for (k, x) in lage.iter().enumerate().skip(von).take_while(|(_, x)| x.0 <= hi + weite) {
+                let nah = x.0 <= hi + 3 && x.1 >= lo - 3;
+                if nah || (raster[k] && rl.is_some_and(|(a, b)| x.0 <= b + RASTER_ZEILEN && x.1 >= a - RASTER_ZEILEN)) {
                     z.insert(k);
+                    if raster[k] {
+                        rl = Some(rl.map_or(*x, |(a, b)| (a.min(x.0), b.max(x.1))));
+                    }
                 }
             }
             for k in &z {
@@ -258,7 +330,7 @@ fn mit_indels(idx: &Index, seq: &[u8], regeln: Regeln, zeilen: &[String], eintra
         let al: Vec<Allel> = felder.iter().flat_map(|(k, t)| allele(*k, t)).collect();
         let lagen: Vec<Vec<Lage>> = tis.iter().map(|&ti| al.iter().map(|a| beruehrt(&idx.txs[ti], a)).collect()).collect();
         // Transkripte, in denen ein Indel oder MNV ein Codon berührt.
-        let aktiv: Vec<usize> = (0..tis.len()).filter(|&j| al.iter().zip(&lagen[j]).any(|(a, b)| !a.snv && !b.0.is_empty())).collect();
+        let aktiv: Vec<usize> = (0..tis.len()).filter(|&j| al.iter().zip(&lagen[j]).any(|(a, b)| !a.snv && (!b.0.is_empty() || (b.2 && schalter_raster() && a.raster() != 0)))).collect();
         if aktiv.is_empty() {
             continue;
         }
@@ -294,15 +366,35 @@ fn mit_indels(idx: &Index, seq: &[u8], regeln: Regeln, zeilen: &[String], eintra
                 for &j in &aktiv {
                     let ti = tis[j];
                     let codons = |a: usize| &lagen[j][a].0;
-                    // Zusammenhängende Gruppen über gemeinsame Codons.
-                    let mut offen: Vec<usize> = (0..traeger.len()).filter(|&i| !codons(traeger[i].0).is_empty()).collect();
+                    // Abschnitte mit verschobenem Leseraster, das am Ende wieder stimmt.
+                    let abschnitte = if schalter_raster() {
+                        let mut v: Vec<(i64, i64, i64, bool, Option<&String>)> = traeger
+                            .iter()
+                            .filter(|(a, _)| al[*a].raster() != 0 && lagen[j][*a].2)
+                            .map(|(a, ps)| (al[*a].stuecke[0].0, al[*a].stuecke[0].1, al[*a].raster(), lagen[j][*a].1, ps.as_ref()))
+                            .collect();
+                        v.sort_by_key(|x| (x.0, x.1));
+                        // In Leserichtung: eine Verschiebung wirkt nur auf das, was danach kommt.
+                        if idx.txs[ti].strand < 0 {
+                            v.reverse();
+                        }
+                        raster_abschnitte(&v)
+                    } else {
+                        vec![]
+                    };
+                    let im = |a: usize, (lo, hi): (i64, i64)| {
+                        lagen[j][a].2 && al[a].stuecke.iter().any(|(v, b, _)| if v == b { (lo < *v && *v < hi) || ((lo == *v || hi == *v) && al[a].raster() != 0) } else { *v < hi && *b > lo })
+                    };
+                    // Zusammenhängende Gruppen über gemeinsame Codons oder Abschnitte.
+                    let mut offen: Vec<usize> = (0..traeger.len()).filter(|&i| !codons(traeger[i].0).is_empty() || abschnitte.iter().any(|&x| im(traeger[i].0, x))).collect();
                     while let Some(erster) = offen.pop() {
                         let mut gr = vec![erster];
                         let mut i = 0;
                         while i < gr.len() {
                             let c = codons(traeger[gr[i]].0);
                             offen.retain(|&o| {
-                                let nah = codons(traeger[o].0).iter().any(|x| c.iter().any(|y| x.0 <= y.1 && y.0 <= x.1));
+                                let nah = codons(traeger[o].0).iter().any(|x| c.iter().any(|y| x.0 <= y.1 && y.0 <= x.1))
+                                    || abschnitte.iter().any(|&x| im(traeger[o].0, x) && im(traeger[gr[i]].0, x));
                                 if nah {
                                     gr.push(o);
                                 }
