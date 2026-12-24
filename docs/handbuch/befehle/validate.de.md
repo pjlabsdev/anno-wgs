@@ -6,6 +6,7 @@ Messprogramm gegen unabhängige Wahrheiten und gegen VEP. Die Zahlen in PRs und 
 |---|---|
 | `vep <gtf> <fasta> <vep.txt.gz> <chrom> <105\|116> [unterschiede.tsv]` | CSQ gegen eine VEP-Ausgabe vergleichen |
 | `vcf <gtf> <fasta> <datei.vcf.gz> <chrom> <105\|116\|85> [unterschiede.tsv]` | CSQ gegen VEP-Felder in einer VCF (z. B. gnomAD) vergleichen; `85` für gnomAD v2.1.1 auf GRCh37 (Regeln 105, Schreibweisen von VEP 85 angeglichen) |
+| `protein <gtf> <fasta> <chrom> <anzahl> [saat] [116\|105] [fehler.tsv]` | HGVSc, HGVSp und Folge simulierter Varianten gegen die Sequenz selbst, ohne VEP: Variante in das Transkript einsetzen, übersetzen, vergleichen ([Verfahren](../verfahren/csq.de.md)) |
 | `clinvar ...` | HGVSg gegen ClinVar |
 | `hgvsg-vep ...` | HGVSg von VEP gegen ClinVar |
 | `namen ...` | HGVSc/HGVSp gegen ClinVar-Namen auf dem MANE-Transkript |

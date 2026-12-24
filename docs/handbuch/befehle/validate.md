@@ -6,6 +6,7 @@ Measures against independent truths and against VEP. The numbers in pull request
 |---|---|
 | `vep <gtf> <fasta> <vep.txt.gz> <chrom> <105\|116> [differences.tsv]` | compare CSQ with a VEP output |
 | `vcf <gtf> <fasta> <file.vcf.gz> <chrom> <105\|116\|85> [differences.tsv]` | compare CSQ with VEP fields in a VCF (e.g. gnomAD); `85` for gnomAD v2.1.1 on GRCh37 (rules 105, spellings of VEP 85 aligned) |
+| `protein <gtf> <fasta> <chrom> <number> [seed] [116\|105] [errors.tsv]` | HGVSc, HGVSp and consequence of simulated variants against the sequence itself, without VEP: put the variant into the transcript, translate, compare ([how](../verfahren/csq.md)) |
 | `clinvar ...` | HGVSg against ClinVar |
 | `hgvsg-vep ...` | HGVSg of VEP against ClinVar |
 | `namen ...` | HGVSc/HGVSp against ClinVar names on the MANE transcript |

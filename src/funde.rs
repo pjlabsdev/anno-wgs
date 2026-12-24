@@ -600,7 +600,7 @@ pub struct Ergebnis {
 /// Ergebnis bleibt in Dateireihenfolge.
 pub fn sammeln(pfad: &str, probe: Option<&str>, threads: usize) -> io::Result<Ergebnis> {
     let falsch = |e: String| io::Error::new(io::ErrorKind::InvalidData, e);
-    let mut r = gc_io::vcf::Reader::open(pfad, threads.clamp(1, 4))?;
+    let mut r = crate::annotate::vcf_oeffnen(std::path::Path::new(pfad), threads.clamp(1, 4))?;
     let kopf = Kopf::lesen(&r.header.to_vcf_text(), probe).map_err(falsch)?;
     let n = threads.max(1);
     type Block = (Zahlen, Vec<Fund>);

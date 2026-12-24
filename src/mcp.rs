@@ -89,7 +89,7 @@ fn werkzeuge() -> Value {
          "inputSchema": s(json!({"run_id": {"type": "string"}, "prefix": {"type": "string"}}), &[]),
          "annotations": {"readOnlyHint": true, "openWorldHint": false}},
         {"name": "run_cancel", "title": "Stop a run",
-         "description": "Stops a run that this server started. Its partial output stays; the log ends without end_run.",
+         "description": "Stops a run that this server started. Its partial output stays as OUTPUT.part; the log ends without end_run.",
          "inputSchema": s(json!({"run_id": {"type": "string"}}), &["run_id"]),
          "annotations": {"readOnlyHint": false, "destructiveHint": true, "openWorldHint": false}},
         {"name": "result_read", "title": "Read annotated variants",
@@ -158,7 +158,7 @@ fn felder(kopf: &str, id: &str) -> Vec<String> {
 
 /// Sätze einer Ausgabe lesen, gefiltert; höchstens `limit`.
 fn saetze(ausgabe: &str, filter: &dyn Fn(&str) -> bool, limit: usize) -> Result<(Vec<Value>, u64), String> {
-    let mut r = gc_io::vcf::Reader::open(ausgabe, 2).map_err(|e| format!("{ausgabe}: {e}"))?;
+    let mut r = crate::annotate::vcf_oeffnen(std::path::Path::new(ausgabe), 2).map_err(|e| format!("{ausgabe}: {e}"))?;
     let kopf = r.header.to_vcf_text();
     let (csq, hcsq) = (felder(&kopf, "CSQ"), felder(&kopf, "HCSQ"));
     let (mut v, mut n) = (vec![], 0u64);
@@ -287,7 +287,7 @@ impl Server {
                     let _ = r.kind.kill();
                     let _ = r.kind.wait();
                 }
-                Ok(json!({"run_id": id, "stopped": lief, "note": if lief { "run stopped; partial output stays" } else { "the run had already ended" }}))
+                Ok(json!({"run_id": id, "stopped": lief, "note": if lief { "run stopped; partial output stays as OUTPUT.part" } else { "the run had already ended" }}))
             }
             "result_read" => {
                 let ausgabe = arg(a, "output").ok_or("output missing")?;

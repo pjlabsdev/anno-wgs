@@ -1,0 +1,12 @@
+chr21: 60000 Varianten, 745323 Paare aus Variante und Transkript
+Prüfung	geprüft	falsch
+Folge am Protein	554030	29
+Folge am Start	571874	211
+Folge und HGVSp nahe einem Transkriptende	29530	2887
+HGVSc	594948	48
+HGVSc nahe einem Transkriptende	342535	31954
+HGVSc über ein Transkriptende	130973	89383
+HGVSc, 3'-Regel	455482	0
+HGVSp	550714	1379
+HGVSp am Start	696	362
+HGVSp, CDS ohne einfachen Stopp	16462	39

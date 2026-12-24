@@ -518,7 +518,7 @@ pub fn clinvar(quelle: &str, ordner: &Path) -> Result<(u64, String), Fehler> {
 
 /// `##fileDate` und `##reference` der ClinVar-VCF.
 fn clinvar_kopf(p: &str) -> io::Result<(String, String)> {
-    let r = gc_io::vcf::Reader::open(p, 1)?;
+    let r = crate::annotate::vcf_oeffnen(Path::new(p), 1)?;
     let k = r.header.to_vcf_text();
     let wert = |s: &str| k.lines().find_map(|l| l.strip_prefix(s)).unwrap_or("").trim().to_string();
     Ok((wert("##fileDate="), wert("##reference=")))

@@ -13,8 +13,8 @@ anno-wgs --version
 | Option | Meaning |
 |---|---|
 | `--fasta` | reference GRCh38 or GRCh37 (FASTA with `.fai`), required; the build is recognised ([GRCh37](../verfahren/grch37.md)) |
-| `-i`, `--input` | input VCF, VCF.gz or BCF, required |
-| `-o`, `--output` | output by file name: `.bcf`, `.vcf.gz` (BGZF), otherwise VCF; `-` = standard output |
+| `-i`, `--input` | input VCF, VCF.gz (BGZF or ordinary gzip) or BCF, required |
+| `-o`, `--output` | output by file name: `.bcf`, `.vcf.gz` (BGZF), otherwise VCF; `-` = standard output. Written as `<output>.part` and renamed when complete; must not be the input |
 | `--pack` | [data pack folder](../formate/paketordner.md): transcripts, gnomAD, ClinVar, rsIDs, unless given on their own |
 | `--gtf` | GENCODE transcripts (GTF, also shortened by `anno-wgs-paket transkripte`) |
 | `--gnomad` | [gnomAD pack](../formate/agp.md) |
@@ -29,7 +29,7 @@ anno-wgs --version
 
 The German names `--paket`, `--kette` and `--regeln` work too.
 
-At the end standard error shows counts: lines, annotated and skipped alleles, CSQ entries, hits in gnomAD, ClinVar and dbSNP, run time. `ANNO_ZEIT=1` adds the computing time per step.
+At the end standard error shows counts: lines, annotated and skipped alleles, CSQ entries, hits in gnomAD, ClinVar and dbSNP, run time. A warning before them names lines without annotation: REF does not match the reference, chromosome missing in the reference, or line not readable. `ANNO_ZEIT=1` adds the computing time per step.
 
 What goes into the output: [output VCF](../formate/ausgabe.md). Every run writes a [run log](../formate/protokoll.md); if it ends with an error, the log and standard error show an [error code](../fehler.md).
 

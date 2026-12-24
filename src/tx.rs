@@ -43,6 +43,8 @@ pub struct Tx {
     /// GENCODE-Tag non_ATG_start: Ensembl führt dafür die SeqEdit initial_met (Met an Position 1).
     pub non_atg_start: bool,
     pub seleno: Vec<i64>,
+    /// Biotyp miRNA: Abschnitte der reifen miRNA, genomisch.
+    pub reif: Vec<(i64, i64)>,
     pub table: u8,
     pub spliced: Vec<u8>,
     pub translateable: Vec<u8>,
@@ -609,6 +611,7 @@ impl RawTxPub {
             non_atg_start: has("non_ATG_start"),
             cds_end_nf: has("cds_end_NF"),
             seleno: Vec::new(),
+            reif: Vec::new(),
             table: if r.chrom == "chrM" || r.chrom == "MT" { 2 } else { 1 },
             spliced,
             translateable: Vec::new(),
@@ -617,6 +620,9 @@ impl RawTxPub {
             has_frameshift_intron: has_fs,
             ord_art: Default::default(),
         };
+        if tx.biotype == "miRNA" {
+            tx.reif = crate::mirna::reife(&tx.chrom, chrom_seq.len(), strand, tx.start, tx.end);
+        }
         if !r.cds.is_empty() {
             let mut lo = i64::MAX;
             let mut hi = i64::MIN;

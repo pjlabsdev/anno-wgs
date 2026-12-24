@@ -1,0 +1,11 @@
+chrM: 20000 Varianten, 20153 Paare aus Variante und Transkript
+Prüfung	geprüft	falsch
+Folge am Protein	10197	0
+Folge am Start	19998	36
+Folge und HGVSp nahe einem Transkriptende	4455	801
+HGVSc	20023	22
+HGVSc nahe einem Transkriptende	2132	319
+HGVSc über ein Transkriptende	813	545
+HGVSc, 3'-Regel	15381	0
+HGVSp	10167	2777
+HGVSp, CDS ohne einfachen Stopp	9774	2822

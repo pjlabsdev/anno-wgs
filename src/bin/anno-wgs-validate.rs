@@ -8,7 +8,7 @@
 //! unverändert. Feldfolge in beiden Fällen siehe `F_*`. Verglichen wird je
 //! Variante und Transkript.
 
-use anno_wgs::csq::{Ctx, Regeln, Var};
+use anno_wgs::csq::{Ctx, Regeln, TxOut, Var};
 use anno_wgs::fasta::Fasta;
 use anno_wgs::hgvs::hgvsg;
 use anno_wgs::index::Index;
@@ -1170,6 +1170,73 @@ fn run_cds_filtern(a: &[String]) {
     println!("Datensätze {n}, an MANE-CDS {k}");
 }
 
+/// `protein <gtf> <fasta> <chrom> <anzahl> [saat] [regeln] [fehler.tsv]`: simulierte Varianten in
+/// CDS-Exons, HGVSc, HGVSp und Folge gegen die am Genom veränderte Sequenz (`pruefung`).
+/// Dazu HGVSc von Indels an beiden Enden jedes kodierenden Transkripts.
+/// Stand VEP: ANNO_MT=0 ANNO_HGVSP_PROTEIN=0 ANNO_FOLGE=0 ANNO_HGVSC_ENDE=0.
+fn run_protein(a: &[String]) {
+    use anno_wgs::pruefung::{an_den_enden, simuliere, Befund, Pruefer};
+    let seq = Fasta::open(Path::new(&a[3])).expect("FASTA").chrom(&a[4]).expect("Chromosom").to_vec();
+    let raws = read_gtf(Path::new(&a[2]), &[a[4].clone(), format!("chr{}", a[4])]).expect("GTF");
+    let mut txs: Vec<Tx> = raws.into_iter().map(|r| r.build(&seq)).collect();
+    txs.sort_by_key(|t| t.start);
+    let pr: Vec<Option<Pruefer>> = txs.iter().map(Pruefer::new).collect();
+    let saat = a.get(6).map_or(1, |x| x.parse().expect("Saat"));
+    let regeln = if a.get(7).is_some_and(|x| x == "105") { Regeln::V105 } else { Regeln::V116 };
+    let var = simuliere(&seq, &txs, a[5].parse().expect("Anzahl"), saat);
+    let mut out: Box<dyn Write> = match a.get(8) {
+        Some(p) => Box::new(BufWriter::new(File::create(p).expect("Ausgabe"))),
+        None => Box::new(std::io::sink()),
+    };
+    writeln!(out, "POS\tREF\tALT\tTranskript\tGen\tFolge\tHGVSc\tHGVSp\tPrüfung\tFehler").unwrap();
+    let mut z: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+    let mut melde = |b: Befund, (pos, r, al): (i64, &[u8], &[u8]), t: &Tx, o: &TxOut| {
+        let e = z.entry(b.art).or_default();
+        e.0 += 1;
+        if let Some(f) = b.fehler {
+            e.1 += 1;
+            let (c, h) = (o.hgvsc.as_deref().unwrap_or(""), o.hgvsp.as_deref().unwrap_or(""));
+            let (r, al) = (String::from_utf8_lossy(r), String::from_utf8_lossy(al));
+            writeln!(out, "{pos}\t{r}\t{al}\t{}\t{}\t{}\t{c}\t{h}\t{}\t{f}", t.id_v(), t.gene_name, o.consequences.join("&"), b.art).unwrap();
+        }
+    };
+    let (mut ab, mut paare) = (0, 0u64);
+    let laengstes = txs.iter().map(|t| t.end - t.start).max().unwrap_or(0);
+    for (pos, r, al) in &var {
+        let v = Var::from_vcf(*pos, r, al);
+        while txs.get(ab).is_some_and(|t| t.start + laengstes < *pos) {
+            ab += 1;
+        }
+        for (t, p) in txs[ab..].iter().zip(&pr[ab..]).take_while(|x| x.0.start <= v.end + 1) {
+            let Some(p) = p.as_ref().filter(|_| t.end >= v.start - 1) else { continue };
+            let o = Ctx::new(t, &v, regeln).output(Some(&seq));
+            paare += 1;
+            for b in p.pruefe(&v, &o) {
+                melde(b, (*pos, r, al), t, &o);
+            }
+        }
+    }
+    for (t, p) in txs.iter().zip(&pr) {
+        let Some(p) = p else { continue };
+        for (pos, r, al) in &an_den_enden(&seq, t) {
+            let v = Var::from_vcf(*pos, r, al);
+            let o = Ctx::new(t, &v, regeln).output(Some(&seq));
+            let innen = p.pruefe(&v, &o).into_iter().filter(|b| b.art != "HGVSc, 3'-Regel").map(|b| {
+                let art = if b.art == "HGVSc" { "HGVSc nahe einem Transkriptende" } else { "Folge und HGVSp nahe einem Transkriptende" };
+                Befund { art, ..b }
+            });
+            for b in innen.chain(p.pruefe_rand(&seq, &v, &o)) {
+                melde(b, (*pos, r, al), t, &o);
+            }
+        }
+    }
+    println!("{}: {} Varianten, {paare} Paare aus Variante und Transkript", a[4], var.len());
+    println!("Prüfung\tgeprüft\tfalsch");
+    for (k, (n, f)) in z {
+        println!("{k}\t{n}\t{f}");
+    }
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.len() >= 5 && a[1] == "cds-filtern" {
@@ -1206,6 +1273,10 @@ fn main() {
     }
     if a.len() >= 6 && a[1] == "builds" {
         run_builds(&a);
+        return;
+    }
+    if a.len() >= 6 && a[1] == "protein" {
+        run_protein(&a);
         return;
     }
     if a.len() >= 7 && a[1] == "clinvar" {

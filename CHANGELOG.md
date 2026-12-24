@@ -15,8 +15,31 @@ development history with every single measurement is in German:
 - Against VEP 105 (gnomAD 4.1 exomes, GENCODE 39): chr21 (development, 17,865,009 pairs of
   variant and transcript) and chr22 (check, 42,428,905 pairs) 100 % equal in all fields except
   Consequence, 99.9984 % and 99.9968 %. Unseen, measured once: chr13 (24,200,188 pairs) and
-  chr17 (115,179,000 pairs), again all fields 100 % except Consequence (657 and 3,877). Nearly
-  all differences are mature miRNAs, whose coordinates are missing in the GENCODE GTF.
+  chr17 (115,179,000 pairs), again all fields 100 % except Consequence (657 and 3,877). These
+  differences are mature miRNAs, whose positions are missing in the GENCODE GTF.
+- `mature_miRNA_variant` from a built-in table of the mature miRNAs in NCBI RefSeq (GRCh38 and
+  GRCh37). Differences to VEP 105 on chr21 285 to 2, chr22 1,339 to 18, chr13 657 to 0, chr17
+  3,877 to 52; chrX (34,092,528 pairs, measured for the first time) 50, chrY (512,671) 0.
+  `ANNO_MIRNA=0` turns it off.
+- Where VEP is wrong, the rules 116 now deviate, checked without VEP by putting simulated
+  variants into the transcript and translating it (`anno-wgs-validate protein`): of 1,279,336
+  protein names on chr21, chr22 and chrM 0 are wrong, by the rules of VEP 5,252.
+  - HGVSp of indels and MNVs comes from comparing both proteins (`ANNO_HGVSP_PROTEIN=0`: as VEP).
+  - Mitochondria use codon table 2 throughout, and ATA, ATC, ATG and ATT are start codons
+    (`ANNO_MT=0`). VEP translates frameshifts there with the nuclear table: 2,777 of 10,167 names
+    on chrM wrong.
+  - `start_lost`, `stop_lost`, `stop_gained` and `stop_retained_variant` of indels and MNVs follow
+    the protein (`ANNO_FOLGE=0`): 479 wrong consequences on the three chromosomes, now 0.
+  - HGVSc at the transcript ends (`ANNO_HGVSC_ENDE=0`: as VEP). VEP gives no HGVSc if the 3'
+    shift would leave the transcript; now the shift stops at the last base. VEP 116 also cuts
+    off variants that reach beyond the transcript, so that a deletion of 17 bases is named as a
+    deletion of 1; they now get an HGVSc only if an equivalent position lies fully inside. Around
+    the ends of all coding transcripts of chr21, chr22 and chrM 0 of 1,721,791 HGVSc are wrong
+    or missing, 436,814 by VEP rules; of the consequences and protein names there 0 of 129,503
+    are wrong, 12,935 by VEP rules.
+  - HG002, whole genome: 604 of 4,048,342 lines change. 549 HGVSc are new, 108 cut-off ones are
+    removed and 92 corrected. The number after `extTer` is now the position of the new stop, as
+    HGVS defines it.
 - Against VEP 116.3 (GTF mode, chr21, 17,867,266 pairs): all fields except FLAGS at least
   99.985 % equal.
 - HGVSg against ClinVar 2025-05-04, chr21: 17 differences in 40,887 (99.958 % equal), VEP
@@ -71,6 +94,19 @@ development history with every single measurement is in German:
   `anno-wgs mcp`. No genotypes in log or MCP answers.
 - Messages, handbook, README and `docs/ablauf.html` in English, German as second language
   (`ANNO_LANG=de`, `*.de.md`, `docs/ablauf.de.html`). Tests keep both in step.
+
+### Unusual and damaged input
+
+- A line whose REF does not match the reference gets no CSQ, and the run ends with a warning. A
+  variant from another build got a consequence before that looked right. `ANNO_REF_PRUEFEN=0`
+  annotates it as VEP does.
+- Lines that are not readable (fewer than 8 columns, no number in POS) and lines on chromosomes
+  missing in the reference are counted and reported. ALT equal to REF gets no CSQ.
+- Ordinary gzip is read, not only BGZF. A BGZF file without its end marker gives a warning, it is
+  probably truncated.
+- The output is written as `<output>.part` and renamed when complete, so a stopped run leaves no
+  half file that looks like a result. If `-i` and `-o` are the same file, the run stops with
+  NW-E022.
 
 ### Speed
 

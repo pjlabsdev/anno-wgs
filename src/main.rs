@@ -148,6 +148,9 @@ fn main() {
             if o.gtf.is_empty() || o.fasta.is_empty() || o.input.is_empty() {
                 falsch(&txt!("--gtf (or --pack), --fasta and -i are required", "--gtf (oder --paket), --fasta und -i sind nötig"));
             }
+            if anno_wgs::annotate::gleiche_datei(&o.input, &o.output) {
+                abbruch("NW-E022", &txt!("output and input are the same file: {}", "Ausgabe und Eingabe sind dieselbe Datei: {}", o.input));
+            }
             let mut eingaben: Vec<(&str, String)> = vec![("input", o.input.clone()), ("transcripts", o.gtf.clone()), ("reference", o.fasta.clone())];
             if let Some(k) = &o.kette {
                 eingaben.push(("chain", k.clone()));
@@ -210,6 +213,10 @@ fn main() {
                 Ok(z) => {
                     if z.zeilen != z.zeilen_aus {
                         pr::warnung("annotate", &format!("{} lines read, but {} written", z.zeilen, z.zeilen_aus));
+                    }
+                    for h in z.hinweise() {
+                        pr::warnung("annotate", &h);
+                        eprintln!("{}", txt!("anno-wgs: warning: {h}", "anno-wgs: Warnung: {h}"));
                     }
                     let mut aus = vec![];
                     if o.output != "-" {

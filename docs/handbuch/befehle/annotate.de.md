@@ -13,8 +13,8 @@ anno-wgs --version
 | Option | Bedeutung |
 |---|---|
 | `--fasta` | Referenz GRCh38 oder GRCh37 (FASTA mit `.fai`), Pflicht; das Build wird erkannt ([GRCh37](../verfahren/grch37.de.md)) |
-| `-i`, `--input` | Eingabe VCF, VCF.gz oder BCF, Pflicht |
-| `-o`, `--output` | Ausgabe nach Endung: `.bcf`, `.vcf.gz` (BGZF), sonst VCF; `-` = Standardausgabe |
+| `-i`, `--input` | Eingabe VCF, VCF.gz (BGZF oder gewöhnliches gzip) oder BCF, Pflicht |
+| `-o`, `--output` | Ausgabe nach Endung: `.bcf`, `.vcf.gz` (BGZF), sonst VCF; `-` = Standardausgabe. Entsteht als `<Ausgabe>.part` und wird umbenannt, wenn sie vollständig ist; darf nicht die Eingabe sein |
 | `--paket` | [Datenpaket-Ordner](../formate/paketordner.de.md): Transkripte, gnomAD, ClinVar, rsIDs, soweit nicht einzeln angegeben |
 | `--gtf` | GENCODE-Transkripte (GTF, auch gekürzt aus `anno-wgs-paket transkripte`) |
 | `--gnomad` | [gnomAD-Paket](../formate/agp.de.md) |
@@ -29,7 +29,7 @@ anno-wgs --version
 
 Die englischen Namen `--pack`, `--chain` und `--rules` gelten ebenso.
 
-Am Ende steht auf der Fehlerausgabe eine Zählung: Zeilen, annotierte und übersprungene Allele, CSQ-Einträge, Treffer in gnomAD, ClinVar und dbSNP, Laufzeit. Mit `ANNO_ZEIT=1` kommt die Rechenzeit je Schritt dazu.
+Am Ende steht auf der Fehlerausgabe eine Zählung: Zeilen, annotierte und übersprungene Allele, CSQ-Einträge, Treffer in gnomAD, ClinVar und dbSNP, Laufzeit. Ein Hinweis davor nennt Zeilen ohne Annotation: REF passt nicht zur Referenz, Chromosom fehlt in der Referenz oder Zeile nicht lesbar. Mit `ANNO_ZEIT=1` kommt die Rechenzeit je Schritt dazu.
 
 Was in die Ausgabe kommt: [Ausgabe-VCF](../formate/ausgabe.de.md). Jeder Lauf schreibt ein [Protokoll](../formate/protokoll.de.md); endet er mit Fehler, steht dort und auf der Fehlerausgabe ein [Fehlercode](../fehler.de.md).
 

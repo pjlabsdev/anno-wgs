@@ -222,6 +222,8 @@ pub struct Ctx<'a> {
     /// Alternatives Allel nach der Drehung für HGVSp (`shift_feature_seqs`).
     pub(crate) hgvs_alt: Option<Vec<u8>>,
     pub(crate) hgvs_cds_sh: Option<(Option<i64>, Option<i64>)>,
+    /// Wirkung auf das Protein aus `hgvsp_protein`.
+    pub(crate) wirkung: Option<crate::hgvs::Wirkung>,
 }
 
 /// Schalter `ANNO_SEQEDITS=0`: Referenzpeptid ohne SeqEdits der Translation
@@ -229,6 +231,30 @@ pub struct Ctx<'a> {
 pub(crate) fn schalter_seqedits() -> bool {
     static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *S.get_or_init(|| std::env::var("ANNO_SEQEDITS").map(|x| x != "0").unwrap_or(true))
+}
+
+/// Schalter `ANNO_MT=0`: Mitochondrien wie in VEP. VEP übersetzt für HGVSp
+/// (Rasterverschiebung, Stoppverlust, Duplikation) auch dort mit der Codontabelle des
+/// Zellkerns (`translate()` ohne Tabelle) und zählt ATT>ATC am Start als start_lost.
+fn schalter_mt() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_MT").map(|x| x != "0").unwrap_or(true))
+}
+
+/// Beginnt `codon` ein mitochondriales CDS mit einem gültigen Start? ATT, ATC, ATA und
+/// ATG werden dort als Met gelesen (NCBI-Tabelle 2; MT-ND2 beginnt mit ATT). GTG steht
+/// auch in der Tabelle, ist aber nur bei Vögeln belegt.
+pub(crate) fn mt_start(tx: &Tx, codon: &[u8]) -> bool {
+    tx.table == 2 && !tx.cds_start_nf && codon.len() >= 3 && codon.starts_with(b"AT") && matches!(codon[2], b'A' | b'C' | b'G' | b'T') && schalter_mt()
+}
+
+/// Protein eines geänderten CDS mit der Codontabelle des Transkripts.
+pub(crate) fn protein(tx: &Tx, cds: &[u8]) -> Vec<u8> {
+    let mut p = CodonTable(if schalter_mt() { tx.table } else { 1 }).translate(cds);
+    if mt_start(tx, cds) {
+        p[0] = b'M';
+    }
+    p
 }
 
 pub(crate) fn is_unambiguous(s: &[u8]) -> bool {
@@ -281,6 +307,7 @@ impl<'a> Ctx<'a> {
             c_ins_del_stop_cil: None,
             hgvs_alt: None,
             hgvs_cds_sh: None,
+            wirkung: None,
         };
         c.cdna = tx.genomic2cdna(v.start, v.end);
         let (a, b) = crate::tx::first_last(&c.cdna);
@@ -1126,6 +1153,11 @@ impl<'a> Ctx<'a> {
             || self.stop_lost())
     }
 
+    /// VEP `within_mature_miRNA`; Einfügungen zählen, wenn sie im Abschnitt liegen.
+    fn reife_mirna(&self) -> bool {
+        self.tx.reif.iter().any(|&(s, e)| overlap(self.v.start, self.v.end, s, e))
+    }
+
     fn non_coding_exon(&self) -> bool {
         if self.tx.is_coding() || (self.v116() && self.pre.complete_overlap) {
             return false;
@@ -1272,11 +1304,15 @@ impl<'a> Ctx<'a> {
             out.push("coding_transcript_variant");
         }
         if !p.protein_coding {
-            let ncev = p.exon && self.non_coding_exon();
+            let reif = self.reife_mirna();
+            let ncev = p.exon && !reif && self.non_coding_exon();
+            if reif {
+                out.push("mature_miRNA_variant");
+            }
             if ncev {
                 out.push("non_coding_transcript_exon_variant");
             }
-            if !self.tx.is_coding() && !self.non_coding_exon() {
+            if !reif && !self.tx.is_coding() && !self.non_coding_exon() {
                 out.push("non_coding_transcript_variant");
             }
         }
@@ -1294,7 +1330,13 @@ impl<'a> Ctx<'a> {
         if let (true, Some(c)) = (self.pre.within_feature, chrom) {
             let sh = self.shift(c);
             o.hgvsc = self.hgvsc(c, &sh);
-            o.hgvsp = self.hgvsp(&sh);
+            o.hgvsp = self.hgvsp(&self.im_transkript(sh));
+            if self.wirkung.is_none() && o.consequences.contains(&"start_lost") && self.start_steht() {
+                self.wirkung = Some(crate::hgvs::Wirkung::StartDa);
+            }
+            if let Some(w) = self.wirkung.filter(|_| self.v.r.len() != 1 || self.v.a.len() != 1) {
+                crate::hgvs::folge_anpassen(&mut o.consequences, w);
+            }
         }
         let p = self.pre;
         if p.exon {
@@ -1447,6 +1489,9 @@ pub(crate) fn codon_pep(
     let table = CodonTable(tx.table);
     let whole = codon.len() / 3 * 3;
     let mut pep = table.translate(&codon[..whole]);
+    if ts == 1 && mt_start(tx, &codon) {
+        pep[0] = b'M';
+    }
     if whole < codon.len() && pep != b"*" {
         pep.push(b'X');
     }

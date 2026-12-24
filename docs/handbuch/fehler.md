@@ -38,5 +38,8 @@ Result or run log cannot be written: the output folder does not exist or is writ
 ## NW-E021
 `anno-wgs diag` does not find `PREFIX.log.jsonl` or `PREFIX.log.txt`. Give the prefix of the output (`out.vcf.gz` → `out`).
 
+## NW-E022
+Output is the input: `-i` and `-o` point to the same file, and the input would be overwritten. Choose another name for `-o`.
+
 ## NW-E099
 Internal error (a bug). Send the diagnosis file (`anno-wgs diag PREFIX`) with a description to the issue tracker.
