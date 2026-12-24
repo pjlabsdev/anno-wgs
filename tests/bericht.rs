@@ -111,6 +111,35 @@ fn funde_und_acmg_regeln() {
     assert!(html.contains("p.Tyr179Cys") && html.contains("id=\"L-de\"") && !html.contains("{ $"));
 }
 
+/// Die gemeinsame Folge (HCSQ) entscheidet, ob eine Variante als schwer wirkend gilt.
+#[test]
+fn gemeinsame_folge_gilt() {
+    let fs = |gen: &str| csq("frameshift_variant", "HIGH", gen, "protein_coding", "c.4del", "p.Gln2ArgfsTer9", 1, "", true);
+    let m = |gen: &str| csq("missense_variant", "MODERATE", gen, "protein_coding", "c.4C>T", "p.Gln2Arg", 1, "", true);
+    let h = |gen: &str, hap: &[u32], folge: &str| {
+        format!(";HCSQ={}", hap.iter().map(|x| format!("ENST_{gen}|1|{x}|10&20|a/c|Q/R|{folge}|ENSP:p.Gln2Arg")).collect::<Vec<_>>().join(","))
+    };
+    let (het, hom) = ("0|1:30:99:15,15", "1|1:30:99:0,30");
+    let (_, v, _) = lauf(
+        "gemeinsam",
+        PROBE,
+        &[
+            zeile(10, "G", &fs("GENA"), &h("GENA", &[2], "missense_variant"), het),
+            zeile(20, "G", &fs("GENB"), &h("GENB", &[1, 2], "inframe_deletion"), hom),
+            // nur eine von zwei Kopien hat den Partner, Angabe für ein anderes Transkript, keine Angabe
+            zeile(30, "G", &fs("GENC"), &h("GENC", &[1], "missense_variant"), hom),
+            zeile(40, "G", &fs("GEND"), &h("GENX", &[2], "missense_variant"), het),
+            zeile(50, "G", &fs("GENE"), "", het),
+            // einzeln mäßig, gemeinsam ein Stopp
+            zeile(60, "G", &m("GENF"), &h("GENF", &[2], "stop_gained"), het),
+        ],
+    );
+    let art: Vec<(&str, &str)> = v.iter().map(|z| (z["gene"].as_str(), z["category"].as_str())).collect();
+    for (gen, soll) in [("GENA", "rare_moderate"), ("GENB", "rare_moderate"), ("GENC", "rare_high"), ("GEND", "rare_high"), ("GENE", "rare_high"), ("GENF", "rare_high")] {
+        assert!(art.contains(&(gen, soll)), "{gen}: {art:?}");
+    }
+}
+
 /// Zwei Allele an einer Stelle, je eigene Folge; Promotor eines Gens im Intron eines
 /// unbenannten lncRNA; VCF ohne Probe.
 #[test]

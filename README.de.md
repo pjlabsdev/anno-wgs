@@ -13,7 +13,7 @@ Teil von PJ Labs: Jedes externe Werkzeug der Genom-Auswertung wird durch ein eig
 In Entwicklung, noch ohne Release. Gemessen (Einzelheiten in [`validation/results`](validation/results) und im [Handbuch](docs/handbuch/index.de.md)):
 
 - **Tempo:** HG002 ganz, 4.048.342 Zeilen mit gnomAD, ClinVar und rsIDs, in etwa 1 Minute auf 4 Kernen.
-- **Mehrere Varianten im selben Codon** ([HCSQ](docs/handbuch/verfahren/hcsq.de.md)): 138 von 138 Fällen mit Indels oder MNVs richtig (HGDP+1KG, chr19).
+- **Varianten, die zusammen wirken** ([HCSQ](docs/handbuch/verfahren/hcsq.de.md)), im selben Codon oder als Leserasterverschiebungen, die einander aufheben: 8.172 von 8.172 Fällen mit Indels oder MNVs richtig (HGDP+1KG, chr16, ungesehen); jede Variante einzeln nach den Regeln von VEP: 0.
 - **GRCh37:** HG002 auf beiden Builds, 4.038.374 Allele mit gleichen gnomAD-, ClinVar- und rsID-Werten, keines verschieden.
 
 ## Benutzung

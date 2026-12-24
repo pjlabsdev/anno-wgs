@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- HCSQ verbindet jetzt auch Leserasterverschiebungen in verschiedenen Codons, die einander
+  aufheben (bis 100 Basen Abstand, selbes Exon), mit allem dazwischen. HGDP+1KG chr16
+  (ungesehen): 8.172 von 8.172 Fällen richtig, davon 8.045 nur über das Leseraster
+  verbunden; Einzelangaben nach VEP-Regeln 0. Simuliert 52.004 von 52.004. HG002: 4 Fälle.
+  `ANNO_HCSQ_RASTER=0` stellt die alte Ausgabe byte-gleich her (HG002 md5 996c274b).
+- Bericht: `rare_high` richtet sich nach der gemeinsamen Folge (HCSQ), wenn es sie auf jeder
+  Kopie gibt. Sich aufhebende Rasterverschiebungen stehen nicht mehr unter hoher Wirkung.
+  HG002: 15 statt 16 Varianten mit seltener hoher Wirkung (LILRB3 p.Tyr350Ter ist mit der
+  Nachbarvariante im selben Codon ein Aminosäuretausch).
+- Fehler behoben: der Bericht verglich die Probennummer in HCSQ mit dem Probennamen und
+  zeigte gemeinsame Folgen deshalb nie an (Spalte `combined` der TSV, Zusatz in den Tabellen).
 - Handbuch und README auf Englisch (`*.md`), Deutsch als zweite Fassung (`*.de.md`). Ein Test
   hält Aufbau, Zahlen und Links beider Sprachen gleich. Der MCP-Server liefert beide.
 - Der Bericht nennt unter „Geprüft“ auch die Messung der HCSQ mit Indels und MNVs.

@@ -492,7 +492,7 @@ el('line',{x1,y1,x2,y2,stroke:'currentColor','stroke-width':1.2,'marker-end':'ur
 <p>Die Folgen entsprechen den Regeln von Ensembl VEP 116 (<code>--regeln 105</code>: VEP 105). HGVSc und HGVSp werden wie bei VEP zum 3′-Ende geschoben; HGVSg folgt der HGVS-Empfehlung. Symbolische Allele wie <code>&lt;DEL&gt;</code> laufen ohne Folgen durch und werden gezählt.</p>
 
 <h2 id="codon">Selbes Codon</h2>
-<p>VEP betrachtet jede Variante allein. Liegen zwei Varianten eines Menschen im selben Codon auf derselben Chromosomenkopie, ändert sich das Protein durch beide zusammen. anno-wgs schreibt das zusätzlich als <code>INFO/HCSQ</code>; <code>CSQ</code> bleibt wie bei VEP. SNVs werden ins Codon eingesetzt; mit Indel oder MNV werden alle Varianten der Gruppe zu einem Allel, das dann wie eine einzelne Variante bewertet wird. Ohne Phase, bei überlappenden Allelen oder über ein Intron hinweg gibt es keine Angabe. <code>ANNO_HCSQ_INDEL=0</code>: nur SNVs; <code>ANNO_HAPLOTYP=0</code>: aus.</p>
+<p>VEP betrachtet jede Variante allein. Liegen zwei Varianten eines Menschen im selben Codon auf derselben Chromosomenkopie, ändert sich das Protein durch beide zusammen. anno-wgs schreibt das zusätzlich als <code>INFO/HCSQ</code>; <code>CSQ</code> bleibt wie bei VEP. SNVs werden ins Codon eingesetzt; mit Indel oder MNV werden alle Varianten der Gruppe zu einem Allel, das dann wie eine einzelne Variante bewertet wird. Dasselbe gilt für Leserasterverschiebungen bis 100 Basen Abstand, die das Raster zusammen wieder herstellen, mit allem dazwischen. Ohne Phase, bei überlappenden Allelen oder über ein Intron hinweg gibt es keine Angabe. <code>ANNO_HCSQ_RASTER=0</code>: nur im selben Codon; <code>ANNO_HCSQ_INDEL=0</code>: nur SNVs; <code>ANNO_HAPLOTYP=0</code>: aus.</p>
 
 <h2 id="suche">Nachschlagen</h2>
 <p>Jedes Allel wird auf seine kürzeste Form gebracht und mit Position, Referenz- und Alternativallel gesucht. Ein anderes Allel an derselben Position ist kein Treffer. Auf GRCh37 wird das Allel zuerst mit der Kette nach GRCh38 übertragen, bei Indels nur, wenn die ganze Wiederholung in einem lückenlosen Block liegt; die Koordinaten der Ausgabe bleiben auf GRCh37.</p>
@@ -517,8 +517,9 @@ el('line',{x1,y1,x2,y2,stroke:'currentColor','stroke-width':1.2,'marker-end':'ur
 <tr><td>Mehrere SNVs in einem Codon, HGDP + 1000 Genomes, chr21</td><td><span data-v="haplotyp_hgdp1kg">15.998</span> von <span data-v="haplotyp_hgdp1kg">15.998</span></td><td>0 (VEP 116.3, jede Variante allein)</td></tr>
 <tr><td>dasselbe auf chr19, ungesehen</td><td><span data-v="haplotyp_indel">43.375</span> von <span data-v="haplotyp_indel">43.375</span></td><td>mit VEP nicht gemessen</td></tr>
 <tr><td>Mit einem Indel, chr19, ungesehen</td><td><span data-v="haplotyp_indel">138</span> von <span data-v="haplotyp_indel">138</span></td><td>0 (VEP-Regeln, geschrieben von anno-wgs)</td></tr>
+<tr><td>Mit Rasterverschiebungen, die einander aufheben, chr16, ungesehen</td><td><span data-v="haplotyp_indel">8.172</span> von <span data-v="haplotyp_indel">8.172</span></td><td>0 (VEP-Regeln, geschrieben von anno-wgs)</td></tr>
 </table>
-<p>Nicht abgedeckt: zwei Leserasterverschiebungen in verschiedenen Codons, die einander aufheben; Reads, Strukturvarianten und Kopienzahlen. Das Programm prüft nicht, ob eine Variante echt ist.</p>
+<p>Nicht abgedeckt: Leserasterverschiebungen, die einander über mehr als 100 Basen oder ein Intron hinweg aufheben; Reads, Strukturvarianten und Kopienzahlen. Das Programm prüft nicht, ob eine Variante echt ist.</p>
 </div>
 </body>
 </html>
