@@ -1,10 +1,25 @@
 {
-  "title": "anno-wgs",
-  "description": "Varianten-Annotation: Folgen auf Transkripte, dbSNP, ClinVar und gnomAD-Häufigkeiten, lokal ohne Netz.",
-  "version": "0.1.0",
-  "license": "MIT",
+  "title": "anno-wgs: variant annotation for whole genomes",
   "upload_type": "software",
+  "description": "<p>Single Rust program that annotates VCF and BCF files with the consequences on all GENCODE transcripts by the rules of Ensembl VEP 116, HGVS names, gnomAD joint v4.1 frequencies, ClinVar and dbSNP rsIDs, on GRCh38 and GRCh37, with no external tool or interpreter at run time. Variants on the same haplotype that share a codon, and frameshifts that cancel each other, are also rated together: on unseen phased data (HGDP and 1000 Genomes, chr16) 8,172 of 8,172 joint consequences were right, by the rules of VEP for single variants 0. HGVSg against ClinVar on chr21 differs in 17 of 40,887 variants (VEP 116.3: 396). All computation stays on the user's machine. Research use only.</p>",
   "creators": [
-    {"name": "Jungwirth, Peter", "affiliation": "PJ Labs", "orcid": "0009-0001-3351-1179"}
-  ]
+    {
+      "name": "Jungwirth, Peter",
+      "affiliation": "PJ Labs",
+      "orcid": "0009-0001-3351-1179"
+    }
+  ],
+  "license": "mit",
+  "keywords": [
+    "variant annotation",
+    "VEP",
+    "HGVS",
+    "gnomAD",
+    "ClinVar",
+    "dbSNP",
+    "whole-genome sequencing",
+    "Rust"
+  ],
+  "access_right": "open",
+  "version": "0.1.0"
 }
