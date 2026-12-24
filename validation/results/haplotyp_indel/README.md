@@ -60,7 +60,7 @@ byte-gleich zum Stand davor (md5 996c274b), 54,8 s; Vorgabe 58,3 s (je ein Lauf,
 
 ## Nachrechnen
 
-Listen je Gruppe: `chrN.tsv` (Transkript, Varianten, HGVSp aus HCSQ, Zahl der Haplotypen).
+Listen je Gruppe mit Leseraster: `chr16.tsv`, `chr21_raster.tsv`, `chr22_raster.tsv`, `hg002_raster.tsv`; nur Codons: übrige `chrN.tsv` (Transkript, Varianten, HGVSp aus HCSQ, Zahl der Haplotypen).
 
 ```sh
 anno-wgs-validate cds-filtern hgdp1kgp_chr19.filtered.SNV_INDEL.phased.shapeit5.bcf gencode.v49.annotation.gtf.gz cds19.vcf.gz
