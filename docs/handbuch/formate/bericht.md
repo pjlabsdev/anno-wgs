@@ -15,6 +15,7 @@ The report reads only the finished VCF and the header of `PREFIX.log.jsonl`; it 
 - `clinvar_plp`: ClinVar calls the allele pathogenic or likely pathogenic, also with low penetrance; "conflicting" does not count. The stars follow the review status in ClinVar (0 to 4).
 - `rare_high`: rare and high impact by VEP on a relevant protein-coding transcript. Rare means below 1 % in gnomAD overall and in the groups afr, amr, eas, nfe and sas; not being in gnomAD counts as rare. If the sample has a joint consequence with other variants on every copy ([HCSQ](../verfahren/hcsq.md)), its impact counts: two frameshifts that cancel each other are not high impact, two missense variants that make a stop together are.
 - `rare_moderate`: rare and moderate impact (e.g. missense, or high only when looked at alone). Only in the TSV.
+- `rare_splice_shifted`: rare, without one of these effects, but an indel in a repeat that touches a splice site in an equivalent position ([FLAGS](../verfahren/csq.md) `splice_shifted`). The rows are only in the TSV, their number is in the key findings.
 
 Only alleles that the sample carries are counted (`--sample`, default: the first). Without a sample all alleles count, without a genotype.
 

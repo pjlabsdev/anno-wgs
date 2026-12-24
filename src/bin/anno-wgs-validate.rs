@@ -16,7 +16,7 @@ use anno_wgs::tx::{read_gtf, Tx};
 use flate2::read::MultiGzDecoder;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
 const F_CONS: usize = 1;
@@ -1209,7 +1209,7 @@ fn run_protein(a: &[String]) {
         }
         for (t, p) in txs[ab..].iter().zip(&pr[ab..]).take_while(|x| x.0.start <= v.end + 1) {
             let Some(p) = p.as_ref().filter(|_| t.end >= v.start - 1) else { continue };
-            let o = Ctx::new(t, &v, regeln).output(Some(&seq));
+            let o = anno_wgs::lage::ausgabe(t, &v, regeln, &seq);
             paare += 1;
             for b in p.pruefe(&v, &o) {
                 melde(b, (*pos, r, al), t, &o);
@@ -1220,7 +1220,7 @@ fn run_protein(a: &[String]) {
         let Some(p) = p else { continue };
         for (pos, r, al) in &an_den_enden(&seq, t) {
             let v = Var::from_vcf(*pos, r, al);
-            let o = Ctx::new(t, &v, regeln).output(Some(&seq));
+            let o = anno_wgs::lage::ausgabe(t, &v, regeln, &seq);
             let innen = p.pruefe(&v, &o).into_iter().filter(|b| b.art != "HGVSc, 3'-Regel").map(|b| {
                 let art = match b.art {
                     "HGVSc" => "HGVSc nahe einem Transkriptende",
@@ -1232,6 +1232,148 @@ fn run_protein(a: &[String]) {
             for b in innen.chain(p.pruefe_rand(&seq, &v, &o)) {
                 melde(b, (*pos, r, al), t, &o);
             }
+        }
+    }
+    println!("{}: {} Varianten, {paare} Paare aus Variante und Transkript", a[4], var.len());
+    println!("Prüfung\tgeprüft\tfalsch");
+    for (k, (n, f)) in z {
+        println!("{k}\t{n}\t{f}");
+    }
+}
+
+/// Spiegelprobe (`pruefung::spiegelprobe`): das gedrehte Chromosom muss dasselbe ergeben.
+/// anno-wgs-validate spiegel <gtf> <fasta> <chrom> <anzahl> [saat] [116|105] [fehler.tsv]
+fn run_spiegel(a: &[String]) {
+    use anno_wgs::pruefung::{simuliere_breit, spiegelprobe};
+    let seq = Fasta::open(Path::new(&a[3])).expect("FASTA").chrom(&a[4]).expect("Chromosom").to_vec();
+    let mut text = String::new();
+    let gtf = File::open(&a[2]).expect("GTF");
+    if a[2].ends_with(".gz") { MultiGzDecoder::new(gtf).read_to_string(&mut text) } else { BufReader::new(gtf).read_to_string(&mut text) }.expect("GTF");
+    let mut txs: Vec<Tx> = read_gtf(Path::new(&a[2]), &[a[4].clone()]).expect("GTF").into_iter().map(|r| r.build(&seq)).collect();
+    txs.sort_by_key(|t| t.start);
+    let regeln = if a.get(7).is_some_and(|x| x == "105") { Regeln::V105 } else { Regeln::V116 };
+    let var = simuliere_breit(&seq, &txs, a[5].parse().expect("Anzahl"), a.get(6).map_or(1, |x| x.parse().expect("Saat")));
+    let mut out: Box<dyn Write> = match a.get(8) {
+        Some(p) => Box::new(BufWriter::new(File::create(p).expect("Ausgabe"))),
+        None => Box::new(std::io::sink()),
+    };
+    let z = spiegelprobe(&seq, &text, &a[4], &txs, &var, regeln, &mut |x| writeln!(out, "{x}").unwrap());
+    println!("{}: {} Varianten", a[4], var.len());
+    println!("Feld\tgeprüft\tverschieden");
+    for (k, (n, f)) in z {
+        println!("{k}\t{n}\t{f}");
+    }
+}
+
+/// Zwei Ausgaben von `annotate` zu derselben Eingabe: wie viele Varianten eine schwere Folge
+/// (IMPACT HIGH) verlieren oder bekommen, je Einstufung in ClinVar, wenn die Eingabe eine
+/// ClinVar-VCF ist. Es zählt die schwerste Folge über alle Transkripte.
+/// anno-wgs-validate wechsel <alt.vcf> <neu.vcf> [faelle.tsv]
+fn run_wechsel(a: &[String]) {
+    const HIGH: &[&str] = &["stop_gained", "frameshift_variant", "stop_lost", "start_lost", "transcript_ablation"];
+    const PROTEIN: &[&str] = &["inframe_insertion", "inframe_deletion", "protein_altering_variant", "missense_variant"];
+    const KLASSEN: [&str; 4] = ["nicht HIGH", "Protein ohne HIGH", "HIGH, Spleißstelle", "HIGH, sonst"];
+    let lies = |p: &str| {
+        let f = File::open(p).expect("Datei");
+        let r: Box<dyn Read> = if p.ends_with(".gz") { Box::new(MultiGzDecoder::new(f)) } else { Box::new(f) };
+        BufReader::with_capacity(1 << 20, r).lines().map(|l| l.expect("Lesen")).filter(|l| !l.starts_with('#'))
+    };
+    let info = |l: &str, k: &str| l.split('\t').nth(7).and_then(|i| i.split(';').find_map(|x| x.strip_prefix(k)).map(str::to_string)).unwrap_or_default();
+    // Klasse und die Folge, von der sie kommt.
+    let klasse = |csq: &str| -> (usize, String) {
+        let mut best = (0, String::new());
+        for e in csq.split(',') {
+            let c = e.split('|').nth(1).unwrap_or("");
+            let hat = |m: &[&str]| c.split('&').any(|x| m.contains(&x));
+            let k = if hat(&["splice_acceptor_variant", "splice_donor_variant"]) { 2 } else if hat(HIGH) { 3 } else { usize::from(hat(PROTEIN)) };
+            if k > best.0 || best.1.is_empty() {
+                best = (k, c.to_string());
+            }
+        }
+        best
+    };
+    let mut out: Box<dyn Write> = match a.get(4) {
+        Some(p) => Box::new(BufWriter::new(File::create(p).expect("Ausgabe"))),
+        None => Box::new(std::io::sink()),
+    };
+    let mut z: BTreeMap<(String, usize, usize), u64> = BTreeMap::new();
+    let (mut zeilen, mut anders) = (0u64, 0u64);
+    let mut neu = lies(&a[3]);
+    for x in lies(&a[2]) {
+        let y = neu.next().expect("Zweite Datei ist kürzer");
+        assert!(x.split('\t').take(5).eq(y.split('\t').take(5)), "Zeilen laufen auseinander: {}", x.split('\t').take(5).collect::<Vec<_>>().join(" "));
+        zeilen += 1;
+        let sig = info(&x, "CLNSIG=");
+        let gruppe = if sig.is_empty() { "ohne ClinVar" } else if sig.contains("onflict") { "ungeklärt" } else if sig.contains("athogenic") { "pathogen" } else if sig.contains("enign") { "gutartig" } else { "ungeklärt" };
+        let (k, fk) = klasse(&info(&x, "CSQ="));
+        let (l, fl) = if x == y { (k, String::new()) } else { klasse(&info(&y, "CSQ=")) };
+        anders += u64::from(x != y);
+        *z.entry((gruppe.into(), k, l)).or_default() += 1;
+        if k != l {
+            writeln!(out, "{}\t{gruppe}\t{fk}\t{fl}", x.split('\t').take(5).collect::<Vec<_>>().join("\t")).unwrap();
+        }
+    }
+    println!("Zeilen: {zeilen}, verschieden: {anders}");
+    println!("Einstufung\tvorher\tnachher\tVarianten");
+    for ((g, k, l), n) in &z {
+        println!("{g}\t{}\t{}\t{n}", KLASSEN[*k], KLASSEN[*l]);
+    }
+    for g in z.keys().map(|k| &k.0).collect::<std::collections::BTreeSet<_>>() {
+        let summe = |f: &dyn Fn(usize, usize) -> bool| z.iter().filter(|(k, _)| k.0 == *g && f(k.1, k.2)).map(|x| x.1).sum::<u64>();
+        println!("{g}: HIGH vorher {}, weg {}, neu {}", summe(&|k, _| k > 1), summe(&|k, l| k > 1 && l < 2), summe(&|k, l| k < 2 && l > 1));
+    }
+}
+
+/// Jeder Name an jedem Transkript, ohne VEP als Maßstab: HGVSc und n.-Namen in Exon, Intron und
+/// UTR, kodierend oder nicht, dazu HGVSg. Der Name wird am Genom gelesen und muss dieselbe
+/// Sequenz ergeben wie die Variante, in der von HGVS verlangten Form.
+/// anno-wgs-validate hgvs <gtf> <fasta> <chrom> <anzahl> [saat] [116|105] [fehler.tsv]
+fn run_hgvs(a: &[String]) {
+    use anno_wgs::pruefung::{pruefe_g, simuliere_breit, Lage};
+    let seq = Fasta::open(Path::new(&a[3])).expect("FASTA").chrom(&a[4]).expect("Chromosom").to_vec();
+    let raws = read_gtf(Path::new(&a[2]), &[a[4].clone(), format!("chr{}", a[4])]).expect("GTF");
+    let mut txs: Vec<Tx> = raws.into_iter().map(|r| r.build(&seq)).collect();
+    txs.sort_by_key(|t| t.start);
+    let lagen: Vec<Lage> = txs.iter().map(Lage::new).collect();
+    let saat = a.get(6).map_or(1, |x| x.parse().expect("Saat"));
+    let regeln = if a.get(7).is_some_and(|x| x == "105") { Regeln::V105 } else { Regeln::V116 };
+    let var = simuliere_breit(&seq, &txs, a[5].parse().expect("Anzahl"), saat);
+    let mut out: Box<dyn Write> = match a.get(8) {
+        Some(p) => Box::new(BufWriter::new(File::create(p).expect("Ausgabe"))),
+        None => Box::new(std::io::sink()),
+    };
+    writeln!(out, "POS\tREF\tALT\tTranskript\tStrang\tName\tPrüfung\tFehler").unwrap();
+    let mut z: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+    let (mut ab, mut paare) = (0, 0u64);
+    let laengstes = txs.iter().map(|t| t.end - t.start).max().unwrap_or(0);
+    for (pos, r, al) in &var {
+        let mut v = Var::from_vcf(*pos, r, al);
+        v.knapp();
+        anno_wgs::lage::links(&mut v, &seq);
+        let mut melde = |bs: Vec<anno_wgs::pruefung::Befund>, t: &str, name: Option<&str>| {
+            for b in bs {
+                let e = z.entry(b.art).or_default();
+                e.0 += 1;
+                if let Some(f) = b.fehler {
+                    e.1 += 1;
+                    let (r, al) = (String::from_utf8_lossy(r), String::from_utf8_lossy(al));
+                    writeln!(out, "{pos}\t{r}\t{al}\t{t}\t{}\t{}\t{f}", name.unwrap_or(""), b.art).unwrap();
+                }
+            }
+        };
+        let g = hgvsg(&seq, "chrom", &v);
+        melde(pruefe_g(&seq, &v, g.as_deref()), "\t", g.as_deref());
+        while txs.get(ab).is_some_and(|t| t.start + laengstes < *pos) {
+            ab += 1;
+        }
+        for (t, l) in txs[ab..].iter().zip(&lagen[ab..]).take_while(|x| x.0.start <= v.end + 1) {
+            if t.end < v.start - 1 {
+                continue;
+            }
+            paare += 1;
+            let o = anno_wgs::lage::ausgabe(t, &v, regeln, &seq);
+            melde(l.pruefe_lage_gleichwertig(&seq, &v, &o), &format!("{}\t{}", t.id_v(), t.strand), o.hgvsc.as_deref());
+            melde(l.pruefe(&seq, &v, o.hgvsc.as_deref()), &format!("{}\t{}", t.id_v(), t.strand), o.hgvsc.as_deref());
         }
     }
     println!("{}: {} Varianten, {paare} Paare aus Variante und Transkript", a[4], var.len());
@@ -1277,6 +1419,18 @@ fn main() {
     }
     if a.len() >= 6 && a[1] == "builds" {
         run_builds(&a);
+        return;
+    }
+    if a.len() >= 4 && a[1] == "wechsel" {
+        run_wechsel(&a);
+        return;
+    }
+    if a.len() >= 6 && a[1] == "spiegel" {
+        run_spiegel(&a);
+        return;
+    }
+    if a.len() >= 6 && a[1] == "hgvs" {
+        run_hgvs(&a);
         return;
     }
     if a.len() >= 6 && a[1] == "protein" {

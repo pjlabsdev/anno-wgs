@@ -24,11 +24,11 @@ eigenes Lesen der Namen).
 | HGVSc | 771 / 10.172.324 | 0 / 10.172.315 | 22 / 20.023 | 0 / 20.023 |
 | HGVSc, 3'-Regel | 0 / 7.834.237 | 0 / 7.834.994 | 0 / 15.381 | 0 / 15.403 |
 | HGVSc nahe einem Transkriptende | 3.292.375 / 36.136.845 | 0 / 36.151.020 | 319 / 2.132 | 0 / 2.132 |
-| HGVSc über ein Transkriptende | 9.444.511 / 13.825.986 | 0 / 13.893.052 | 545 / 813 | 0 / 819 |
-| Folge am Start | 2.755 / 9.647.287 | 0 / 9.647.287 | 36 / 19.998 | 0 / 19.992 |
-| Folge am Protein | 543 / 9.286.487 | 0 / 9.286.487 | 3 / 10.197 | 0 / 10.197 |
-| Folge und HGVSp nahe einem Transkriptende | 191.148 / 2.795.910 | 0 / 2.892.351 | 596 / 3.807 | 0 / 4.057 |
-| HGVSp, CDS ohne einfachen Stopp | 187.470 / 1.361.870 | 2.805 / 1.273.844 | 3.039 / 10.422 | 0 / 10.438 |
+| HGVSc über ein Transkriptende | 9.444.511 / 13.825.986 | 0 / 13.892.286 | 545 / 813 | 0 / 819 |
+| Folge am Start | 2.755 / 9.647.287 | 0 / 9.610.764 | 36 / 19.998 | 0 / 19.992 |
+| Folge am Protein | 543 / 9.286.487 | 0 / 9.250.919 | 3 / 10.197 | 0 / 10.197 |
+| Folge und HGVSp nahe einem Transkriptende | 191.148 / 2.795.910 | 0 / 2.890.740 | 596 / 3.807 | 0 / 4.057 |
+| HGVSp, CDS ohne einfachen Stopp | 187.470 / 1.361.870 | 2.709 / 1.273.930 | 3.039 / 10.422 | 0 / 10.438 |
 
 Je Chromosom: `je_chromosom.tsv`.
 
@@ -38,8 +38,9 @@ Je Chromosom: `je_chromosom.tsv`.
 - **Nahe an einem Transkriptende** fehlt der Name nach VEP-Regeln, wenn die Verschiebung über das Ende
   geht. **Über ein Ende**: VEP 116 schneidet die Variante ab und nennt eine kleinere Änderung. anno-wgs
   nennt sie nur, wenn es eine gleichwertige Lage ganz im Transkript gibt, sonst bleibt HGVSc leer.
-- **Nicht geprüft** werden Namen von Intronbasen (`+`, `-`).
-- **Offen**: 2.805 Proteinnamen in 53 Genen (`offene_gene.tsv`). Dort steht auf GRCh38 ein Stopp mitten im
+- **Nicht geprüft** werden hier Namen von Intronbasen (`+`, `-`), das geschieht in
+  [lage_unabhaengig](../lage_unabhaengig/README.md).
+- **Offen**: 2.709 Proteinnamen in 53 Genen (`offene_gene.tsv`). Dort steht auf GRCh38 ein Stopp mitten im
   CDS, etwa in Riechrezeptoren, KIR2DS4 und CYP2D7, oder das Protein wird über den Stopp hinaus
   gelesen (VDR, VEGFA). Welches Protein gemeint ist, lässt sich aus der Sequenz nicht entscheiden. Die
   Namen folgen wie in VEP dem CDS der Datenbank.

@@ -24,6 +24,11 @@ Jede Tempo-Änderung hat einen Schalter, der den alten Weg herstellt; die Ausgab
 | `ANNO_FOLGE` | Folge von Indels und MNVs an Start und Stopp wie in VEP, nicht nach der Wirkung auf das Protein |
 | `ANNO_HGVSC_ENDE` | HGVSc am Transkriptende wie in VEP: fehlt, wenn die 3'-Verschiebung darüber hinausgeht, abgeschnitten, wenn die Variante es tut |
 | `ANNO_HGVSC_STOPP` | Intronbasen nach einem Stoppcodon am Exonende heißen wie in VEP `c.*1`, nicht `c.N+1` |
+| `ANNO_HGVSC_PHASE` | in Transkripten, deren CDS mitten im Codon beginnt, zählen in HGVSc nur SNVs die fehlenden Basen mit, Indels und Introns nicht, wie in VEP |
+| `ANNO_SPLEISS` | Spleiß- und UTR-Folgen von Delins, MNVs und an CDS-Grenzen ohne UTR wie in VEP |
+| `ANNO_ALLEL_LINKS` | Allele werden zuerst von links gekürzt, wie `--minimal` in VEP, und nicht nach links geschoben |
+| `ANNO_SPLEISS_LAGE` | die Folge eines Indels in einer Wiederholung richtet sich nach seiner Lage in der VCF, wie in VEP, ohne den Hinweis `splice_shifted` |
+| `ANNO_STOPP_GLEICH` | Folge von Einfügungen am Stoppcodon wie in VEP, je nach Strang verschieden |
 | `ANNO_UNSICHER` | der Bericht wertet die Kennzeichnung `UNSURE` des Variantencallers nicht aus |
 | `ANNO_REF_PRUEFEN` | REF wird nicht mit der Referenz verglichen; Zeilen mit falscher REF bekommen eine CSQ wie in VEP |
 | `ANNO_HCSQ_RASTER` | HCSQ verbindet Rasterverschiebungen nur im selben Codon, nicht solche, die das Leseraster weiter hinten wieder herstellen |

@@ -7,6 +7,9 @@ Messprogramm gegen unabhängige Wahrheiten und gegen VEP. Die Zahlen in PRs und 
 | `vep <gtf> <fasta> <vep.txt.gz> <chrom> <105\|116> [unterschiede.tsv]` | CSQ gegen eine VEP-Ausgabe vergleichen |
 | `vcf <gtf> <fasta> <datei.vcf.gz> <chrom> <105\|116\|85> [unterschiede.tsv]` | CSQ gegen VEP-Felder in einer VCF (z. B. gnomAD) vergleichen; `85` für gnomAD v2.1.1 auf GRCh37 (Regeln 105, Schreibweisen von VEP 85 angeglichen) |
 | `protein <gtf> <fasta> <chrom> <anzahl> [saat] [116\|105] [fehler.tsv]` | HGVSc, HGVSp und Folge simulierter Varianten gegen die Sequenz selbst, ohne VEP: Variante in das Transkript einsetzen, übersetzen, vergleichen ([Verfahren](../verfahren/csq.de.md)) |
+| `hgvs <gtf> <fasta> <chrom> <anzahl> [saat] [116\|105] [fehler.tsv]` | jeder HGVSc-, `n.`- und HGVSg-Name in Exon, Intron und UTR, Positionen, Codons, EXON/INTRON, Spleiß- und UTR-Folgen simulierter Varianten, am Genom zurückgelesen, ohne VEP ([Verfahren](../verfahren/csq.de.md)) |
+| `spiegel <gtf> <fasta> <chrom> <anzahl> [saat] [116\|105] [faelle.tsv]` | Spiegelprobe: Chromosom, Transkripte und Varianten auf den Gegenstrang gedreht müssen dieselben Folgen und Namen ergeben |
+| `wechsel <alt.vcf> <neu.vcf> [faelle.tsv]` | zwei Ausgaben von `annotate` zu derselben Eingabe: wie viele Varianten eine Folge mit IMPACT HIGH verlieren oder bekommen, je Einstufung in ClinVar |
 | `clinvar ...` | HGVSg gegen ClinVar |
 | `hgvsg-vep ...` | HGVSg von VEP gegen ClinVar |
 | `namen ...` | HGVSc/HGVSp gegen ClinVar-Namen auf dem MANE-Transkript |

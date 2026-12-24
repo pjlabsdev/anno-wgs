@@ -58,6 +58,21 @@ impl Var {
         }
     }
 
+    /// Gemeinsame Basen erst rechts, dann links entfernen: dieselbe Lage wie die übliche
+    /// links ausgerichtete Zeile mit einem Allel (`CTT CT` ist `CT C`). `minimise` legt die
+    /// Änderung weiter nach rechts, und die Folge hinge davon ab, welche Allele mit in der Zeile stehen.
+    pub fn knapp(&mut self) {
+        while !self.r.is_empty() && self.r.last() == self.a.last() {
+            self.r.pop();
+            self.a.pop();
+            self.end -= 1;
+        }
+        let n = self.r.iter().zip(&self.a).take_while(|(x, y)| x == y).count();
+        self.r.drain(..n);
+        self.a.drain(..n);
+        self.start += n as i64;
+    }
+
     pub fn is_insertion(&self) -> bool {
         self.r.is_empty() && !self.a.is_empty()
     }
@@ -100,6 +115,10 @@ pub struct TxOut {
     pub distance: Option<i64>,
     pub hgvsc: Option<String>,
     pub hgvsp: Option<String>,
+    /// Eine gleichwertige Lage trifft die Spleißstelle, die Folge nennt sie aber nicht (`lage`).
+    pub spleiss_lage: bool,
+    /// Die Spleißfolgen gelten für eine andere gleichwertige Lage als der Rest (`lage`).
+    pub spleiss_dazu: bool,
 }
 
 /// Rang je Folge (VEP 116 Constants), für Sortierung und schwerste Folge.
@@ -409,7 +428,9 @@ impl<'a> Ctx<'a> {
     fn differing_regions(&self) -> Vec<(i64, i64)> {
         let rl = self.v.r.len();
         let al = self.v.a.len();
-        if al > 1 && rl > 1 {
+        // Ungleich lang: alle ersetzten Basen, nicht mehr. VEP rechnet mit der Länge des längeren
+        // Allels und meldet Spleißstellen, die hinter der Variante liegen.
+        if al > 1 && rl > 1 && (al == rl || !self.spleiss_genau()) {
             let n = rl.max(al);
             let mut out: Vec<(i64, i64)> = Vec::new();
             for p in 0..n {
@@ -429,9 +450,16 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// Schalter `ANNO_SPLEISS=0`: Spleißfolgen von Delins und MNV wie in VEP.
+    fn spleiss_genau(&self) -> bool {
+        static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        self.v116() && *S.get_or_init(|| std::env::var("ANNO_SPLEISS").map(|x| x != "0").unwrap_or(true))
+    }
+
     fn compute_intron_effects(&mut self) {
         let mut ie = IntronEffects::default();
         let vs = self.v.start;
+        let genau = self.spleiss_genau();
         for (s, e) in self.differing_regions() {
             let (rs, re) = (vs + s, vs + e);
             let insertion = rs == re + 1;
@@ -483,7 +511,9 @@ impl<'a> Ctx<'a> {
                     ie.ppt_rev = true;
                 }
                 if !(ie.start_ss || ie.end_ss) {
-                    ie.splice_region = intron_overlap(rs, re, is, iend, insertion);
+                    // VEP behält nur das letzte Teilstück: Eine MNV mit einer gleichen Base in der
+                    // Mitte verliert die Folge, wenn nur ihr erstes Stück an der Spleißstelle liegt.
+                    ie.splice_region = (ie.splice_region && genau) || intron_overlap(rs, re, is, iend, insertion);
                 }
             }
         }
@@ -733,7 +763,7 @@ impl<'a> Ctx<'a> {
         let tl = self.tx.translateable.len() as i64;
         let mut u = self.utr5_and_tr();
         perl_substr_replace(&mut u, cs - 1, ce - cs + 1, &self.alt.feature_seq);
-        if tl <= u.len() as i64 && perl_substr(&u, -tl, 3) == b"ATG" {
+        if tl <= u.len() as i64 && (perl_substr(&u, -tl, 3) == b"ATG" || (self.pre.snp && mt_start(self.tx, &perl_substr(&u, -tl, 3)))) {
             self.c_snp_start = Some(false);
         }
         self.c_snp_start.unwrap()
@@ -1103,6 +1133,14 @@ impl<'a> Ctx<'a> {
         false
     }
 
+    /// Berührt die Variante ein Exon außerhalb des CDS? Beginnt oder endet das CDS genau an einer
+    /// Spleißstelle, liegt daneben ein Intron und kein UTR; VEP nennt trotzdem eine UTR-Folge.
+    fn im_utr_exon(&self) -> bool {
+        let Some((cs, ce)) = self.tx.coding else { return false };
+        // Bei einer Einfügung zählen beide Nachbarbasen.
+        self.ie.within_frameshift_intron || self.tx.exons.iter().any(|&(a, b)| (a < cs && overlap(self.min, self.max, a, b.min(cs - 1))) || (b > ce && overlap(self.min, self.max, a.max(ce + 1), b)))
+    }
+
     fn before_coding(&self) -> bool {
         let (cs, _) = match self.tx.coding {
             Some(x) => x,
@@ -1247,7 +1285,7 @@ impl<'a> Ctx<'a> {
         if p.exon && p.utr {
             let five = if strand > 0 { self.before_coding() } else { self.after_coding() };
             let three = if strand > 0 { self.after_coding() } else { self.before_coding() };
-            let wc = self.within_cdna();
+            let wc = self.within_cdna() && (!self.spleiss_genau() || self.im_utr_exon());
             if five && wc {
                 out.push("5_prime_UTR_variant");
             }
@@ -1333,7 +1371,8 @@ impl<'a> Ctx<'a> {
             o.hgvsp = self.hgvsp(&self.im_transkript(sh));
             self.wirkung_in_vcf_lage();
             if let Some(w) = self.wirkung.filter(|_| self.v.r.len() != 1 || self.v.a.len() != 1) {
-                crate::hgvs::folge_anpassen(&mut o.consequences, w);
+                let neuer_stopp = self.pep_alleles().is_some_and(|(r, a)| has_star(&a) && !has_star(&r));
+                crate::hgvs::folge_anpassen(&mut o.consequences, w, neuer_stopp, self.v.r.is_empty() && !self.v.a.len().is_multiple_of(3));
             }
         }
         let p = self.pre;

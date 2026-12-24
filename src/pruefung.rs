@@ -8,7 +8,7 @@
 //!
 //! Benutzt von `anno-wgs-validate protein` und `tests/protein.rs`.
 
-use crate::csq::{TxOut, Var};
+use crate::csq::{Regeln, TxOut, Var};
 use crate::tx::Tx;
 
 const KERN: &[u8; 64] = b"FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG";
@@ -216,6 +216,12 @@ impl<'a> Pruefer<'a> {
         if os + l <= cs || os >= ce {
             return aus;
         }
+        // In einer Wiederholung an der Spleißstelle nennt HGVS die Lage im Intron. Dann richtet sich
+        // auch die Folge danach, und das Exon mit eingesetzter Variante ist nicht das Ergebnis.
+        let im_intron = o.hgvsc.as_ref().is_some_and(|h| h.as_bytes().windows(2).any(|w| w[0].is_ascii_digit() && matches!(w[1], b'+' | b'-')));
+        if im_intron && o.hgvsp.is_none() && o.consequences.iter().any(|x| matches!(*x, "intron_variant" | "splice_donor_variant" | "splice_acceptor_variant" | "splice_donor_region_variant" | "splice_region_variant")) {
+            return aus;
+        }
         let folgen = &o.consequences;
         let hat = |x: &str| folgen.contains(&x);
         let hp = name(&o.hgvsp);
@@ -267,6 +273,12 @@ impl<'a> Pruefer<'a> {
         let mut falsch = Vec::new();
         if mp == *rp {
             falsch.extend(["stop_gained", "stop_lost", "missense_variant"].into_iter().filter(|x| hat(x)).map(|x| format!("{x} zu viel, Protein gleich")));
+            // Gleiches Protein, vollständig bekannt: dann ist auch nichts eingefügt oder verschoben.
+            if self.normal() {
+                falsch.extend(folgen.iter().filter(|x| x.starts_with("inframe_") || matches!(**x, "frameshift_variant" | "protein_altering_variant" | "coding_sequence_variant")).map(|x| format!("{x} zu viel, Protein gleich")));
+            }
+        } else if raster && !stopp_beruehrt && self.normal() {
+            falsch.extend(folgen.iter().filter(|x| x.starts_with("inframe_") || matches!(**x, "stop_retained_variant" | "synonymous_variant")).map(|x| format!("{x} zu viel, Raster verschoben")));
         } else if !raster && !stopp_beruehrt {
             // Alle Aminosäuren da und nur der Stopp verschoben: Verlängerung, kein neuer Stopp.
             let soll = ml < rl + d / 3 && gemeinsam(rp, &mp) + 1 < rp.len();
@@ -453,6 +465,534 @@ impl<'a> Pruefer<'a> {
     }
 }
 
+/// Eine Änderung am Plusstrang: Basen `von` bis `bis` (ab 1, bei einer Einfügung `bis = von - 1`)
+/// werden durch `neu` ersetzt.
+#[derive(Debug, PartialEq, Clone)]
+pub struct Aenderung {
+    pub von: i64,
+    pub bis: i64,
+    pub neu: Vec<u8>,
+}
+
+impl Aenderung {
+    /// Ohne gemeinsamen Anfang und gemeinsames Ende. None: ändert nichts.
+    fn knapp(&self, chrom: &[u8]) -> Option<Aenderung> {
+        let alt = chrom.get(self.von as usize - 1..self.bis as usize)?;
+        let n = gemeinsam(alt, &self.neu);
+        let (a, b) = (&alt[n..], &self.neu[n..]);
+        let m = a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x == y).count();
+        let k = Aenderung { von: self.von + n as i64, bis: self.bis - m as i64, neu: b[..b.len() - m].to_vec() };
+        (k.bis >= k.von || !k.neu.is_empty()).then_some(k)
+    }
+
+    /// Dieselbe Sequenz? Verglichen wird im Bereich, den beide zusammen berühren.
+    fn gleich(&self, andere: &Aenderung, chrom: &[u8]) -> bool {
+        let (lo, hi) = (self.von.min(andere.von), self.bis.max(andere.bis).max(self.von.max(andere.von) - 1));
+        let ganz = |x: &Aenderung| Some([chrom.get(lo as usize - 1..x.von as usize - 1)?, &x.neu, chrom.get(x.bis as usize..hi as usize)?].concat());
+        ganz(self).is_some_and(|x| ganz(andere) == Some(x))
+    }
+}
+
+/// Der Teil eines Namens hinter der Stelle: `del`, `dup`, `inv`, `insAC`, `delinsAC`, `A>C`, `AC[3]`,
+/// auf dem Strang des Namens. `lies(i)` gibt die Base `i` Schritte hinter der ersten genannten.
+/// Ergebnis: ersetzte Länge und neue Basen, bei `ins` hinter der ersten Base.
+fn lies_art(rest: &str, l: usize, lies: &dyn Fn(usize) -> Option<u8>) -> Option<(usize, usize, Vec<u8>)> {
+    let stueck: Vec<u8> = (0..l).map(lies).collect::<Option<_>>()?;
+    let basen = |x: &str| (!x.is_empty() && x.bytes().all(|b| b"ACGT".contains(&b))).then(|| x.as_bytes().to_vec());
+    match rest {
+        "del" => Some((0, l, Vec::new())),
+        "dup" => Some((0, l, [&stueck[..], &stueck].concat())),
+        "inv" => Some((0, l, gegenstrang(&stueck))),
+        _ => {
+            if let Some(x) = rest.strip_prefix("delins") {
+                return Some((0, l, basen(x)?));
+            }
+            if let Some(x) = rest.strip_prefix("ins") {
+                return if l == 2 { Some((1, 0, basen(x)?)) } else { None };
+            }
+            if let Some((a, b)) = rest.split_once('>') {
+                return if l == 1 && a.as_bytes() == stueck { Some((0, 1, basen(b)?)) } else { None };
+            }
+            // Wiederholung: alle Kopien ab der genannten Stelle, danach n Kopien. Die Einheit
+            // steht da (`AC[3]`) oder ist der genannte Bereich (`[3]`).
+            let (u, n) = rest.strip_suffix(']')?.split_once('[')?;
+            let u = if u.is_empty() { stueck } else { basen(u)? };
+            let mut k = 0;
+            while (0..u.len()).all(|i| lies(k * u.len() + i) == Some(u[i])) {
+                k += 1;
+            }
+            if k == 0 { None } else { Some((0, k * u.len(), u.repeat(n.parse().ok()?))) }
+        }
+    }
+}
+
+/// Genomischer Name (hinter `g.` oder `m.`) als Änderung am Plusstrang.
+pub fn lies_g(chrom: &[u8], h: &str) -> Option<Aenderung> {
+    let (a, mut rest) = zahl(h)?;
+    let mut b = a;
+    if let Some(x) = rest.strip_prefix('_') {
+        (b, rest) = zahl(x)?;
+    }
+    if a == 0 || b < a {
+        return None;
+    }
+    let (v, l, neu) = lies_art(rest, b - a + 1, &|i| chrom.get(a - 1 + i).copied())?;
+    let von = (a + v) as i64;
+    Some(Aenderung { von, bis: von + l as i64 - 1, neu })
+}
+
+/// Lage in einem Transkript, aus Exons und CDS neu berechnet, ohne `tx::map_range` und `hgvs`.
+pub struct Lage<'a> {
+    tx: &'a Tx,
+    /// Je Exon in Leserichtung: erste und letzte Base am Genom, Basen davor im Transkript.
+    exons: Vec<(i64, i64, i64)>,
+    /// CDS im Transkript, ab 1, mit Stoppcodon wie in der Datenbank.
+    cds: Option<(i64, i64)>,
+}
+
+impl<'a> Lage<'a> {
+    pub fn new(tx: &'a Tx) -> Lage<'a> {
+        let mut e = tx.exons.clone();
+        e.sort();
+        if tx.strand < 0 {
+            e.reverse();
+        }
+        let mut vor = 0;
+        let exons: Vec<_> = e.iter().map(|&(s, e)| {
+            let x = if tx.strand > 0 { (s, e, vor) } else { (e, s, vor) };
+            vor += e - s + 1;
+            x
+        }).collect();
+        let mut l = Lage { tx, exons, cds: None };
+        l.cds = tx.coding.and_then(|(a, b)| {
+            let (a, b) = (l.im_exon(a)?, l.im_exon(b)?);
+            Some((a.min(b), a.max(b)))
+        });
+        l
+    }
+
+    fn im_exon(&self, g: i64) -> Option<i64> {
+        let s = self.tx.strand as i64;
+        self.exons.iter().find(|e| (g - e.0) * s >= 0 && (e.1 - g) * s >= 0).map(|e| e.2 + (g - e.0) * s + 1)
+    }
+
+    /// Stelle `12`, `-5`, `*7`, `12+3`, `*7-2` am Genom. None: gibt es so nicht, etwa weil 12
+    /// nicht am Exonrand liegt oder das andere Exon näher ist.
+    fn stelle(&self, h: &str) -> Option<(i64, usize)> {
+        let (vz, r) = match h.as_bytes().first()? {
+            b'*' => (self.cds?.1, 1),
+            b'-' => (self.cds?.0, 1),
+            // Fehlt der Anfang des ersten Codons, zählen die fehlenden Basen mit, wie in der
+            // Nummer der Aminosäuren: c.223 bis c.225 ist immer p.75.
+            _ => (self.cds.map_or(0, |c| c.0 - 1 - self.tx.start_phase.max(0)), 0),
+        };
+        let (n, rest) = zahl(&h[r..])?;
+        let n = n as i64;
+        if r == 0 && self.cds.is_some() && n <= self.tx.start_phase {
+            return None;
+        }
+        let c = if h.starts_with('-') { vz - n } else { vz + n };
+        if n == 0 || c < 1 || (r == 0 && self.cds.is_some_and(|x| c > x.1)) {
+            return None;
+        }
+        let i = self.exons.iter().rposition(|e| e.2 < c)?;
+        let (s, (e0, e1, vor)) = (self.tx.strand as i64, self.exons[i]);
+        let g = e0 + s * (c - vor - 1);
+        if (e1 - g) * s < 0 {
+            return None;
+        }
+        let Some(plus) = rest.bytes().next().filter(|b| b"+-".contains(b)).map(|b| b == b'+') else {
+            return Some((g, h.len() - rest.len()));
+        };
+        let (k, ende) = zahl(&rest[1..])?;
+        let k = k as i64;
+        let (rand, intron) = if plus { (e1, (self.exons.get(i + 1)?.0 - e1) * s - 1) } else { (e0, (e0 - self.exons.get(i.checked_sub(1)?)?.1) * s - 1) };
+        // Bei ungerader Länge gehört die mittlere Base zum Exon davor (`+`).
+        if g != rand || k < 1 || k > (intron + i64::from(plus)) / 2 {
+            return None;
+        }
+        Some((if plus { g + s * k } else { g - s * k }, h.len() - ende.len()))
+    }
+
+    /// Name hinter `c.` oder `n.` als Änderung am Plusstrang.
+    pub fn lies(&self, chrom: &[u8], h: &str) -> Option<Aenderung> {
+        let s = self.tx.strand as i64;
+        let (a, n) = self.stelle(h)?;
+        let (mut b, mut rest) = (a, &h[n..]);
+        if let Some(x) = rest.strip_prefix('_') {
+            let (y, n) = self.stelle(x)?;
+            (b, rest) = (y, &x[n..]);
+        }
+        let l = (b - a) * s + 1;
+        if l < 1 {
+            return None;
+        }
+        let base = |i: usize| chrom.get((a + s * i as i64 - 1) as usize).map(|b| if s > 0 { *b } else { gegenstrang(&[*b])[0] });
+        let (v, l, neu) = lies_art(rest, l as usize, &base)?;
+        let (v, l) = (a + s * v as i64, l as i64);
+        Some(if s > 0 { Aenderung { von: v, bis: v + l - 1, neu } } else { Aenderung { von: v - l + 1, bis: v, neu: gegenstrang(&neu) } })
+    }
+
+    /// Lage in Leserichtung: Exon oder Intron (ab 0), dort die wievielte Base vom Anfang und vom Ende.
+    fn abschnitt(&self, g: i64) -> Option<(bool, usize, i64, i64)> {
+        let s = self.tx.strand as i64;
+        for (i, e) in self.exons.iter().enumerate() {
+            if (g - e.0) * s < 0 {
+                let vor = self.exons.get(i.checked_sub(1)?)?.1;
+                return Some((false, i - 1, (g - vor) * s, (e.0 - g) * s));
+            }
+            if (e.1 - g) * s >= 0 {
+                return Some((true, i, (g - e.0) * s + 1, (e.1 - g) * s + 1));
+            }
+        }
+        None
+    }
+
+    /// Lagefolgen, Nummern und Positionen einer Ersetzung oder Deletion, dazu bei einer SNV Codon,
+    /// Aminosäure und Folge am Protein. Alles aus Exons, CDS und Codontabelle neu bestimmt.
+    pub fn pruefe_lage(&self, v: &Var, o: &TxOut) -> Vec<Befund> {
+        let tx = self.tx;
+        let mut aus = Vec::new();
+        if v.end < tx.start - 5000 || v.start > tx.end + 5000 {
+            return aus;
+        }
+        if v.r.is_empty() {
+            return self.pruefe_einfuegung(v, o);
+        }
+        let mut melde = |art, soll: String, ist: String| aus.push(Befund { art, fehler: (soll != ist).then(|| format!("erwartet {soll}, ist {ist}")) });
+        let folgen = &o.consequences;
+        if v.end < tx.start || v.start > tx.end {
+            let d = if v.end < tx.start { tx.start - v.end } else { v.start - tx.end };
+            let vor = (v.end < tx.start) == (tx.strand > 0);
+            melde("Folge neben dem Gen", format!("{} {d}", if vor { "upstream_gene_variant" } else { "downstream_gene_variant" }), format!("{} {}", folgen.join("&"), o.distance.unwrap_or(-1)));
+            return aus;
+        }
+        if v.start < tx.start || v.end > tx.end {
+            return aus;
+        }
+        let orte: Vec<_> = (v.start..=v.end).filter_map(|g| Some((g, self.abschnitt(g)?))).collect();
+        // Introns bis 12 Basen gelten in Ensembl als Leserasterkorrektur, nicht als Intron.
+        if self.exons.windows(2).any(|w| ((w[1].0 - w[0].1).abs() - 1) <= 12) {
+            return aus;
+        }
+        // Bei gleich langen Allelen zählen nur die Basen, die sich ändern.
+        let anders: Vec<_> = orte.iter().filter(|(g, _)| v.r.len() != v.a.len() || { let i = (g - v.start) as usize; v.r[i] != v.a[i] }).collect();
+        let gibt = |f: &dyn Fn(bool, i64, i64) -> bool| anders.iter().any(|(_, x)| f(x.0, x.2, x.3));
+        // Spleißstellen: Regeln der Sequence Ontology, d vom Anfang und a vom Ende des Introns. Von
+        // Ober- und Unterbegriff steht nur der genauere da, und der Polypyrimidintrakt nur, wenn
+        // die Variante kein Exon berührt.
+        let (donor, acceptor) = (gibt(&|e, d, _| !e && d <= 2), gibt(&|e, _, a| !e && a <= 2));
+        let fuenfte = gibt(&|e, d, _| !e && d == 5);
+        let region = !fuenfte && gibt(&|e, d, _| !e && (3..=6).contains(&d));
+        let letztes = self.exons.len() - 1;
+        let spleiss: [(&str, bool); 6] = [
+            ("splice_donor_variant", donor),
+            ("splice_acceptor_variant", acceptor),
+            ("splice_donor_5th_base_variant", fuenfte),
+            ("splice_donor_region_variant", region),
+            ("splice_polypyrimidine_tract_variant", gibt(&|e, _, a| !e && (3..=17).contains(&a)) && orte.iter().all(|x| !x.1.0)),
+            ("splice_region_variant", !(donor || acceptor || fuenfte || region)
+                && anders.iter().any(|(_, (e, i, d, a))| if *e { (*d <= 3 && *i > 0) || (*a <= 3 && *i < letztes) } else { (3..=8).contains(d) || (3..=8).contains(a) })),
+        ];
+        let text = |l: &mut dyn Iterator<Item = &str>| { let mut l: Vec<&str> = l.collect(); l.sort(); l.join("&") };
+        melde("Spleißfolge",
+            text(&mut spleiss.iter().filter(|x| x.1).map(|x| x.0)),
+            text(&mut folgen.iter().copied().filter(|x| x.starts_with("splice_"))));
+        let kodiert = self.cds.is_some();
+        let c_ort = |g: i64| self.im_exon(g).zip(self.cds).map(|(p, (a, b))| if p < a { -1 } else if p > b { 1 } else { 0 });
+        let im = |k: i64| orte.iter().any(|(g, _)| c_ort(*g) == Some(k));
+        // Bleiben Start oder Stopp gleich, nennt anno-wgs zusätzlich den UTR, in dem die Änderung
+        // gleichwertig liegt; ob das stimmt, prüft `Pruefer` am Protein.
+        let erhalten = folgen.iter().any(|x| matches!(*x, "start_retained_variant" | "stop_retained_variant"));
+        let gebiet = [
+            ("5_prime_UTR_variant", kodiert && im(-1)),
+            ("3_prime_UTR_variant", kodiert && im(1)),
+            ("intron_variant", gibt(&|e, d, a| !e && d > 2 && a > 2)),
+        ];
+        melde("Folge in UTR und Intron",
+            text(&mut gebiet.iter().filter(|x| x.1).map(|x| x.0)),
+            text(&mut folgen.iter().copied().filter(|x| gebiet.iter().any(|y| y.0 == *x && (y.1 || !erhalten || y.0 == "intron_variant")))));
+        // Nummern der berührten Exons und Introns.
+        let nummern = |ex: bool, n: usize| {
+            let l: Vec<usize> = orte.iter().filter(|(_, x)| x.0 == ex).map(|(_, x)| x.1 + 1).collect();
+            match (l.iter().min(), l.iter().max()) {
+                (Some(a), Some(b)) if a == b => format!("{a}/{n}"),
+                (Some(a), Some(b)) => format!("{a}-{b}/{n}"),
+                _ => String::new(),
+            }
+        };
+        melde("EXON", nummern(true, self.exons.len()), o.exon.clone().unwrap_or_default());
+        melde("INTRON", nummern(false, self.exons.len() - 1), o.intron.clone().unwrap_or_default());
+        // Positionen; ein Ende im Intron ist ein Fragezeichen.
+        let (g5, g3) = if tx.strand > 0 { (v.start, v.end) } else { (v.end, v.start) };
+        let spanne = |a: Option<i64>, b: Option<i64>| match (a, b) {
+            (None, None) => String::new(),
+            (Some(a), Some(b)) if a == b => a.to_string(),
+            (a, b) => format!("{}-{}", a.map_or("?".into(), |x| x.to_string()), b.map_or("?".into(), |x| x.to_string())),
+        };
+        let (a, b) = (self.im_exon(g5), self.im_exon(g3));
+        if a.is_some() || b.is_some() {
+            melde("cDNA_position", spanne(a, b), o.cdna_pos.clone().unwrap_or_default());
+        }
+        let Some((c0, c1)) = self.cds else { return aus };
+        let ph = tx.start_phase.max(0);
+        let im_cds = |p: Option<i64>| p.filter(|p| (c0..=c1).contains(p)).map(|p| p - c0 + 1 + ph);
+        let (a, b) = (im_cds(a), im_cds(b));
+        if a.is_some() || b.is_some() {
+            melde("CDS_position", spanne(a, b), o.cds_pos.clone().unwrap_or_default());
+            let p = |x: Option<i64>| x.map(|x| (x + 2) / 3);
+            melde("Protein_position", spanne(p(a), p(b)), o.prot_pos.clone().unwrap_or_default());
+        }
+        let Some(c) = a.filter(|_| v.r.len() == 1 && v.a.len() == 1) else { return aus };
+        // SNV im CDS: Codon aus der gespleißten Sequenz, fehlende Basen am Anfang als N.
+        let i = ((c - 1) / 3) as usize;
+        let cds = [&b"NN"[..ph as usize], &tx.spliced[c0 as usize - 1..c1 as usize]].concat();
+        let (k, stelle) = (&cds[3 * i..cds.len().min(3 * i + 3)], ((c - 1) % 3) as usize);
+        let neu = if tx.strand > 0 { v.a[0] } else { gegenstrang(&v.a)[0] };
+        let mut m = k.to_vec();
+        m[stelle] = neu;
+        let gross = |k: &[u8]| -> String { k.iter().enumerate().map(|(j, b)| if j == stelle { *b as char } else { b.to_ascii_lowercase() as char }).collect() };
+        melde("Codons", format!("{}/{}", gross(k), gross(&m)), o.codons.clone().unwrap_or_default());
+        if k.len() < 3 || k.contains(&b'N') {
+            return aus;
+        }
+        let tafel = if tx.table == 2 { MITO } else { KERN };
+        let anfang = i == 0 && !tx.cds_start_nf;
+        let aa = |c: &[u8]| {
+            let z = |j: usize| ziffer(c[j]).unwrap_or(0);
+            tafel[16 * z(0) + 4 * z(1) + z(2)]
+        };
+        let met = |c: &[u8]| anfang && tx.table == 2 && c.starts_with(b"AT");
+        let mut ra = if met(k) || (anfang && tx.non_atg_start) { b'M' } else { aa(k) };
+        let ma = if met(&m) { b'M' } else { aa(&m) };
+        if tx.seleno.contains(&(i as i64 + 1)) {
+            ra = b'U';
+        }
+        let soll = if ra == ma { (ra as char).to_string() } else { format!("{}/{}", ra as char, ma as char) };
+        melde("Amino_acids", soll, o.amino_acids.clone().unwrap_or_default());
+        if tx.non_atg_start && anfang || tx.seleno.contains(&(i as i64 + 1)) {
+            return aus;
+        }
+        let soll = match (ra, ma) {
+            (b'*', b'*') => "stop_retained_variant",
+            (b'*', _) => "stop_lost",
+            (_, b'*') if !(anfang && ra == b'M') => "stop_gained",
+            // Mitochondrien: AGA und AGG sind Stopp, das Startcodon kann also beides werden.
+            _ if anfang && ma == b'*' => "start_lost&stop_gained",
+            _ if anfang && ra == b'M' => if ma == b'M' { "start_retained_variant" } else { "start_lost" },
+            _ if ra == ma => "synonymous_variant",
+            _ => "missense_variant",
+        };
+        let am_protein = ["stop_retained_variant", "stop_lost", "stop_gained", "start_retained_variant", "start_lost", "synonymous_variant", "missense_variant",
+            "coding_sequence_variant", "incomplete_terminal_codon_variant", "protein_altering_variant", "frameshift_variant"];
+        melde("Folge einer SNV am Protein", soll.into(), text(&mut folgen.iter().copied().filter(|x| am_protein.contains(x))));
+        aus
+    }
+
+    /// `pruefe_lage` für ein Indel, das in einer Wiederholung an mehreren Stellen gleichwertig
+    /// liegen kann: Es genügt, wenn alle Angaben zu einer dieser Lagen passen.
+    pub fn pruefe_lage_gleichwertig(&self, chrom: &[u8], v: &Var, o: &TxOut) -> Vec<Befund> {
+        // Nennt die Ausgabe eine geschwächte Spleißstelle zusätzlich, gilt das für beide Teile einzeln.
+        let spleiss = |b: &Befund| b.art.starts_with("Spleißfolge");
+        if o.spleiss_dazu {
+            let mut aus = self.gleichwertig(chrom, v, o, &spleiss);
+            aus.extend(self.gleichwertig(chrom, v, o, &|b| !spleiss(b)));
+            return aus;
+        }
+        self.gleichwertig(chrom, v, o, &|_| true)
+    }
+
+    fn gleichwertig(&self, chrom: &[u8], v: &Var, o: &TxOut, nur: &dyn Fn(&Befund) -> bool) -> Vec<Befund> {
+        let pruefe = |v: &Var| self.pruefe_lage(v, o).into_iter().filter(|b| nur(b)).collect::<Vec<_>>();
+        let hier = pruefe(v);
+        if v.r.is_empty() == v.a.is_empty() || hier.iter().all(|b| b.fehler.is_none()) {
+            return hier;
+        }
+        let soll = Aenderung { von: v.start, bis: v.end, neu: v.a.clone() };
+        for richtung in [1, -1] {
+            for k in 1.. {
+                let (start, end) = (v.start + richtung * k, v.end + richtung * k);
+                let stueck = |a: i64, b: i64| chrom.get(a as usize - 1..b as usize).map(<[u8]>::to_vec).unwrap_or_default();
+                // Bei einer Einfügung stehen die neuen Basen, je nach Richtung, schon in der Nachbarschaft.
+                let a = if v.a.is_empty() { Vec::new() } else {
+                    let n = (richtung * k).rem_euclid(v.a.len() as i64) as usize;
+                    [&v.a[n..], &v.a[..n]].concat()
+                };
+                let w = Var { start, end, r: if v.r.is_empty() { Vec::new() } else { stueck(start, end) }, a };
+                if start < 2 || !soll.gleich(&Aenderung { von: start, bis: end, neu: w.a.clone() }, chrom) {
+                    break;
+                }
+                let dort = pruefe(&w);
+                if !dort.is_empty() && dort.iter().all(|b| b.fehler.is_none()) {
+                    return dort;
+                }
+            }
+        }
+        hier
+    }
+
+    /// Wie `pruefe_lage` für eine Einfügung: Eine Spleißstelle ist getroffen, wenn sie zwischen
+    /// zwei ihrer Basen liegt.
+    fn pruefe_einfuegung(&self, v: &Var, o: &TxOut) -> Vec<Befund> {
+        let tx = self.tx;
+        let mut aus = Vec::new();
+        let (l, r) = if tx.strand > 0 { (v.end, v.start) } else { (v.start, v.end) };
+        let (Some(x), Some(y)) = (self.abschnitt(l), self.abschnitt(r)) else { return aus };
+        if v.end < tx.start || v.start > tx.end || self.exons.windows(2).any(|w| ((w[1].0 - w[0].1).abs() - 1) <= 12) {
+            return aus;
+        }
+        let mut melde = |art, soll: String, ist: String| aus.push(Befund { art, fehler: (soll != ist).then(|| format!("erwartet {soll}, ist {ist}")) });
+        let beide = |f: &dyn Fn(bool, i64, i64) -> bool| f(x.0, x.2, x.3) && f(y.0, y.2, y.3);
+        let (donor, acceptor) = (beide(&|e, d, _| !e && d <= 2), beide(&|e, _, a| !e && a <= 2));
+        let region = beide(&|e, d, _| !e && (3..=6).contains(&d));
+        let letztes = self.exons.len() - 1;
+        // Am Rand: zwischen Exon und Intron, oder zwischen Spleißstelle und dem Rest des Introns.
+        let rand = x.0 != y.0 || (!x.0 && (x.2 == 2 || y.3 == 2));
+        let nah = beide(&|e, d, _| !e && (3..=8).contains(&d)) || beide(&|e, _, a| !e && (3..=8).contains(&a))
+            || (x.0 && y.0 && ((y.2 <= 3 && x.1 > 0) || (x.3 <= 3 && x.1 < letztes)));
+        let soll: Vec<&str> = [
+            ("splice_acceptor_variant", acceptor),
+            ("splice_donor_region_variant", region),
+            ("splice_donor_variant", donor),
+            // Am Rand des Trakts zählt mit, eine Nachbarbase darin genügt.
+            ("splice_polypyrimidine_tract_variant", !x.0 && !y.0 && ((3..=17).contains(&x.3) || (3..=17).contains(&y.3))),
+            ("splice_region_variant", !(donor || acceptor || region) && (rand || nah)),
+        ].iter().filter(|x| x.1).map(|x| x.0).collect();
+        let mut ist: Vec<&str> = o.consequences.iter().copied().filter(|x| x.starts_with("splice_")).collect();
+        ist.sort();
+        melde("Spleißfolge einer Einfügung", soll.join("&"), ist.join("&"));
+        // Im UTR, wenn eine Nachbarbase in einem Exon außerhalb des CDS liegt und die andere auch
+        // oder am Rand des CDS; neben einem Intron gehört die Einfügung zu keinem UTR.
+        if let Some((c0, c1)) = self.cds {
+            let p = [self.im_exon(l), self.im_exon(r)];
+            let soll = x.0 && y.0 && p.iter().flatten().any(|p| *p < c0 || *p > c1);
+            let erhalten = o.consequences.iter().any(|x| matches!(*x, "start_retained_variant" | "stop_retained_variant"));
+            if x.0 == y.0 && (soll || !erhalten) {
+                melde("UTR-Folge einer Einfügung", soll.to_string(), o.consequences.iter().any(|x| x.ends_with("UTR_variant")).to_string());
+            }
+        }
+        melde("intron_variant einer Einfügung", (!x.0 && !y.0 && x.2 >= 2 && y.3 >= 2).to_string(), o.consequences.contains(&"intron_variant").to_string());
+        if x.0 && y.0 {
+            let (a, b) = (self.im_exon(l).unwrap_or(0), self.im_exon(r).unwrap_or(0));
+            melde("EXON", format!("{}/{}", x.1 + 1, letztes + 1), o.exon.clone().unwrap_or_default());
+            melde("cDNA_position", format!("{a}-{b}"), o.cdna_pos.clone().unwrap_or_default());
+            if let Some((c0, _)) = self.cds.filter(|c| a >= c.0 && b <= c.1) {
+                let c = |p: i64| p - c0 + 1 + tx.start_phase.max(0);
+                melde("CDS_position", format!("{}-{}", c(a), c(b)), o.cds_pos.clone().unwrap_or_default());
+            }
+        } else if !x.0 && !y.0 {
+            melde("INTRON", format!("{}/{letztes}", x.1 + 1), o.intron.clone().unwrap_or_default());
+        }
+        aus
+    }
+
+    /// HGVSc oder n.-Name einer Variante, auch in Introns, UTR und nicht kodierenden Transkripten.
+    pub fn pruefe(&self, chrom: &[u8], v: &Var, name: Option<&str>) -> Vec<Befund> {
+        let tx = self.tx;
+        let soll = Aenderung { von: v.start, bis: v.end, neu: v.a.clone() };
+        let innen = |a: &Aenderung| if a.bis < a.von { a.bis >= tx.start && a.von <= tx.end } else { a.von >= tx.start && a.bis <= tx.end };
+        let Some(knapp) = soll.knapp(chrom).filter(innen) else { return Vec::new() };
+        let ort = if self.im_exon(knapp.von.min(knapp.bis)).is_some() && self.im_exon(knapp.bis.max(knapp.von)).is_some() { 0 } else { 1 };
+        let art = [["Name im Exon", "Name im Intron"], ["Name im Exon, Form", "Name im Intron, Form"]];
+        let Some((_, h)) = name.and_then(|h| h.split_once(':')) else {
+            return vec![Befund { art: art[0][ort], fehler: Some("fehlt".into()) }];
+        };
+        let (zeichen, h) = h.split_at(2);
+        if zeichen != if self.cds.is_some() { "c." } else { "n." } {
+            return vec![Befund { art: art[0][ort], fehler: Some("c. und n. vertauscht".into()) }];
+        }
+        let Some(x) = self.lies(chrom, h) else {
+            return vec![Befund { art: art[0][ort], fehler: Some("nicht lesbar, oder die Stelle gibt es nicht".into()) }];
+        };
+        let fehler = (!x.gleich(&soll, chrom)).then(|| "ergibt eine andere Sequenz".to_string());
+        let ok = fehler.is_none();
+        let mut aus = vec![Befund { art: art[0][ort], fehler }];
+        if ok {
+            aus.push(Befund { art: art[1][ort], fehler: form(chrom, &x, h, tx.strand, tx.start, tx.end) });
+        }
+        aus
+    }
+}
+
+/// Folgt der Name den Regeln der HGVS? Kleinste Änderung, so weit hinten wie möglich (innerhalb
+/// von `lo` bis `hi`), und die Art in der Reihenfolge Ersetzung, Deletion, Umkehrung,
+/// Verdopplung, Einfügung, Delins. Wiederholungen (`AC[3]`) gelten als eigene Schreibweise.
+pub fn form(chrom: &[u8], x: &Aenderung, h: &str, strang: i8, lo: i64, hi: i64) -> Option<String> {
+    if h.contains('[') {
+        return None;
+    }
+    let k = x.knapp(chrom)?;
+    let art = |y: &str| h.contains(y) && (y != "ins" || !h.contains("delins")) && (y != "del" || !h.contains("delins"));
+    let alt = &chrom[k.von as usize - 1..k.bis as usize];
+    let (l, n) = (alt.len(), k.neu.len());
+    let soll = match (l, n) {
+        (1, 1) => ">",
+        (_, 0) => "del",
+        (0, _) => {
+            // Verdopplung in irgendeiner gleichwertigen Lage?
+            let mut k = k.clone();
+            let mut dup = false;
+            for _ in 0..=n {
+                let vor = |a: i64, b: i64| a >= lo && b <= hi && chrom.get(a as usize - 1..b as usize) == Some(&k.neu[..]);
+                dup |= vor(k.von - n as i64, k.von - 1) || vor(k.von, k.von + n as i64 - 1);
+                let b = if strang > 0 { chrom.get(k.bis as usize) } else { chrom.get(k.von as usize - 2) };
+                if strang > 0 && b == k.neu.first() {
+                    k.neu.rotate_left(1);
+                    (k.von, k.bis) = (k.von + 1, k.bis + 1);
+                } else if strang < 0 && b == k.neu.last() {
+                    k.neu.rotate_right(1);
+                    (k.von, k.bis) = (k.von - 1, k.bis - 1);
+                } else {
+                    break;
+                }
+            }
+            if dup { "dup" } else { "ins" }
+        }
+        _ if l == n && gegenstrang(alt) == k.neu => "inv",
+        _ => "delins",
+    };
+    if !art(soll) {
+        return Some(format!("{soll} statt dessen"));
+    }
+    // Umkehrung und Delins: genau die geänderten Basen, sonst ist die Angabe zu lang.
+    if matches!(soll, "delins" | "inv") && (k.von, k.bis) != (x.von, x.bis) {
+        return Some("nennt unveränderte Basen".into());
+    }
+    if !matches!(soll, "del" | "dup" | "ins") {
+        return None;
+    }
+    // Genannter Bereich: bei `dup` die Kopie, bei `ins` keine Base.
+    let (von, bis, stueck) = match soll {
+        "dup" => (x.von, x.bis, chrom[x.von as usize - 1..x.bis as usize].to_vec()),
+        "del" => (x.von, x.bis, alt.to_vec()),
+        _ => (x.von, x.bis, x.neu.clone()),
+    };
+    let weiter = if strang > 0 {
+        let rand = bis + i64::from(soll == "ins");
+        rand < hi && chrom.get(bis as usize) == stueck.first()
+    } else {
+        let rand = von - i64::from(soll == "ins");
+        rand > lo && chrom.get(von as usize - 2) == stueck.last()
+    };
+    weiter.then(|| "lässt sich weiter nach 3' schieben".into())
+}
+
+/// Genomischer Name einer Variante (`NC_….g.` oder `m.`).
+pub fn pruefe_g(chrom: &[u8], v: &Var, name: Option<&str>) -> Vec<Befund> {
+    let soll = Aenderung { von: v.start, bis: v.end, neu: v.a.clone() };
+    let Some(h) = name.and_then(|h| h.split_once(':')).map(|h| &h.1[2..]) else {
+        return vec![Befund { art: "HGVSg", fehler: Some("fehlt".into()) }];
+    };
+    let Some(x) = lies_g(chrom, h) else {
+        return vec![Befund { art: "HGVSg", fehler: Some("nicht lesbar".into()) }];
+    };
+    let ok = x.gleich(&soll, chrom);
+    vec![
+        Befund { art: "HGVSg", fehler: (!ok).then(|| "ergibt eine andere Sequenz".into()) },
+        Befund { art: "HGVSg, Form", fehler: if ok { form(chrom, &x, h, 1, 1, chrom.len() as i64) } else { None } },
+    ]
+}
+
 /// Kleiner Zufallsgenerator (xorshift64*), damit ein Lauf überall dieselben Varianten prüft.
 pub struct Zufall(u64);
 
@@ -493,6 +1033,61 @@ pub fn an_den_enden(seq: &[u8], t: &Tx) -> Vec<(i64, Vec<u8>, Vec<u8>)> {
     }
     aus.retain(|x| x.1 != x.2 && !x.1.contains(&b'N') && !x.2.contains(&b'N'));
     aus
+}
+
+/// Spiegelprobe: Chromosom, Transkripte und Varianten auf den Gegenstrang gedreht müssen dieselben
+/// Folgen und Namen ergeben. In der VCF liegt ein Indel immer links, also auf dem einen Strang am
+/// Anfang und auf dem anderen am Ende einer Wiederholung; das Ergebnis darf daran nicht hängen.
+/// `txs` nach Beginn sortiert. Zählt je Feld, wie viele Paare geprüft und verschieden sind.
+pub fn spiegelprobe(seq: &[u8], gtf: &str, chrom: &str, txs: &[Tx], var: &[(i64, Vec<u8>, Vec<u8>)], regeln: Regeln, melde: &mut dyn FnMut(String)) -> std::collections::BTreeMap<&'static str, (u64, u64)> {
+    use crate::lage::{ausgabe, links};
+    let n = seq.len() as i64;
+    let gegen = gegenstrang(seq);
+    let gedreht: String = gtf.lines().filter_map(|l| {
+        let t: Vec<&str> = l.split('\t').collect();
+        let (s, e): (i64, i64) = (t.get(3)?.parse().ok()?, t.get(4)?.parse().ok()?);
+        (t[0] == chrom).then(|| format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", t[0], t[1], t[2], n - e + 1, n - s + 1, t[5], if t[6] == "+" { "-" } else { "+" }, t[7], t[8]))
+    }).collect();
+    let datei = std::env::temp_dir().join(format!("anno-spiegel-{}.gtf", std::process::id()));
+    std::fs::write(&datei, gedreht).expect("Zwischendatei");
+    let mut andere: std::collections::HashMap<String, Tx> = crate::tx::read_gtf(&datei, &[chrom.to_string()]).expect("GTF").into_iter().map(|r| r.build(&gegen)).map(|t| (t.id.clone(), t)).collect();
+    let _ = std::fs::remove_file(&datei);
+    // Die Tabelle der reifen microRNA nennt feste Orte am Genom.
+    for t in txs {
+        if let Some(x) = andere.get_mut(&t.id) {
+            x.reif = t.reif.iter().map(|&(s, e)| (n - e + 1, n - s + 1)).collect();
+        }
+    }
+    let laengstes = txs.iter().map(|t| t.end - t.start).max().unwrap_or(0);
+    let mut z = std::collections::BTreeMap::new();
+    let mut ab = 0;
+    for (pos, r, al) in var {
+        let mut v = Var::from_vcf(*pos, r, al);
+        v.knapp();
+        links(&mut v, seq);
+        let mut w = Var { start: n - v.end + 1, end: n - v.start + 1, r: gegenstrang(&v.r), a: gegenstrang(&v.a) };
+        links(&mut w, &gegen);
+        while txs.get(ab).is_some_and(|t| t.start + laengstes < *pos) {
+            ab += 1;
+        }
+        for t in txs[ab..].iter().take_while(|t| t.start <= v.end + 1).filter(|t| t.end >= v.start - 1) {
+            let (x, y) = (ausgabe(t, &v, regeln, seq), ausgabe(&andere[&t.id], &w, regeln, &gegen));
+            let paare = [
+                ("Consequence", x.consequences.join("&"), y.consequences.join("&")),
+                ("HGVSc", x.hgvsc.unwrap_or_default(), y.hgvsc.unwrap_or_default()),
+                ("HGVSp", x.hgvsp.unwrap_or_default(), y.hgvsp.unwrap_or_default()),
+            ];
+            for (feld, x, y) in paare {
+                let e: &mut (u64, u64) = z.entry(feld).or_default();
+                e.0 += 1;
+                if x != y {
+                    e.1 += 1;
+                    melde(format!("{pos}\t{}\t{}\t{}\t{}\t{feld}\t{x}\t{y}", String::from_utf8_lossy(r), String::from_utf8_lossy(al), t.id_v(), t.strand));
+                }
+            }
+        }
+    }
+    z
 }
 
 /// Simulierte Varianten in und an den CDS-Exons: 20 % SNV, 35 % Deletionen, 15 % zufällige
@@ -540,6 +1135,47 @@ pub fn simuliere(seq: &[u8], txs: &[Tx], n: usize, saat: u64) -> Vec<(i64, Vec<u
             continue;
         }
         aus.insert((p, r, al));
+    }
+    aus.into_iter().collect()
+}
+
+/// Simulierte Varianten in ganzen Transkripten: Exons mit UTR, 40 Basen Intron an jeder
+/// Spleißstelle, 15 % irgendwo im Intron. Dazu lange Deletionen über Spleißstellen und Allele mit
+/// unveränderten Basen am Ende, wie sie VCF-Zeilen mit mehreren Allelen enthalten.
+pub fn simuliere_breit(seq: &[u8], txs: &[Tx], n: usize, saat: u64) -> Vec<(i64, Vec<u8>, Vec<u8>)> {
+    let mut z = Zufall::new(saat);
+    let mut aus = std::collections::BTreeSet::new();
+    if txs.is_empty() {
+        return Vec::new();
+    }
+    for _ in 0..n {
+        let t = &txs[z.bis(txs.len())];
+        let (a, b) = if z.bis(100) < 15 { (t.start, t.end) } else { t.exons[z.bis(t.exons.len())] };
+        let p = (a - 40 + z.bis((b - a + 81) as usize) as i64).max(1);
+        let i = p as usize - 1;
+        let lang = z.aus(&[1, 1, 1, 2, 2, 3, 4, 5, 6, 8, 12, 20, 45]);
+        if i + lang + 8 > seq.len() {
+            continue;
+        }
+        let (mut r, mut al) = match z.bis(100) {
+            0..25 => (vec![seq[i]], z.basen(1)),
+            25..50 => (seq[i..=i + lang].to_vec(), vec![seq[i]]),
+            50..60 => (vec![seq[i]], [vec![seq[i]], z.basen(lang.min(12))].concat()),
+            60..80 => (vec![seq[i]], seq[i..=i + lang].to_vec()),
+            80..85 => (seq[i..=i + lang].to_vec(), gegenstrang(&seq[i..=i + lang])),
+            _ => {
+                let (k, m) = (1 + z.bis(5), 1 + z.bis(5));
+                (seq[i..i + k].to_vec(), z.basen(m))
+            }
+        };
+        if z.bis(100) < 15 {
+            let e = &seq[i + r.len()..i + r.len() + 1 + z.bis(4)];
+            r.extend(e);
+            al.extend(e);
+        }
+        if r != al && !r.contains(&b'N') && !al.contains(&b'N') {
+            aus.insert((p, r, al));
+        }
     }
     aus.into_iter().collect()
 }

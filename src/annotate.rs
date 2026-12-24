@@ -4,7 +4,7 @@
 //! Reihenfolge wie die gnomAD-4.1-Annotation), damit die Ausgabe direkt mit
 //! VEP verglichen werden kann.
 
-use crate::csq::{rank, Ctx, Regeln, Var};
+use crate::csq::{rank, Regeln, Var};
 use crate::fasta::Fasta;
 use crate::hgvs::hgvsg;
 use crate::index::Index;
@@ -14,6 +14,10 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader, BufWriter, Read, Seek, Write};
 use std::path::Path;
+
+/// Wert in FLAGS: Das Indel liegt in einer Wiederholung und trifft in einer gleichwertigen Lage eine
+/// Spleißstelle. Sie steht danach noch da, die Folge nennt sie deshalb nicht; bewiesen harmlos ist es nicht.
+pub const SPLEISS_LAGE: &str = "splice_shifted";
 
 pub const CSQ_FIELDS: &str = "Allele|Consequence|IMPACT|SYMBOL|Gene|Feature_type|Feature|BIOTYPE|EXON|INTRON|HGVSc|HGVSp|cDNA_position|CDS_position|Protein_position|Amino_acids|Codons|ALLELE_NUM|DISTANCE|STRAND|FLAGS|VARIANT_CLASS|HGVSg|CANONICAL|MANE_SELECT|MANE_PLUS_CLINICAL|ENSP";
 
@@ -294,8 +298,7 @@ fn annotate_allele_direkt(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln
     let mut zahl = String::new();
     for ti in ch.idx.near(v.start, v.end) {
         let tx = &ch.idx.txs[ti];
-        let mut c = Ctx::new(tx, v, regeln);
-        let o = c.output(Some(&ch.seq));
+        let o = crate::lage::ausgabe(tx, v, regeln, &ch.seq);
         if o.consequences == ["intergenic_variant"] {
             continue;
         }
@@ -368,12 +371,7 @@ fn annotate_allele_direkt(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln
         }
         feld(out, 19, &zahl, false);
         out.push('|');
-        match (tx.cds_start_nf, tx.cds_end_nf) {
-            (true, true) => out.push_str("cds_start_NF&cds_end_NF"),
-            (true, false) => out.push_str("cds_start_NF"),
-            (false, true) => out.push_str("cds_end_NF"),
-            _ => {}
-        }
+        out.push_str(flags(tx, o.spleiss_lage));
         feld(out, 21, class, false);
         feld(out, 22, &g, true);
         feld(out, 23, if tx.canonical { "YES" } else { "" }, false);
@@ -398,6 +396,20 @@ fn annotate_allele_direkt(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln
     n
 }
 
+/// Spalte FLAGS.
+fn flags(tx: &crate::tx::Tx, spleiss_lage: bool) -> &'static str {
+    match (tx.cds_start_nf, tx.cds_end_nf, spleiss_lage) {
+        (false, false, false) => "",
+        (true, false, false) => "cds_start_NF",
+        (false, true, false) => "cds_end_NF",
+        (true, true, false) => "cds_start_NF&cds_end_NF",
+        (false, false, true) => SPLEISS_LAGE,
+        (true, false, true) => "cds_start_NF&splice_shifted",
+        (false, true, true) => "cds_end_NF&splice_shifted",
+        (true, true, true) => "cds_start_NF&cds_end_NF&splice_shifted",
+    }
+}
+
 fn annotate_allele(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln, out: &mut Vec<String>) {
     let allele = if v.a.is_empty() { "-".to_string() } else { String::from_utf8_lossy(&v.a).to_string() };
     let class = v.class();
@@ -405,20 +417,12 @@ fn annotate_allele(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln, out: 
     let mut any = false;
     for ti in ch.idx.near(v.start, v.end) {
         let tx = &ch.idx.txs[ti];
-        let mut c = Ctx::new(tx, v, regeln);
-        let o = c.output(Some(&ch.seq));
+        let o = crate::lage::ausgabe(tx, v, regeln, &ch.seq);
         if o.consequences == ["intergenic_variant"] {
             continue;
         }
         any = true;
         let worst = o.consequences.iter().min_by_key(|t| rank(t)).copied().unwrap_or("");
-        let mut flags = Vec::new();
-        if tx.cds_start_nf {
-            flags.push("cds_start_NF");
-        }
-        if tx.cds_end_nf {
-            flags.push("cds_end_NF");
-        }
         let s = |x: &Option<String>| esc(x.as_deref().unwrap_or(""));
         let f: [String; 27] = [
             allele.clone(),
@@ -441,7 +445,7 @@ fn annotate_allele(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln, out: 
             allele_num.to_string(),
             o.distance.map(|d| d.to_string()).unwrap_or_default(),
             tx.strand.to_string(),
-            flags.join("&"),
+            flags(tx, o.spleiss_lage).to_string(),
             class.to_string(),
             esc(&g),
             if tx.canonical { "YES".into() } else { String::new() },
@@ -511,6 +515,12 @@ fn ref_passt(seq: &[u8], pos: i64, r: &[u8]) -> bool {
     seq.get(pos as usize - 1..pos as usize - 1 + r.len()).is_some_and(|s| s.iter().zip(r).all(|(x, y)| x == y || !klar(x) || !klar(y)))
 }
 
+/// Schalter `ANNO_ALLEL_LINKS=0`: Allele kürzen wie VEP `--minimal`, erst links, dann rechts.
+fn schalter_allel_links() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_ALLEL_LINKS").map(|x| x != "0").unwrap_or(true))
+}
+
 /// Eine VCF-Datenzeile annotieren; liefert die Zeile mit CSQ im INFO-Feld.
 fn annotate_line(ch: &Chrom, line: &str, regeln: Regeln, z: &mut Zaehler) -> String {
     let t: Vec<&str> = line.splitn(9, '\t').collect();
@@ -544,7 +554,12 @@ fn annotate_line(ch: &Chrom, line: &str, regeln: Regeln, z: &mut Zaehler) -> Str
         }
         z.allele += 1;
         let mut v = Var::from_vcf(pos, r.as_bytes(), a.as_bytes());
-        v.minimise();
+        if regeln == Regeln::V116 && schalter_allel_links() {
+            v.knapp();
+            crate::lage::links(&mut v, &ch.seq);
+        } else {
+            v.minimise();
+        }
         if direkt {
             ncs += annotate_allele_direkt(ch, &v, i + 1, regeln, &mut cs);
         } else {

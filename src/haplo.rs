@@ -18,7 +18,7 @@
 //! (`ANNO_HCSQ_RASTER=0`: nur gemeinsame Codons). HGDP+1KG chr21 und chr22: 340 von 346
 //! Haplotypen mit mindestens zwei Rasterverschiebungen in einem Transkript heben sich auf.
 
-use crate::csq::{Ctx, Regeln, Var};
+use crate::csq::{Regeln, Var};
 use crate::index::Index;
 use crate::seq::{comp, seq3, CodonTable};
 use crate::tx::Seg;
@@ -469,7 +469,7 @@ fn gemeinsam(tx: &crate::tx::Tx, seq: &[u8], regeln: Regeln, gl: &[&Allel]) -> O
         // Die Varianten heben einander auf: dieselbe Sequenz wie die Referenz.
         return Some(format!("||no_sequence_alteration|{}:p.=", tx.protein_id));
     }
-    let o = Ctx::new(tx, &v, regeln).output(Some(seq));
+    let o = crate::lage::ausgabe(tx, &v, regeln, seq);
     let f = |x: &Option<String>| x.as_deref().filter(|x| *x != "-").unwrap_or("").to_string();
     let mut p = f(&o.hgvsp);
     let aas = f(&o.amino_acids);
