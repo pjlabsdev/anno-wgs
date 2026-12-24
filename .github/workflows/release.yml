@@ -1,0 +1,88 @@
+name: Release packages
+# Builds the program for macOS, Linux and Windows when a version (tag v…) is published and attaches
+# one ZIP per system to it. The names carry no version, so
+# https://github.com/pjlabsdev/anno-wgs/releases/latest/download/<name> always gives the newest one.
+# Releases that only hold data (tag daten-…) are left alone.
+# Started by hand without a tag it only builds: the packages are then attached to the run.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach the packages to (e.g. v1.0.0); empty: trial build"
+        required: false
+permissions:
+  contents: write
+jobs:
+  package:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'v')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            name: anno-wgs-macos
+          - os: ubuntu-22.04
+            name: anno-wgs-linux-x86_64
+          - os: windows-latest
+            name: anno-wgs-windows-x86_64
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      # debug information stays out of the packages
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_STRIP: "symbols"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - name: Build (macOS, universal arm64 + x86_64)
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --release --locked --bin anno-wgs --target aarch64-apple-darwin
+          cargo build --release --locked --bin anno-wgs --target x86_64-apple-darwin
+          mkdir -p pkg/anno-wgs
+          lipo -create -output pkg/anno-wgs/anno-wgs target/aarch64-apple-darwin/release/anno-wgs target/x86_64-apple-darwin/release/anno-wgs
+      - name: Build (Linux, Windows)
+        if: runner.os != 'macOS'
+        shell: bash
+        run: |
+          cargo build --release --locked --bin anno-wgs
+          mkdir -p pkg/anno-wgs
+          cp target/release/anno-wgs${{ runner.os == 'Windows' && '.exe' || '' }} pkg/anno-wgs/
+      - name: Check the program
+        shell: bash
+        run: |
+          ls -l pkg/anno-wgs
+          pkg/anno-wgs/anno-wgs --version
+          pkg/anno-wgs/anno-wgs pack list
+      - name: Add documents
+        shell: bash
+        run: cp LICENSE README.md README.de.md CHANGELOG.md CITATION.cff pkg/anno-wgs/
+      - name: ZIP (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: |
+          cd pkg && zip -r -X "../${{ matrix.name }}.zip" anno-wgs
+          # the same as tar.gz for systems without unzip
+          tar czf "../${{ matrix.name }}.tar.gz" anno-wgs
+      - name: ZIP (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path pkg/anno-wgs -DestinationPath "${{ matrix.name }}.zip"
+      - name: Attach to the release
+        if: env.TAG != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" ${{ matrix.name }}.* --clobber --repo "${{ github.repository }}"
+      - name: Keep the trial build
+        if: env.TAG == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ matrix.name }}.zip
+          retention-days: 7

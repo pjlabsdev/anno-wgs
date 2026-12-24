@@ -80,6 +80,11 @@ development history with every single measurement is in German:
   blocks, an allocator with a stock per thread, CSQ text written without intermediate strings.
 - HCSQ with joined frameshifts: 58.3 s against 54.8 s without (one run each).
 
+### Packages
+
+- Publishing a version (tag `v…`) builds ZIP packages for macOS (arm64 and x86_64 in one), Linux
+  and Windows. Releases that only hold data are left alone.
+
 ### Validation
 
 - `anno-wgs-validate` checks against gnomAD/VEP, ClinVar, haplotypes, both builds and
