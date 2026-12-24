@@ -39,6 +39,10 @@ Besondere Regeln: HFE nur p.Cys282Tyr homozygot; TTN nur verkürzend; APOB und P
 
 `well_supported = yes`: FILTER ist PASS oder leer, Tiefe ab 10, GQ ab 20 und Anteil der Variante an den Reads ab 20 %. Fehlt DP oder GQ in der VCF, gilt der Genotyp nicht als belegt. Schwach belegte Funde bleiben in der Liste und tragen ein `?`.
 
+## Unsicher laut Caller
+
+call-wgs kennzeichnet Aufrufe, deren Variante oder Genotyp nicht sicher ist, mit `INFO/UNSURE` und nennt den Grund in `INFO/DOUBT`. Der Bericht zeigt solche Funde in jeder Tabelle mit „(unsicher)“, ordnet sie hinter die sicheren und zählt sie in den Kernaussagen. Ein einzelner ACMG-SF-Fund bekommt auch den Grund, und seine Sicherheit ist `none`. `variants.tsv` hat dann am Ende zwei Spalten mehr: `caller_unsure` (`yes`, `no`) und `caller_doubt` (Gründe wie in der VCF, `.` wenn nur die Wahrscheinlichkeit zu niedrig ist). Bei einer VCF, deren Kopf `UNSURE` nicht nennt, bleibt `variants.tsv` unverändert. `ANNO_UNSICHER=0` übergeht die Kennzeichnung.
+
 ## Geprüft
 
 `anno-wgs-validate bericht` verknüpft die Eingabe-VCF selbst mit der ClinVar-VCF. Alle 306.115 pathogenen oder wahrscheinlich pathogenen Einträge aus ClinVar 2025-05-04 als künstliche Probe: 306.115 gefunden, 0 überzählig, Sterne alle gleich, Gen in 305.998 von 306.080 Fällen wie in ClinVar. HG002: 4 von 4.

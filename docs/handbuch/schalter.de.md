@@ -23,6 +23,8 @@ Jede Tempo-Änderung hat einen Schalter, der den alten Weg herstellt; die Ausgab
 | `ANNO_HGVSP_PROTEIN` | HGVSp von Indels und MNVs aus den betroffenen Codons wie in VEP, nicht aus dem Vergleich beider Proteine |
 | `ANNO_FOLGE` | Folge von Indels und MNVs an Start und Stopp wie in VEP, nicht nach der Wirkung auf das Protein |
 | `ANNO_HGVSC_ENDE` | HGVSc am Transkriptende wie in VEP: fehlt, wenn die 3'-Verschiebung darüber hinausgeht, abgeschnitten, wenn die Variante es tut |
+| `ANNO_HGVSC_STOPP` | Intronbasen nach einem Stoppcodon am Exonende heißen wie in VEP `c.*1`, nicht `c.N+1` |
+| `ANNO_UNSICHER` | der Bericht wertet die Kennzeichnung `UNSURE` des Variantencallers nicht aus |
 | `ANNO_REF_PRUEFEN` | REF wird nicht mit der Referenz verglichen; Zeilen mit falscher REF bekommen eine CSQ wie in VEP |
 | `ANNO_HCSQ_RASTER` | HCSQ verbindet Rasterverschiebungen nur im selben Codon, nicht solche, die das Leseraster weiter hinten wieder herstellen |
 | `ANNO_HGVSG_REPEAT` | HGVSg ohne Wiederholungsschreibweise |

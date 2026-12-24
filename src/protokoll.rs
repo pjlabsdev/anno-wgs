@@ -360,6 +360,8 @@ pub const SCHALTER: &[(&str, &str)] = &[
     ("ANNO_HGVSP_PROTEIN", "1 (HGVSp of indels from comparing both proteins; 0: from the codons, as in VEP)"),
     ("ANNO_FOLGE", "1 (consequence of indels and MNVs at start and stop follows the protein; 0: as in VEP)"),
     ("ANNO_HGVSC_ENDE", "1 (HGVSc at the transcript end is complete and never cut off; 0: as in VEP)"),
+    ("ANNO_UNSICHER", "1 (the report marks findings the variant caller flags as UNSURE; 0: ignored)"),
+    ("ANNO_HGVSC_STOPP", "1 (intron base after a stop codon at the exon end is c.N+1; 0: c.*1 as in VEP)"),
     ("ANNO_REF_PRUEFEN", "1 (lines whose REF does not match the reference get no CSQ; 0: as in VEP)"),
     ("ANNO_LADEN_RUST", "1 (download with the built-in HTTPS client; 0: curl or wget)"),
     ("ANNO_LADEN_PAUSE_MS", "1000 (pause before the second download attempt, doubled after that)"),

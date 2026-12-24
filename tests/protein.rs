@@ -171,3 +171,29 @@ fn reife_mirna() {
     assert_eq!(folge(25_574_006), "mature_miRNA_variant");
     assert_eq!(folge(25_574_007), "non_coding_transcript_exon_variant");
 }
+
+/// Endet das Stoppcodon genau am Exonende, ist die nächste Base im Intron c.N+1 (VEP: c.*1),
+/// und die letzte davor bei einem Stopp am Exonanfang c.N-1 (VEP: c.*-1).
+#[test]
+fn intron_nach_dem_stopp() {
+    let (seq, _) = laden(false);
+    let gtf = |strang: char, cds: (u32, u32), exons: [(u32, u32); 2]| {
+        let z = |art: &str, a: u32, b: u32| format!("chr21\tx\t{art}\t{a}\t{b}\t.\t{strang}\t0\tgene_id \"G.1\"; transcript_id \"T.1\"; gene_type \"protein_coding\"; gene_name \"G\"; transcript_type \"protein_coding\"; protein_id \"P.1\";\n");
+        z("transcript", exons[0].0.min(exons[1].0), exons[0].1.max(exons[1].1)) + &exons.iter().map(|e| z("exon", e.0, e.1)).collect::<String>() + &z("CDS", cds.0, cds.1)
+    };
+    let pfad = std::env::temp_dir().join(format!("anno-stopp-{}.gtf", std::process::id()));
+    for (strang, cds, exons, faelle) in [
+        ('+', (44_300_101, 44_300_190), [(44_300_091, 44_300_190), (44_300_301, 44_300_400)], [(44_300_191, "c.90+1"), (44_300_300, "c.*1-1"), (44_300_301, "c.*1"), (44_300_190, "c.90")]),
+        ('-', (44_300_301, 44_300_390), [(44_300_301, 44_300_400), (44_300_101, 44_300_200)], [(44_300_300, "c.90+1"), (44_300_201, "c.*1-1"), (44_300_200, "c.*1"), (44_300_301, "c.90")]),
+    ] {
+        std::fs::write(&pfad, gtf(strang, cds, exons)).unwrap();
+        let t = read_gtf(&pfad, &[]).unwrap().remove(0).build(&seq);
+        for (pos, name) in faelle {
+            let r = seq[pos as usize - 1];
+            let (_, o) = rechne(&seq, &t, &(pos, vec![r], vec![if r == b'A' { b'C' } else { b'A' }]));
+            let h = o.hgvsc.unwrap();
+            assert_eq!(h[..h.len() - 3], format!("T.1:{name}"), "{strang} {pos}");
+        }
+    }
+    std::fs::remove_file(&pfad).unwrap();
+}

@@ -1222,7 +1222,11 @@ fn run_protein(a: &[String]) {
             let v = Var::from_vcf(*pos, r, al);
             let o = Ctx::new(t, &v, regeln).output(Some(&seq));
             let innen = p.pruefe(&v, &o).into_iter().filter(|b| b.art != "HGVSc, 3'-Regel").map(|b| {
-                let art = if b.art == "HGVSc" { "HGVSc nahe einem Transkriptende" } else { "Folge und HGVSp nahe einem Transkriptende" };
+                let art = match b.art {
+                    "HGVSc" => "HGVSc nahe einem Transkriptende",
+                    a @ "HGVSp, CDS ohne einfachen Stopp" => a,
+                    _ => "Folge und HGVSp nahe einem Transkriptende",
+                };
                 Befund { art, ..b }
             });
             for b in innen.chain(p.pruefe_rand(&seq, &v, &o)) {

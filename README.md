@@ -13,7 +13,7 @@ Part of PJ Labs: every external tool of the genome analysis is replaced by an ow
 In development, no release yet. Measured (details in [`validation/results`](validation/results) and in the [manual](docs/handbuch/index.md)):
 
 - **Speed:** whole HG002, 4,048,342 lines with gnomAD, ClinVar and rsIDs, in about 1 minute on 4 cores.
-- **Protein names (HGVSp)**, checked by translating the changed sequence, without VEP: 0 of 1,279,336 wrong on chr21, chr22 and chrM (simulated variants); by the rules of VEP 5,252 ([where anno-wgs deviates from VEP](docs/handbuch/verfahren/csq.md)).
+- **Protein names (HGVSp)**, checked by translating the changed sequence, without VEP: 0 of 9,257,762 wrong on all chromosomes (simulated variants); by the rules of VEP 22,046 ([where anno-wgs deviates from VEP](docs/handbuch/verfahren/csq.md)).
 - **Variants that act together** ([HCSQ](docs/handbuch/verfahren/hcsq.md)), in the same codon or as frameshifts that cancel each other: 8,172 of 8,172 cases with indels or MNVs correct (HGDP+1KG, chr16, unseen); each variant alone by the rules of VEP: 0.
 - **GRCh37:** HG002 on both builds, 4,038,374 alleles with equal gnomAD, ClinVar and rsID values, none different.
 
