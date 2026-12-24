@@ -4,9 +4,8 @@
 //! SHA-256, Stand und Lizenz. Große Dateien liegen in Stücken unter 2 GB (Grenze je
 //! Datei an einem GitHub-Release). Jedes Stück wird unter vorläufigem Namen geladen,
 //! geprüft und angehängt; erst die ganze, geprüfte Datei bekommt ihren Namen. Ein
-//! abgebrochener Lauf setzt am letzten Byte fort. Geladen wird mit curl (Teil von
-//! macOS, Windows und den meisten Linux-Systemen), sonst wget: so braucht das
-//! Programm keinen eigenen TLS-Stapel. Übertragen werden nur öffentliche Paketdateien,
+//! abgebrochener Lauf setzt am letzten Byte fort. Geladen wird in Rust
+//! (src/netz.rs), mit ANNO_LADEN_RUST=0 über curl oder wget. Übertragen werden nur öffentliche Paketdateien,
 //! nie Daten des Nutzers.
 
 use crate::txt;
@@ -205,6 +204,12 @@ fn holen(adresse: &str, ziel: &Path, mut takt: impl FnMut(u64)) -> Result<(), Fe
             n += k as u64;
             takt(n);
         }
+    }
+    if crate::netz::eigener_weg() {
+        return crate::netz::holen(adresse, ziel, &mut takt).map_err(|e| match e {
+            crate::netz::Fehler::Schreiben => schreibfehler(),
+            crate::netz::Fehler::Netz(s) => Fehler("NW-E017", format!("{adresse}: {s}")),
+        });
     }
     let curl = if cfg!(windows) { "curl.exe" } else { "curl" };
     let mut c = Command::new(curl);

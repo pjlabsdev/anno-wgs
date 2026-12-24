@@ -25,6 +25,7 @@ Jede Tempo-Änderung hat einen Schalter, der den alten Weg herstellt; die Ausgab
 | `ANNO_BUILD_PRUEFEN` | Build der VCF und FASTA nicht prüfen (dann gilt GRCh38) |
 | `ANNO_LANG=de` | Sprache der Meldungen auf der Konsole und erste Sprache der [Ergebnisseite](formate/bericht.de.md) (`de` oder `en`; sonst nach `LANG`, Vorgabe Englisch). Das [Protokoll](formate/protokoll.de.md) ist immer englisch, nur die Meldung eines Fehlers steht dort in der gewählten Sprache |
 | `ANNO_PAKET_QUELLE=<url>` | andere Quelle für [`paket laden`](befehle/paketladen.de.md) |
+| `ANNO_LADEN_RUST=0` | Datenpaket mit curl oder wget laden statt mit dem eingebauten HTTPS-Weg |
 | `ANNO_LADEN_PAUSE_MS=<n>` | Pause vor dem zweiten Ladeversuch in Millisekunden (Vorgabe 1000, danach je doppelt) |
 | `ANNO_LIFT_WIEDERHOLUNG` | GRCh37: Wiederholungsbereich von Indels bei der Übertragung nach GRCh38 nicht prüfen ([GRCh37](verfahren/grch37.de.md)) |
 | `ANNO_GCIO` | Ein- und Ausgabe nur als VCF-Text/gzip |

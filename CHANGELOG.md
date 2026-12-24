@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Datenpaket und ClinVar werden jetzt in reinem Rust geladen (src/netz.rs: ureq mit rustls und
+  graviola, keine C-Bibliothek), curl oder wget sind nicht mehr nötig. ClinVar 2026-12
+  (202,5 MB) byte-gleich zu curl, 2,6 gegen 2,5 bis 3,0 s. Programmdatei 48,5 statt 32,4 MB
+  (mit Debug-Angaben). `ANNO_LADEN_RUST=0` lädt wie früher über curl oder wget.
 - HCSQ verbindet jetzt auch Leserasterverschiebungen in verschiedenen Codons, die einander
   aufheben (bis 100 Basen Abstand, selbes Exon), mit allem dazwischen. HGDP+1KG chr16
   (ungesehen): 8.172 von 8.172 Fällen richtig, davon 8.045 nur über das Leseraster
