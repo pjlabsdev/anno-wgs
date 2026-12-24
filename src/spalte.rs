@@ -48,15 +48,15 @@ pub fn packen(roh: &[u8]) -> io::Result<Vec<u8>> {
 }
 
 pub fn entpacken(b: &[u8], roh: usize) -> io::Result<Vec<u8>> {
-    let (&c, d) = b.split_first().ok_or_else(|| fehler("Strom: leer"))?;
+    let (&c, d) = b.split_first().ok_or_else(|| fehler("stream: empty"))?;
     let o = match c {
         ROH => d.to_vec(),
         LZMA => lz_entpacken(d, roh)?,
         R0 | R1 => crate::rans::entpacken(d)?,
-        _ => return Err(fehler("Strom: unbekannter Codierer")),
+        _ => return Err(fehler("stream: unknown coder")),
     };
     if o.len() != roh {
-        return Err(fehler("Strom: falsche Länge"));
+        return Err(fehler("stream: wrong length"));
     }
     Ok(o)
 }
@@ -72,7 +72,7 @@ pub fn schreiben(o: &mut Vec<u8>, roh: &[u8]) -> io::Result<()> {
 pub fn lesen(b: &[u8], i: &mut usize) -> io::Result<Vec<u8>> {
     let roh = vget(b, i)? as usize;
     let l = vget(b, i)? as usize;
-    let d = b.get(*i..*i + l).ok_or_else(|| fehler("Strom: abgeschnitten"))?;
+    let d = b.get(*i..*i + l).ok_or_else(|| fehler("stream: truncated"))?;
     *i += l;
     entpacken(d, roh)
 }
@@ -95,7 +95,7 @@ pub fn zusammen(pl: &[Vec<u8>; 3]) -> io::Result<Vec<u8>> {
     let mut j = 0;
     while o.len() < n {
         let e = j.min(2);
-        let b = *pl[e].get(k[e]).ok_or_else(|| fehler("Ebenen passen nicht"))?;
+        let b = *pl[e].get(k[e]).ok_or_else(|| fehler("levels do not match"))?;
         k[e] += 1;
         o.push(b);
         j = if b & 0x80 != 0 { j + 1 } else { 0 };
@@ -117,7 +117,7 @@ impl Strom {
     }
     #[inline]
     fn byte(&mut self, e: usize) -> io::Result<u8> {
-        let c = *self.p[e].get(self.k[e]).ok_or_else(|| fehler("Strom: varint abgeschnitten"))?;
+        let c = *self.p[e].get(self.k[e]).ok_or_else(|| fehler("stream: varint truncated"))?;
         self.k[e] += 1;
         Ok(c)
     }
@@ -138,19 +138,19 @@ impl Strom {
                     }
                 }
             }
-            Err(fehler("Strom: varint abgeschnitten"))
+            Err(fehler("stream: varint truncated"))
         };
         if !self.eben {
             return ende(&self.p[0], &mut self.k[0], c);
         }
         let hoch = |s: &[u8]| s.iter().filter(|&&b| b >= 0x80).count();
-        let a = self.p[0].get(self.k[0]..self.k[0] + c).ok_or_else(|| fehler("Strom: varint abgeschnitten"))?;
+        let a = self.p[0].get(self.k[0]..self.k[0] + c).ok_or_else(|| fehler("stream: varint truncated"))?;
         let n1 = hoch(a);
         self.k[0] += c;
         if n1 == 0 {
             return Ok(());
         }
-        let b = self.p[1].get(self.k[1]..self.k[1] + n1).ok_or_else(|| fehler("Strom: varint abgeschnitten"))?;
+        let b = self.p[1].get(self.k[1]..self.k[1] + n1).ok_or_else(|| fehler("stream: varint truncated"))?;
         let n2 = hoch(b);
         self.k[1] += n1;
         if n2 == 0 {
@@ -175,7 +175,7 @@ impl Strom {
         let mut c = c;
         while c >= 0x80 {
             if s > 63 {
-                return Err(fehler("Strom: varint zu lang"));
+                return Err(fehler("stream: varint too long"));
             }
             c = self.byte(2)?;
             x |= ((c & 0x7f) as u64) << s;

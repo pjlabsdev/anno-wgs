@@ -12,7 +12,7 @@
 //! anno-wgs-paket transkripte <gencode.gtf.gz> <aus.gtf.gz>  (nur die Zeilen, die annotate liest)
 //! anno-wgs-paket umpacken <ein.agp|ein.awt> <aus> [threads]  (ins Format 2, jeder Block geprüft)
 //! anno-wgs-paket zweiteilen <ein.agp> <aus.agp> [schwelle] [threads]  (häufig/selten, AF-Schwelle 1e-4)
-//! anno-wgs-paket zweiteilen <ein.awt> <aus.awt> <gnomad-häufig.agp> [threads]  (rsIDs nach gnomAD)
+//! anno-wgs-paket zweiteilen <ein.awt> <aus.awt> <gnomad-frequent.agp> [threads]  (rsIDs nach gnomAD)
 
 //! anno-wgs-paket manifest <liste.tsv> <version> <quelle-url> [teile-ordner]   (Manifest für `anno-wgs paket laden`)
 
@@ -90,7 +90,7 @@ fn packen(out: &str, ein: &[String]) -> std::io::Result<u64> {
                 n += 1;
             }
         }
-        eprintln!("anno-wgs-paket: {p} gepackt, {n} Varianten bisher");
+        eprintln!("anno-wgs-paket: {p} packed, {n} variants so far");
     }
     s.finish()?;
     // Erst nach vollständigem Schreiben umbenennen: halbfertige Pakete gelten nie als fertig.
@@ -137,14 +137,14 @@ fn pruefen(pak: &str, ein: &[String]) -> std::io::Result<(u64, u64)> {
             if !ok {
                 falsch += 1;
                 if falsch <= 10 {
-                    eprintln!("anders: {l}");
+                    eprintln!("different: {l}");
                 }
             }
         }
     }
     let gesamt: u64 = pk.bloecke.iter().filter(|b| gesehen.contains(&b.chrom)).map(|b| b.n as u64).sum();
     if gesamt != n {
-        eprintln!("Paket hat für diese Chromosomen {gesamt} Varianten, Eingabe {n}");
+        eprintln!("the pack has {gesamt} variants for these chromosomes, the input {n}");
         falsch += gesamt.abs_diff(n);
     }
     Ok((n, falsch))
@@ -161,13 +161,13 @@ fn clinvar_pruefen(tab: &str, inp: &str) -> std::io::Result<(u64, u64)> {
         if !t.suche(&c, z.pos, &z.r#ref, &z.alt)?.contains(&z) {
             falsch += 1;
             if falsch <= 10 {
-                eprintln!("fehlt: {}", String::from_utf8_lossy(&line[..line.len().min(120)]));
+                eprintln!("missing: {}", String::from_utf8_lossy(&line[..line.len().min(120)]));
             }
         }
     }
     let gesamt: u64 = t.bloecke.iter().map(|b| b.n as u64).sum();
     if gesamt != n {
-        eprintln!("Tabelle hat {gesamt} Zeilen, Eingabe {n}");
+        eprintln!("the table has {gesamt} lines, the input {n}");
         falsch += gesamt.abs_diff(n);
     }
     Ok((n, falsch))
@@ -370,14 +370,14 @@ fn dbsnp_pruefen(tab: &str, inp: &str) -> std::io::Result<(u64, u64)> {
             if !t.suche(&chrom, p, &rr, &aa)?.iter().any(|z| z.felder[0] == rs) {
                 falsch += 1;
                 if falsch <= 10 {
-                    eprintln!("fehlt: {}", String::from_utf8_lossy(&line[..line.len().min(100)]));
+                    eprintln!("missing: {}", String::from_utf8_lossy(&line[..line.len().min(100)]));
                 }
             }
         }
     }
     let gesamt: u64 = t.bloecke.iter().map(|b| b.n as u64).sum();
     if gesamt != n {
-        eprintln!("Tabelle hat {gesamt} Zeilen, Eingabe {n}");
+        eprintln!("the table has {gesamt} lines, the input {n}");
         falsch += gesamt.abs_diff(n);
     }
     Ok((n, falsch))
@@ -396,7 +396,7 @@ fn manifest(liste: &str, version: &str, quelle: &str, ordner: Option<&str>) -> s
     for l in std::fs::read_to_string(liste)?.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')) {
         let t: Vec<&str> = l.split('\t').collect();
         if t.len() < 5 {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("fünf Spalten erwartet: {l}")));
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("five columns expected: {l}")));
         }
         let (gruppe, name, pfad, stand, lizenz, url) = (t[0], t[1], t[2], t[3], t[4], t.get(5));
         eprintln!("{name}");
@@ -435,79 +435,79 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     match a.get(1).map(|s| s.as_str()) {
         Some("gnomad") if a.len() == 4 => match gnomad(&a[2], &a[3]) {
-            Ok(n) => eprintln!("anno-wgs-paket: {n} Varianten"),
+            Ok(n) => eprintln!("anno-wgs-paket: {n} variants"),
             Err(e) => {
-                eprintln!("anno-wgs-paket: Fehler: {e}");
+                eprintln!("anno-wgs-paket: error: {e}");
                 std::process::exit(1);
             }
         },
         Some("packen") if a.len() >= 4 => match packen(&a[2], &a[3..]) {
-            Ok(n) => eprintln!("anno-wgs-paket: {n} Varianten in {}", a[2]),
+            Ok(n) => eprintln!("anno-wgs-paket: {n} variants in {}", a[2]),
             Err(e) => {
-                eprintln!("anno-wgs-paket: Fehler: {e}");
+                eprintln!("anno-wgs-paket: error: {e}");
                 std::process::exit(1);
             }
         },
         Some("pruefen") if a.len() >= 4 => match pruefen(&a[2], &a[3..]) {
             Ok((n, f)) => {
-                println!("geprüft {n} Varianten, abweichend {f}");
+                println!("checked {n} variants, different {f}");
                 if f > 0 {
                     std::process::exit(1);
                 }
             }
             Err(e) => {
-                eprintln!("anno-wgs-paket: Fehler: {e}");
+                eprintln!("anno-wgs-paket: error: {e}");
                 std::process::exit(1);
             }
         },
         Some("clinvar") if a.len() == 4 => match anno_wgs::tabelle::clinvar_packen(&a[2], &a[3]) {
-            Ok(n) => eprintln!("anno-wgs-paket: {n} ClinVar-Zeilen in {}", a[3]),
+            Ok(n) => eprintln!("anno-wgs-paket: {n} ClinVar lines in {}", a[3]),
             Err(e) => {
-                eprintln!("anno-wgs-paket: Fehler: {e}");
+                eprintln!("anno-wgs-paket: error: {e}");
                 std::process::exit(1);
             }
         },
         Some("clinvar-pruefen") if a.len() == 4 => match clinvar_pruefen(&a[2], &a[3]) {
             Ok((n, f)) => {
-                println!("geprüft {n} ClinVar-Zeilen, abweichend {f}");
+                println!("checked {n} ClinVar lines, different {f}");
                 if f > 0 {
                     std::process::exit(1);
                 }
             }
             Err(e) => {
-                eprintln!("anno-wgs-paket: Fehler: {e}");
+                eprintln!("anno-wgs-paket: error: {e}");
                 std::process::exit(1);
             }
         },
         Some("zusammenfuegen") if a.len() >= 4 => match zusammenfuegen(&a[2], &a[3..]) {
-            Ok(n) => eprintln!("anno-wgs-paket: {n} Varianten in {}", a[2]),
+            Ok(n) => eprintln!("anno-wgs-paket: {n} variants in {}", a[2]),
             Err(e) => {
-                eprintln!("anno-wgs-paket: Fehler: {e}");
+                eprintln!("anno-wgs-paket: error: {e}");
                 std::process::exit(1);
             }
         },
         Some("dbsnp") if a.len() == 4 => match dbsnp(&a[2], &a[3]) {
-            Ok(n) => eprintln!("anno-wgs-paket: {n} Allele in {}", a[3]),
+            Ok(n) => eprintln!("anno-wgs-paket: {n} alleles in {}", a[3]),
             Err(e) => {
-                eprintln!("anno-wgs-paket: Fehler: {e}");
+                eprintln!("anno-wgs-paket: error: {e}");
                 std::process::exit(1);
             }
         },
         Some("dbsnp-pruefen") if a.len() == 4 => match dbsnp_pruefen(&a[2], &a[3]) {
             Ok((n, f)) => {
-                println!("geprüft {n} Allele, abweichend {f}");
+                println!("checked {n} alleles, different {f}");
                 if f > 0 {
                     std::process::exit(1);
                 }
             }
             Err(e) => {
-                eprintln!("anno-wgs-paket: Fehler: {e}");
+                eprintln!("anno-wgs-paket: error: {e}");
                 std::process::exit(1);
             }
         },
         Some("manifest") if a.len() == 5 || a.len() == 6 => {
             if let Err(e) = manifest(&a[2], &a[3], &a[4], a.get(5).map(String::as_str)) {
-                eprintln!("anno-wgs-paket: Fehler: {e}");
+                eprintln!("anno-wgs-paket: error: {e}");
                 std::process::exit(1);
             }
         }
@@ -515,9 +515,9 @@ fn main() {
             let t = a.get(4).and_then(|x| x.parse().ok()).unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
             let r = if a[2].ends_with(".agp") { anno_wgs::paket::umpacken(&a[2], &a[3], t) } else { anno_wgs::tabelle::umpacken(&a[2], &a[3], t) };
             match r {
-                Ok(n) => eprintln!("anno-wgs-paket: {n} Einträge umgepackt und geprüft in {}", a[3]),
+                Ok(n) => eprintln!("anno-wgs-paket: {n} entries repacked and checked in {}", a[3]),
                 Err(e) => {
-                    eprintln!("anno-wgs-paket: Fehler: {e}");
+                    eprintln!("anno-wgs-paket: error: {e}");
                     std::process::exit(1);
                 }
             }
@@ -530,36 +530,36 @@ fn main() {
                 anno_wgs::paket::zweiteilen(&a[2], &a[3], schwelle, KLEIN, t)
             } else {
                 let Some(g) = a.get(4) else {
-                    eprintln!("anno-wgs-paket: zweiteilen einer Tabelle braucht das häufige gnomAD-Paket");
+                    eprintln!("anno-wgs-paket: zweiteilen of a table needs the pack of frequent gnomAD variants");
                     std::process::exit(2);
                 };
                 let t = a.get(5).and_then(|x| x.parse().ok()).unwrap_or(kerne);
                 anno_wgs::tabelle::zweiteilen(&a[2], &a[3], g, KLEIN, t)
             };
             match r {
-                Ok((h, s)) => eprintln!("anno-wgs-paket: {h} häufige Einträge in {}, {s} seltene in {}", a[3], anno_wgs::paket::selten_pfad(&a[3])),
+                Ok((h, s)) => eprintln!("anno-wgs-paket: {h} frequent entries in {}, {s} rare ones in {}", a[3], anno_wgs::paket::selten_pfad(&a[3])),
                 Err(e) => {
-                    eprintln!("anno-wgs-paket: Fehler: {e}");
+                    eprintln!("anno-wgs-paket: error: {e}");
                     std::process::exit(1);
                 }
             }
         }
         Some("transkripte") if a.len() == 4 => match transkripte(&a[2], &a[3]) {
-            Ok((n, b)) => eprintln!("anno-wgs-paket: {b} von {n} Zeilen in {}", a[3]),
+            Ok((n, b)) => eprintln!("anno-wgs-paket: {b} of {n} lines in {}", a[3]),
             Err(e) => {
-                eprintln!("anno-wgs-paket: Fehler: {e}");
+                eprintln!("anno-wgs-paket: error: {e}");
                 std::process::exit(1);
             }
         },
         _ => {
-            eprintln!("Aufruf: anno-wgs-paket gnomad <joint.vcf.bgz|-> <aus.tsv>");
+            eprintln!("usage: anno-wgs-paket gnomad <joint.vcf.bgz|-> <aus.tsv>");
             eprintln!("       anno-wgs-paket packen <aus.agp> <chrN.tsv[.gz]>...");
             eprintln!("       anno-wgs-paket pruefen <paket.agp> <chrN.tsv[.gz]>...");
             eprintln!("       anno-wgs-paket clinvar <clinvar.vcf.gz> <aus.awt>");
             eprintln!("       anno-wgs-paket clinvar-pruefen <clinvar.awt> <clinvar.vcf.gz>");
             eprintln!("       anno-wgs-paket zusammenfuegen <aus.agp> <teil.agp>...");
             eprintln!("       anno-wgs-paket zweiteilen <ein.agp> <aus.agp> [schwelle] [threads]");
-            eprintln!("       anno-wgs-paket zweiteilen <ein.awt> <aus.awt> <gnomad-häufig.agp> [threads]");
+            eprintln!("       anno-wgs-paket zweiteilen <ein.awt> <aus.awt> <gnomad-frequent.agp> [threads]");
             eprintln!("       anno-wgs-paket dbsnp <dbsnp.vcf.bgz|-> <aus.awt>");
             eprintln!("       anno-wgs-paket dbsnp-pruefen <rsid.awt> <dbsnp.vcf.bgz>");
             eprintln!("       anno-wgs-paket transkripte <gencode.gtf.gz> <aus.gtf.gz>");

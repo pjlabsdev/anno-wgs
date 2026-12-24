@@ -341,7 +341,7 @@ impl Server {
     }
 
     fn ressourcen(&self) -> Value {
-        let mut v: Vec<Value> = SEITEN.iter().map(|(n, _)| json!({"uri": format!("anno-wgs://handbuch/{n}"), "name": format!("Handbuch: {n}"), "mimeType": "text/markdown"})).collect();
+        let mut v: Vec<Value> = SEITEN.iter().map(|(n, _)| json!({"uri": format!("anno-wgs://handbuch/{n}"), "name": format!("Manual: {n}"), "mimeType": "text/markdown"})).collect();
         for (id, r) in &self.laeufe {
             // die Ausgabe-VCF ist groß und enthält Genotypen: nur Protokolle als Ressource
             for (p, mime) in Self::dateien_eines_laufs(r).into_iter().skip(1) {

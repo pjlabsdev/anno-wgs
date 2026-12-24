@@ -40,14 +40,14 @@ fn spalte_schreiben(o: &mut Vec<u8>, roh: &[u8]) -> io::Result<()> {
 fn spalte_lesen(b: &[u8], i: &mut usize) -> io::Result<Vec<u8>> {
     let roh = vget(b, i)? as usize;
     let l = vget(b, i)? as usize;
-    let d = b.get(*i..*i + l).ok_or_else(|| fehler("Tabelle: Block abgeschnitten"))?;
+    let d = b.get(*i..*i + l).ok_or_else(|| fehler("table: block truncated"))?;
     *i += l;
     entpacken(d, roh)
 }
 
 fn text(o: &mut Vec<u8>, x: &[u8]) -> io::Result<()> {
     if x.contains(&b'\n') {
-        return Err(fehler("Tabelle: Wert enthält Zeilenumbruch"));
+        return Err(fehler("table: value contains a line break"));
     }
     o.extend(x);
     o.push(b'\n');
@@ -59,7 +59,7 @@ pub fn block_kodieren(zs: &[Zeile], nf: usize) -> io::Result<Vec<u8>> {
     let mut l = 0u32;
     for z in zs {
         if z.felder.len() != nf {
-            return Err(fehler("Tabelle: falsche Anzahl Felder"));
+            return Err(fehler("table: wrong number of fields"));
         }
         vput(&mut sp[0], (z.pos - l) as u64);
         l = z.pos;
@@ -109,7 +109,7 @@ fn block_kodieren2_mit(zs: &[Zeile], nf: usize, snv: bool) -> io::Result<Vec<u8>
     let mut l = 0u32;
     for z in zs {
         if z.felder.len() != nf {
-            return Err(fehler("Tabelle: falsche Anzahl Felder"));
+            return Err(fehler("table: wrong number of fields"));
         }
         vput(&mut pos, (z.pos - l) as u64);
         l = z.pos;
@@ -212,8 +212,8 @@ impl Feld {
     fn weiter(&mut self, will: bool) -> io::Result<Vec<u8>> {
         match self {
             Feld::Text(t, i) => {
-                let rest = t.get(*i..).ok_or_else(|| fehler("Tabelle: Spalte zu kurz"))?;
-                let l = rest.iter().position(|&c| c == b'\n').ok_or_else(|| fehler("Tabelle: Spalte zu kurz"))?;
+                let rest = t.get(*i..).ok_or_else(|| fehler("table: column too short"))?;
+                let l = rest.iter().position(|&c| c == b'\n').ok_or_else(|| fehler("table: column too short"))?;
                 let v = if will { rest[..l].to_vec() } else { Vec::new() };
                 *i += l + 1;
                 Ok(v)
@@ -226,20 +226,20 @@ impl Feld {
                 // vorige, 1: vorletzte, 2: neu und ungleich beiden), der Wert
                 // wird nur für gewollte Zeilen gelesen.
                 for j in 0..n {
-                    let f = *flag.get(*kf).ok_or_else(|| fehler("Tabelle: rsID fehlt"))?;
+                    let f = *flag.get(*kf).ok_or_else(|| fehler("table: rsID missing"))?;
                     *kf += 1;
                     match f {
                         0 => {}
                         1 => std::mem::swap(prev, prev2),
                         2 => {
                             if *kn >= neu[0].len() {
-                                return Err(fehler("Tabelle: rsID fehlt"));
+                                return Err(fehler("table: rsID missing"));
                             }
                             *prev2 = *prev;
                             *prev = *kn;
                             *kn += 1;
                         }
-                        _ => return Err(fehler("Tabelle: rsID ungültig")),
+                        _ => return Err(fehler("table: invalid rsID")),
                     }
                     if will {
                         let id = if *prev == usize::MAX { 0 } else { u32::from_be_bytes([neu[0][*prev], neu[1][*prev], neu[2][*prev], neu[3][*prev]]) };
@@ -279,7 +279,7 @@ fn felder2(b: &[u8], nf: usize) -> io::Result<Felder> {
     }
     let mut fs = vec![Feld::Text(r, 0), Feld::Text(lesen(b, &mut i)?, 0)];
     for _ in 0..nf {
-        let art = *b.get(i).ok_or_else(|| fehler("Tabelle: Block abgeschnitten"))?;
+        let art = *b.get(i).ok_or_else(|| fehler("table: block truncated"))?;
         i += 1;
         fs.push(match art {
             0 => Feld::Text(lesen(b, &mut i)?, 0),
@@ -288,15 +288,15 @@ fn felder2(b: &[u8], nf: usize) -> io::Result<Felder> {
                 let flag = lesen(b, &mut i)?;
                 let neu = [lesen(b, &mut i)?, lesen(b, &mut i)?, lesen(b, &mut i)?, lesen(b, &mut i)?];
                 if neu.iter().any(|q| q.len() != neu[0].len()) {
-                    return Err(fehler("Tabelle: rsID-Ströme ungleich lang"));
+                    return Err(fehler("table: rsID streams differ in length"));
                 }
                 Feld::Rs { anz, flag, kf: 0, neu, kn: 0, prev: usize::MAX, prev2: usize::MAX, praefix: art == 1 }
             }
-            _ => return Err(fehler("Tabelle: unbekannte Feldart")),
+            _ => return Err(fehler("table: unknown field type")),
         });
     }
     if i != b.len() {
-        return Err(fehler("Tabelle: Block zu lang"));
+        return Err(fehler("table: block too long"));
     }
     Ok((pos, code, fs))
 }
@@ -306,7 +306,7 @@ fn felder2(b: &[u8], nf: usize) -> io::Result<Felder> {
 pub fn block_auszug(b: &[u8], v2: bool, n: usize, nf: usize, nur: Option<&[u32]>) -> io::Result<Vec<Zeile>> {
     let (mut ps, code, mut fs) = if v2 { felder2(b, nf)? } else { felder1(b, nf)? };
     if code.as_ref().is_some_and(|c| c.len() != n) {
-        return Err(fehler("Tabelle: SNV-Strom passt nicht"));
+        return Err(fehler("table: SNV stream does not match"));
     }
     let mut zs = Vec::with_capacity(if nur.is_some() { 0 } else { n });
     let (mut pos, mut ni) = (0u32, 0usize);
@@ -335,7 +335,7 @@ pub fn block_auszug(b: &[u8], v2: bool, n: usize, nf: usize, nur: Option<&[u32]>
         } else if c <= 16 {
             (vec![BASEN[((c - 1) / 4) as usize]], vec![BASEN[((c - 1) % 4) as usize]])
         } else {
-            return Err(fehler("Tabelle: SNV-Code ungültig"));
+            return Err(fehler("table: invalid SNV code"));
         };
         let felder = fs[2..].iter_mut().map(|f| f.weiter(true)).collect::<io::Result<Vec<_>>>()?;
         zs.push(Zeile { pos, r#ref, alt, felder });
@@ -355,7 +355,7 @@ pub fn block_dekodieren(b: &[u8], n: usize, nf: usize) -> io::Result<Vec<Zeile>>
     let (mut j, mut pos) = (0usize, 0u32);
     for _ in 0..n {
         pos += vget(&sp[0], &mut j)? as u32;
-        let mut w = tx.iter_mut().map(|t| t.next().map(|x| x.to_vec()).ok_or_else(|| fehler("Tabelle: Spalte zu kurz")));
+        let mut w = tx.iter_mut().map(|t| t.next().map(|x| x.to_vec()).ok_or_else(|| fehler("table: column too short")));
         let r#ref = w.next().unwrap()?;
         let alt = w.next().unwrap()?;
         let felder = w.collect::<io::Result<Vec<_>>>()?;
@@ -396,20 +396,20 @@ impl<W: Write> Schreiber<W> {
         if chrom != self.chrom {
             self.leeren()?;
             if self.bloecke.iter().any(|b| b.chrom == chrom) {
-                return Err(fehler("Tabelle: Chromosom kommt zweimal vor"));
+                return Err(fehler("table: chromosome occurs twice"));
             }
             self.chrom = chrom.to_string();
         } else if let Some(l) = self.puffer.last() {
             if z.pos < l.pos {
-                return Err(fehler("Tabelle: Eingabe nicht nach Position sortiert"));
+                return Err(fehler("table: input not sorted by position"));
             }
         } else if let Some((c, w)) = self.warte.last() {
             if c == chrom && z.pos < w.last().map_or(0, |x| x.pos) {
-                return Err(fehler("Tabelle: Eingabe nicht nach Position sortiert"));
+                return Err(fehler("table: input not sorted by position"));
             }
         } else if let Some(b) = self.bloecke.last() {
             if b.chrom == chrom && z.pos < b.letzte {
-                return Err(fehler("Tabelle: Eingabe nicht nach Position sortiert"));
+                return Err(fehler("table: input not sorted by position"));
             }
         }
         self.puffer.push(z);
@@ -521,7 +521,7 @@ impl Ausgabe {
                                 let r = (|| {
                                     let d = block_kodieren2(&bl[q].1, nf)?;
                                     if block_dekodieren2(&d, bl[q].1.len(), nf)? != bl[q].1 {
-                                        return Err(fehler("Tabelle: geteilter Block weicht ab"));
+                                        return Err(fehler("table: split block differs"));
                                     }
                                     Ok(d)
                                 })();
@@ -571,7 +571,7 @@ fn schluessel(pos: u32, r: &[u8], a: &[u8]) -> u64 {
 pub fn zweiteilen(ein: &str, aus: &str, gnomad_haeufig: &str, klein: usize, threads: usize) -> io::Result<(u64, u64)> {
     let t = Tabelle::open(ein)?;
     if t.selten.is_some() {
-        return Err(fehler("Tabelle: Eingabe ist schon zweigeteilt"));
+        return Err(fehler("table: input is already split"));
     }
     let gp = crate::paket::Paket::open(gnomad_haeufig)?;
     let (v2, nf) = (t.v2, t.felder.len());
@@ -664,7 +664,7 @@ pub fn umpacken(ein: &str, aus: &str, threads: usize) -> io::Result<u64> {
                                     let zs = block_auszug(&roh[q], v2, teil[q].n as usize, nf, None)?;
                                     let d2 = block_kodieren2(&zs, nf)?;
                                     if block_auszug(&d2, true, zs.len(), nf, None)? != zs {
-                                        return Err(fehler("Tabelle: umgepackter Block weicht ab"));
+                                        return Err(fehler("table: repacked block differs"));
                                     }
                                     Ok(d2)
                                 })();
@@ -912,22 +912,22 @@ impl Tabelle {
         let mut m = [0u8; 8];
         f.read_exact(&mut m)?;
         if &m != MAGIC && &m != MAGIC2 {
-            return Err(fehler("Tabelle: kein AWGTAB1/AWGTAB2"));
+            return Err(fehler("table: not AWGTAB1/AWGTAB2"));
         }
         let v2 = &m == MAGIC2;
         let len = f.seek(SeekFrom::End(0))?;
         if len < 32 {
-            return Err(fehler("Tabelle: zu kurz"));
+            return Err(fehler("table: too short"));
         }
         f.seek(SeekFrom::End(-16))?;
         let mut t = [0u8; 16];
         f.read_exact(&mut t)?;
         if &t[8..] != ENDE {
-            return Err(fehler("Tabelle: Ende fehlt (unvollständige Datei?)"));
+            return Err(fehler("table: end missing (incomplete file?)"));
         }
         let vbeg = u64::from_le_bytes(t[..8].try_into().unwrap());
         if vbeg < 8 || vbeg > len - 16 {
-            return Err(fehler("Tabelle: Verzeichnis außerhalb"));
+            return Err(fehler("table: directory out of range"));
         }
         f.seek(SeekFrom::Start(vbeg))?;
         let mut v = vec![0u8; (len - 16 - vbeg) as usize];
@@ -935,7 +935,7 @@ impl Tabelle {
         let mut i = 0;
         let name = |i: &mut usize| -> io::Result<String> {
             let l = vget(&v, i)? as usize;
-            let s = String::from_utf8_lossy(v.get(*i..*i + l).ok_or_else(|| fehler("Tabelle: Verzeichnis abgeschnitten"))?).into_owned();
+            let s = String::from_utf8_lossy(v.get(*i..*i + l).ok_or_else(|| fehler("table: directory truncated"))?).into_owned();
             *i += l;
             Ok(s)
         };
@@ -955,17 +955,17 @@ impl Tabelle {
         for (i, b) in bloecke.iter().enumerate() {
             let e = bereiche.entry(b.chrom.clone()).or_insert((i, i));
             if e.1 + 1 != i && e.0 != i {
-                return Err(fehler("Tabelle: Blöcke eines Chromosoms nicht zusammenhängend"));
+                return Err(fehler("table: blocks of a chromosome not contiguous"));
             }
             e.1 = i;
             if i > e.0 && bloecke[i - 1].letzte > b.erste {
-                return Err(fehler("Tabelle: Blöcke nicht nach Position sortiert"));
+                return Err(fehler("table: blocks not sorted by position"));
             }
         }
         let sp = crate::paket::selten_pfad(pfad);
         let selten = if crate::paket::schalter_selten() && std::path::Path::new(&sp).exists() { Some(Box::new(Tabelle::open(&sp)?)) } else { None };
         if selten.as_ref().is_some_and(|t| t.felder != felder) {
-            return Err(fehler("Tabelle: seltener Teil hat andere Felder"));
+            return Err(fehler("table: rare part has other fields"));
         }
         Ok(Tabelle { f, felder, bloecke, bereiche, cache: None, vorrat: Default::default(), v2, breit: Default::default(), breit_zellen: Default::default(), selten })
     }

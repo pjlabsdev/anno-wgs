@@ -77,7 +77,7 @@ fn grch37_ueber_kette() {
     };
     // ohne Kette: klarer Fehler statt falscher Werte
     let e = run(&o).unwrap_err();
-    assert!(e.to_string().contains("Kette"), "{e}");
+    assert!(e.to_string().contains("grch37_to_grch38"), "{e}");
     o.kette = Some(kette.to_string_lossy().into_owned());
     let z = run(&o).unwrap();
     assert_eq!(z.gnomad_treffer as usize, auswahl.len());

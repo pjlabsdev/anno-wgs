@@ -65,12 +65,12 @@ pub fn erkenne<'a>(contigs: impl IntoIterator<Item = (&'a str, u64)>) -> Result<
         } else if len == l37 {
             Build::GRCh37
         } else {
-            return Err(format!("{name} hat {len} bp, weder GRCh38 ({l38}) noch GRCh37 ({l37}): anderes Build"));
+            return Err(crate::txt!("{name} has {len} bp, neither GRCh38 ({l38}) nor GRCh37 ({l37}): another build", "{name} hat {len} bp, weder GRCh38 ({l38}) noch GRCh37 ({l37}): anderes Build"));
         };
         match &b {
             None => b = Some((neu, name.to_string())),
             Some((alt, an)) if *alt != neu => {
-                return Err(format!("{an} passt zu {}, {name} zu {}: Contigs aus zwei Builds gemischt", alt.name(), neu.name()));
+                return Err(crate::txt!("{an} matches {}, {name} matches {}: contigs of two builds are mixed", "{an} passt zu {}, {name} zu {}: Contigs aus zwei Builds gemischt", alt.name(), neu.name()));
             }
             _ => {}
         }
@@ -87,7 +87,7 @@ pub fn pruefe<'a>(quelle: &str, contigs: impl IntoIterator<Item = (&'a str, u64)
     erkenne(contigs).map_err(|m| {
         std::io::Error::new(
             std::io::ErrorKind::Unsupported,
-            format!("{quelle}: {m}. anno-wgs annotiert GRCh38 und GRCh37 (hs37d5, b37, hg19); Varianten zuerst auf eines davon bringen"),
+            crate::txt!("{quelle}: {m}. anno-wgs annotates GRCh38 and GRCh37 (hs37d5, b37, hg19); convert the variants to one of them first", "{quelle}: {m}. anno-wgs annotiert GRCh38 und GRCh37 (hs37d5, b37, hg19); Varianten zuerst auf eines davon bringen"),
         )
     })
 }
@@ -97,7 +97,7 @@ pub fn gleich(vcf: &str, b_vcf: Option<Build>, fasta: &str, b_fa: Option<Build>)
     match (b_vcf, b_fa) {
         (Some(v), Some(f)) if v != f => Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
-            format!("{vcf} liegt auf {}, die Referenz {fasta} auf {}: beide müssen zum selben Build gehören", v.name(), f.name()),
+            crate::txt!("{vcf} is on {}, the reference {fasta} on {}: both must be of the same build", "{vcf} liegt auf {}, die Referenz {fasta} auf {}: beide müssen zum selben Build gehören", v.name(), f.name()),
         )),
         _ => Ok(()),
     }
@@ -128,8 +128,8 @@ mod tests {
         assert_eq!(erkenne([("chr1_KI270706v1_random", 175_055)]), Ok(None));
         assert_eq!(erkenne([("1", 249_250_621), ("MT", 16_569)]), Ok(Some(Build::GRCh37)));
         assert_eq!(erkenne([("chr17", 81_195_210), ("chrM", 16_571)]), Ok(Some(Build::GRCh37)));
-        assert!(erkenne([("chr1", 248_387_328)]).unwrap_err().contains("anderes Build"));
-        assert!(erkenne([("chr1", 248_956_422), ("chr2", 243_199_373)]).unwrap_err().contains("gemischt"));
+        assert!(erkenne([("chr1", 248_387_328)]).unwrap_err().starts_with("chr1 "));
+        assert!(erkenne([("chr1", 248_956_422), ("chr2", 243_199_373)]).is_err_and(|m| m.contains("GRCh38") && m.contains("GRCh37") && m.contains("chr2")));
         assert!(gleich("a.vcf", Some(Build::GRCh37), "b.fa", Some(Build::GRCh38)).is_err());
         assert!(gleich("a.vcf", None, "b.fa", Some(Build::GRCh38)).is_ok());
         assert_eq!(contig_zeile("##contig=<ID=chr1,length=248956422,assembly=GRCh38>"), Some(("chr1", 248_956_422)));

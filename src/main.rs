@@ -4,18 +4,23 @@ use anno_wgs::annotate::{run, Optionen};
 use anno_wgs::csq::Regeln;
 use anno_wgs::fehler::abbruch;
 use anno_wgs::protokoll::{self as pr, J};
+use anno_wgs::txt;
 
 fn usage() -> ! {
     eprintln!(
-        "anno-wgs {}\n\nAufruf:\n  anno-wgs annotate --gtf <gencode.gtf.gz> --fasta <ref.fa> -i <ein.vcf[.gz]|ein.bcf> -o <aus.vcf[.gz]|aus.bcf|-> [--paket <ordner>] [--gnomad <gnomad.agp>] [--clinvar <clinvar.awt>] [--rsid <rsid.awt>] [--kette <grch37_to_grch38.over.chain.gz>] [--regeln 116|105] [--threads N] [--log <prefix>] [--trace <chr:pos|rsID,...>] [--report] [--sample <name>]\n  anno-wgs report <annotiert.vcf[.gz]|.bcf> [--sample <name>] [--prefix <prefix>] [--threads N]\n  anno-wgs paket laden <ordner> [--rsid] [--grch37] [--ersetzen] [--quelle <url|ordner>]\n  anno-wgs paket pruefen <ordner> [--rsid] [--grch37] [--schnell] [--json]\n  anno-wgs paket liste [--json]\n  anno-wgs paket clinvar <ordner> [--quelle <url|clinvar.vcf.gz>]\n  anno-wgs diag <prefix>\n  anno-wgs mcp   (MCP-Server über stdio)\n  anno-wgs --version\n\nEingabe VCF, VCF.gz oder BCF; Ausgabe nach Endung (.bcf, .vcf.gz, sonst VCF).",
-        env!("CARGO_PKG_VERSION")
+        "{}",
+        txt!(
+            "anno-wgs {}\n\nUsage:\n  anno-wgs annotate --pack <folder> --fasta <ref.fa> -i <in.vcf[.gz]|in.bcf> -o <out.vcf[.gz]|out.bcf|-> [--rsid <rsid.awt>] [--report] [--sample <name>]\n                    [--gtf <gencode.gtf.gz>] [--gnomad <gnomad.agp>] [--clinvar <clinvar.awt>] [--chain <grch37_to_grch38.over.chain.gz>]\n                    [--rules 116|105] [--threads N] [--log <prefix>] [--trace <chr:pos|rsID,...>]\n  anno-wgs report <annotated.vcf[.gz]|.bcf> [--sample <name>] [--prefix <prefix>] [--threads N]\n  anno-wgs pack load <folder> [--rsid] [--grch37] [--replace] [--source <url|folder>]\n  anno-wgs pack check <folder> [--rsid] [--grch37] [--quick] [--json]\n  anno-wgs pack list [--json]\n  anno-wgs pack clinvar <folder> [--source <url|clinvar.vcf.gz>]\n  anno-wgs diag <prefix>\n  anno-wgs mcp   (MCP server over stdio)\n  anno-wgs --version\n\nInput VCF, VCF.gz or BCF; output by file name (.bcf, .vcf.gz, otherwise VCF). ANNO_LANG=de: messages in German.",
+            "anno-wgs {}\n\nAufruf:\n  anno-wgs annotate --pack <ordner> --fasta <ref.fa> -i <in.vcf[.gz]|in.bcf> -o <out.vcf[.gz]|out.bcf|-> [--rsid <rsid.awt>] [--report] [--sample <name>]\n                    [--gtf <gencode.gtf.gz>] [--gnomad <gnomad.agp>] [--clinvar <clinvar.awt>] [--chain <grch37_to_grch38.over.chain.gz>]\n                    [--rules 116|105] [--threads N] [--log <prefix>] [--trace <chr:pos|rsID,...>]\n  anno-wgs report <annotiert.vcf[.gz]|.bcf> [--sample <name>] [--prefix <prefix>] [--threads N]\n  anno-wgs pack load <ordner> [--rsid] [--grch37] [--replace] [--source <url|ordner>]\n  anno-wgs pack check <ordner> [--rsid] [--grch37] [--quick] [--json]\n  anno-wgs pack list [--json]\n  anno-wgs pack clinvar <ordner> [--source <url|clinvar.vcf.gz>]\n  anno-wgs diag <prefix>\n  anno-wgs mcp   (MCP-Server über stdio)\n  anno-wgs --version\n\nEingabe VCF, VCF.gz oder BCF; Ausgabe nach Endung (.bcf, .vcf.gz, sonst VCF). ANNO_LANG=en: Meldungen auf Englisch.\nDie deutschen Namen (paket laden, pruefen, liste, --paket, --regeln, --kette, --quelle, --ersetzen, --schnell) gelten ebenso.",
+            env!("CARGO_PKG_VERSION")
+        )
     );
     std::process::exit(2);
 }
 
 /// falscher Aufruf: Aufrufzeilen und NW-E001
 fn falsch(was: &str) -> ! {
-    eprintln!("anno-wgs {}: siehe `anno-wgs` ohne Argumente für die Aufrufzeilen", env!("CARGO_PKG_VERSION"));
+    eprintln!("{}", txt!("anno-wgs {}: run `anno-wgs` without arguments for the usage", "anno-wgs {}: siehe `anno-wgs` ohne Argumente für die Aufrufzeilen", env!("CARGO_PKG_VERSION")));
     abbruch("NW-E001", was)
 }
 
@@ -25,9 +30,9 @@ fn pruefen(was: &str, p: &str) {
         return;
     }
     match std::fs::metadata(p) {
-        Err(e) => abbruch("NW-E010", &format!("{was} nicht gefunden: {p} ({e})")),
-        Ok(m) if m.is_dir() => abbruch("NW-E012", &format!("{was} ist ein Ordner, keine Datei: {p}")),
-        Ok(m) if m.len() == 0 => abbruch("NW-E011", &format!("{was} ist leer: {p}")),
+        Err(e) => abbruch("NW-E010", &txt!("{was} not found: {p} ({e})", "{was} nicht gefunden: {p} ({e})")),
+        Ok(m) if m.is_dir() => abbruch("NW-E012", &txt!("{was} is a folder, not a file: {p}", "{was} ist ein Ordner, keine Datei: {p}")),
+        Ok(m) if m.len() == 0 => abbruch("NW-E011", &txt!("{was} is empty: {p}", "{was} ist leer: {p}")),
         Ok(_) => {}
     }
 }
@@ -66,7 +71,7 @@ fn main() {
                     i += 1;
                     continue;
                 }
-                let val = a.get(i + 1).cloned().unwrap_or_else(|| falsch(&format!("{} ohne Wert", a[i])));
+                let val = a.get(i + 1).cloned().unwrap_or_else(|| falsch(&txt!("{} without a value", "{} ohne Wert", a[i])));
                 match a[i].as_str() {
                     "--gtf" => o.gtf = val,
                     "--fasta" => o.fasta = val,
@@ -76,7 +81,7 @@ fn main() {
                         o.regeln = match val.as_str() {
                             "105" => Regeln::V105,
                             "116" => Regeln::V116,
-                            _ => falsch(&format!("--regeln {val}: erlaubt sind 116 und 105")),
+                            _ => falsch(&txt!("--rules {val}: allowed are 116 and 105", "--regeln {val}: erlaubt sind 116 und 105")),
                         }
                     }
                     "--gnomad" => o.gnomad = Some(val),
@@ -84,11 +89,11 @@ fn main() {
                     "--rsid" => o.rsid = Some(val),
                     "--kette" | "--chain" => o.kette = Some(val),
                     "--paket" | "--pack" => paket = Some(val),
-                    "--threads" => o.threads = val.parse().ok().filter(|&n| n > 0).unwrap_or_else(|| falsch(&format!("--threads {val}: eine Zahl ab 1"))),
+                    "--threads" => o.threads = val.parse().ok().filter(|&n| n > 0).unwrap_or_else(|| falsch(&txt!("--threads {val}: a number from 1", "--threads {val}: eine Zahl ab 1"))),
                     "--log" => log = Some(val),
                     "--sample" => probe = Some(val),
                     "--trace" => spur.extend(val.split(',').filter(|x| !x.is_empty()).map(String::from)),
-                    x => falsch(&format!("unbekannte Option {x}")),
+                    x => falsch(&txt!("unknown option {x}", "unbekannte Option {x}")),
                 }
                 i += 2;
             }
@@ -98,10 +103,10 @@ fn main() {
             if let Some(d) = &paket {
                 let d = std::path::Path::new(d);
                 if d.is_file() {
-                    abbruch("NW-E012", &format!("--paket erwartet den Paketordner, nicht eine Datei: {}", d.display()));
+                    abbruch("NW-E012", &txt!("--pack expects the pack folder, not a file: {}", "--paket erwartet den Paketordner, nicht eine Datei: {}", d.display()));
                 }
                 let mut gtf: Vec<String> = std::fs::read_dir(d)
-                    .unwrap_or_else(|e| abbruch("NW-E010", &format!("Datenpaket {}: {e}", d.display())))
+                    .unwrap_or_else(|e| abbruch("NW-E010", &txt!("data pack {}: {e}", "Datenpaket {}: {e}", d.display())))
                     .filter_map(|e| e.ok().map(|e| e.path().to_string_lossy().into_owned()))
                     .filter(|p| p.ends_with(".gtf.gz"))
                     .collect();
@@ -122,26 +127,26 @@ fn main() {
                 if o.gtf.is_empty() {
                     let n = gtf.len();
                     let bn = if b37 { "GRCh37" } else { "GRCh38" };
-                    o.gtf = gtf.pop().unwrap_or_else(|| abbruch("NW-E013", &format!("keine Transkriptdatei *.gtf.gz für {bn} in {}", d.display())));
-                    paket_wahl.push(("transcripts".into(), if n > 1 { format!("{n} *.gtf.gz für {bn} im Ordner, die nach Namen letzte gewählt") } else { format!("einzige *.gtf.gz für {bn} im Ordner") }));
+                    o.gtf = gtf.pop().unwrap_or_else(|| abbruch("NW-E013", &txt!("no transcript file *.gtf.gz for {bn} in {}", "keine Transkriptdatei *.gtf.gz für {bn} in {}", d.display())));
+                    paket_wahl.push(("transcripts".into(), if n > 1 { format!("{n} *.gtf.gz for {bn} in the folder, last by name taken") } else { format!("only *.gtf.gz for {bn} in the folder") }));
                 } else {
-                    paket_wahl.push(("transcripts".into(), "mit --gtf angegeben".into()));
+                    paket_wahl.push(("transcripts".into(), "given with --gtf".into()));
                 }
                 for (f, ziel) in [("gnomad.agp", &mut o.gnomad), ("clinvar.awt", &mut o.clinvar), ("rsid.awt", &mut o.rsid), ("grch37_to_grch38.over.chain.gz", &mut o.kette)] {
                     if ziel.is_some() {
-                        paket_wahl.push((f.into(), "einzeln angegeben".into()));
+                        paket_wahl.push((f.into(), "given on its own".into()));
                     } else if d.join(f).is_file() {
                         *ziel = Some(d.join(f).to_string_lossy().into_owned());
-                        paket_wahl.push((f.into(), "im Paketordner gefunden".into()));
+                        paket_wahl.push((f.into(), "found in the pack folder".into()));
                     } else if f.ends_with(".chain.gz") {
-                        paket_wahl.push((f.into(), "nicht im Paketordner (nur für GRCh37 mit gnomAD, ClinVar oder rsIDs nötig)".into()));
+                        paket_wahl.push((f.into(), "not in the pack folder (needed only for GRCh37 with gnomAD, ClinVar or rsIDs)".into()));
                     } else {
-                        paket_wahl.push((f.into(), "nicht im Paketordner, Spalten entfallen".into()));
+                        paket_wahl.push((f.into(), "not in the pack folder, its columns are left out".into()));
                     }
                 }
             }
             if o.gtf.is_empty() || o.fasta.is_empty() || o.input.is_empty() {
-                falsch("--gtf (oder --paket), --fasta und -i sind nötig");
+                falsch(&txt!("--gtf (or --pack), --fasta and -i are required", "--gtf (oder --paket), --fasta und -i sind nötig"));
             }
             let mut eingaben: Vec<(&str, String)> = vec![("input", o.input.clone()), ("transcripts", o.gtf.clone()), ("reference", o.fasta.clone())];
             if let Some(k) = &o.kette {
@@ -161,12 +166,12 @@ fn main() {
                 pruefen(r, p);
             }
             if bericht && o.output == "-" {
-                falsch("--report braucht eine Ausgabedatei (-o), nicht die Standardausgabe");
+                falsch(&txt!("--report needs an output file (-o), not standard output", "--report braucht eine Ausgabedatei (-o), nicht die Standardausgabe"));
             }
             if o.output != "-" {
                 let ordner = std::path::Path::new(&o.output).parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
                 if !ordner.is_dir() {
-                    abbruch("NW-E020", &format!("Ausgabeordner fehlt: {}", ordner.display()));
+                    abbruch("NW-E020", &txt!("output folder does not exist: {}", "Ausgabeordner fehlt: {}", ordner.display()));
                 }
             }
             let praefix = if pr::schalter() { log.clone().or_else(|| pr::praefix_zu(&o.output)) } else { None };
@@ -198,13 +203,13 @@ fn main() {
                 &eingaben.iter().map(|(r, p)| (*r, p.as_str())).collect::<Vec<_>>(),
             );
             for (was, grund) in &paket_wahl {
-                pr::entscheidung("pack", was, if grund.starts_with("nicht") { "skipped" } else { "used" }, grund, J::o(vec![]));
+                pr::entscheidung("pack", was, if grund.starts_with("not ") { "skipped" } else { "used" }, grund, J::o(vec![]));
             }
             let t0 = std::time::Instant::now();
             match run(&o) {
                 Ok(z) => {
                     if z.zeilen != z.zeilen_aus {
-                        pr::warnung("annotate", &format!("{} Zeilen gelesen, aber {} geschrieben", z.zeilen, z.zeilen_aus));
+                        pr::warnung("annotate", &format!("{} lines read, but {} written", z.zeilen, z.zeilen_aus));
                     }
                     let mut aus = vec![];
                     if o.output != "-" {
@@ -223,21 +228,25 @@ fn main() {
                                 s.ende(J::o(vec![]));
                                 aus.extend(n);
                             }
-                            Err(e) => abbruch(anno_wgs::fehler::code_fuer(&e), &format!("Bericht: {e}")),
+                            Err(e) => abbruch(anno_wgs::fehler::code_fuer(&e), &txt!("report: {e}", "Bericht: {e}")),
                         }
                     }
                     pr::schluss(true, aus);
                     eprintln!(
-                    "anno-wgs: {} Zeilen, {} Allele annotiert, {} übersprungen, {} CSQ-Einträge, {} gnomAD-Treffer, {} ClinVar-Treffer, {} rsIDs, {:.1} s",
-                    z.zeilen,
-                    z.allele,
-                    z.uebersprungen,
-                    z.eintraege,
-                    z.gnomad_treffer,
-                    z.clinvar_treffer,
-                    z.rsid_treffer,
-                    t0.elapsed().as_secs_f64()
-                    )
+                        "{}",
+                        txt!(
+                            "anno-wgs: {} lines, {} alleles annotated, {} skipped, {} CSQ entries, {} gnomAD hits, {} ClinVar hits, {} rsIDs, {:.1} s",
+                            "anno-wgs: {} Zeilen, {} Allele annotiert, {} übersprungen, {} CSQ-Einträge, {} gnomAD-Treffer, {} ClinVar-Treffer, {} rsIDs, {:.1} s",
+                            z.zeilen,
+                            z.allele,
+                            z.uebersprungen,
+                            z.eintraege,
+                            z.gnomad_treffer,
+                            z.clinvar_treffer,
+                            z.rsid_treffer,
+                            t0.elapsed().as_secs_f64()
+                        )
+                    );
                 }
                 Err(e) => abbruch(anno_wgs::fehler::code_fuer(&e), &e.to_string()),
             }

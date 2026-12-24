@@ -19,6 +19,7 @@ pub mod rans;
 pub mod seite;
 pub mod seq;
 pub mod spalte;
+pub mod sprache;
 pub mod tabelle;
 pub mod tx;
 pub mod zuteiler;
