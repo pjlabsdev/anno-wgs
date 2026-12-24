@@ -111,6 +111,8 @@ pub struct Fund {
     pub plp: bool,
     /// selten und hohe Wirkung auf einem maßgeblichen proteinkodierenden Transkript
     pub hoch: bool,
+    /// selten, ohne verändertes Protein, aber in gleichwertiger Lage an einer Spleißstelle (FLAGS `splice_shifted`)
+    pub spleiss: bool,
     pub acmg: Acmg,
     /// gemeinsame Folge mit anderen Varianten auf demselben Haplotyp (HCSQ)
     pub gemeinsam: String,
@@ -285,6 +287,7 @@ struct Spalten {
     mane: usize,
     mane_plus: usize,
     abstand: usize,
+    flags: usize,
 }
 
 fn rang(folge: &str) -> u32 {
@@ -364,6 +367,7 @@ impl Leser<'_> {
             mane: k.feld("MANE_SELECT"),
             mane_plus: k.feld("MANE_PLUS_CLINICAL"),
             abstand: k.feld("DISTANCE"),
+            flags: k.feld("FLAGS"),
         };
         Leser { k, s }
     }
@@ -487,8 +491,8 @@ impl Leser<'_> {
                 }
             }
             let sig = an(c[1]);
-            // proteinverändernd (Rang bis protein_altering_variant) oder in ClinVar
-            if r > 14 && sig.is_empty() {
+            // proteinverändernd (Rang bis protein_altering_variant), in ClinVar oder an einer Spleißstelle verschiebbar
+            if r > 14 && sig.is_empty() && !csq.contains(crate::annotate::SPLEISS_LAGE) {
                 continue;
             }
             let v = eintraege(csq, &nr, &self.s);
@@ -502,6 +506,7 @@ impl Leser<'_> {
             };
             let hoch = bester(&v, &self.s, |e| kodierend(e) && schwer_wirkend(e));
             let veraendernd = hoch.or_else(|| bester(&v, &self.s, |e| kodierend(e) && impact(e, &["HIGH", "MODERATE"])));
+            let spleiss = if veraendernd.is_some() { None } else { bester(&v, &self.s, |e| kodierend(e) && e.f.get(self.s.flags).is_some_and(|f| f.split('&').any(|x| x == crate::annotate::SPLEISS_LAGE))) };
             if veraendernd.is_some() {
                 let k = match af {
                     None => 0,
@@ -523,10 +528,10 @@ impl Leser<'_> {
             }
             let selten = af_max.is_none_or(|x| x < SELTEN);
             // Die Liste: P/LP immer; sonst seltene proteinverändernde Varianten
-            if !plp && !(selten && veraendernd.is_some()) {
+            if !plp && !(selten && (veraendernd.is_some() || spleiss.is_some())) {
                 continue;
             }
-            let Some(e) = (if plp { bester(&v, &self.s, |_| true) } else { veraendernd }) else { continue };
+            let Some(e) = (if plp { bester(&v, &self.s, |_| true) } else { veraendernd.or(spleiss) }) else { continue };
             let rev = an(c[2]);
             let revs: Vec<&str> = rev.split('&').collect();
             // Prüfstufe des P/LP-Eintrags, sonst des besten
@@ -574,6 +579,7 @@ impl Leser<'_> {
                 krankheit: krankheit.join("; "),
                 plp,
                 hoch: selten && hoch.is_some(),
+                spleiss: selten && spleiss.is_some(),
                 acmg: Acmg::Nein,
                 gemeinsam: gemeinsam.iter().filter(|x| x[0] == feld(self.s.feature)).map(|x| format!("{} {}", x[6], ohne_praefix(x[7]))).collect::<Vec<_>>().join(" / "),
             });
@@ -702,6 +708,7 @@ pub fn tsv<W: Write>(w: &mut W, v: &[Fund], unsure: bool) -> io::Result<()> {
             (true, true) => "clinvar_plp,rare_high",
             (true, false) => "clinvar_plp",
             (_, true) => "rare_high",
+            _ if f.spleiss => "rare_splice_shifted",
             _ => "rare_moderate",
         };
         let acmg = match f.acmg {

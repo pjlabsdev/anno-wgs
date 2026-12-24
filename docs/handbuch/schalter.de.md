@@ -27,7 +27,7 @@ Jede Tempo-Änderung hat einen Schalter, der den alten Weg herstellt; die Ausgab
 | `ANNO_HGVSC_PHASE` | in Transkripten, deren CDS mitten im Codon beginnt, zählen in HGVSc nur SNVs die fehlenden Basen mit, Indels und Introns nicht, wie in VEP |
 | `ANNO_SPLEISS` | Spleiß- und UTR-Folgen von Delins, MNVs und an CDS-Grenzen ohne UTR wie in VEP |
 | `ANNO_ALLEL_LINKS` | Allele werden zuerst von links gekürzt, wie `--minimal` in VEP, und nicht nach links geschoben |
-| `ANNO_SPLEISS_LAGE` | die Folge eines Indels in einer Wiederholung richtet sich nach seiner Lage in der VCF, wie in VEP |
+| `ANNO_SPLEISS_LAGE` | die Folge eines Indels in einer Wiederholung richtet sich nach seiner Lage in der VCF, wie in VEP, ohne den Hinweis `splice_shifted` |
 | `ANNO_STOPP_GLEICH` | Folge von Einfügungen am Stoppcodon wie in VEP, je nach Strang verschieden |
 | `ANNO_UNSICHER` | der Bericht wertet die Kennzeichnung `UNSURE` des Variantencallers nicht aus |
 | `ANNO_REF_PRUEFEN` | REF wird nicht mit der Referenz verglichen; Zeilen mit falscher REF bekommen eine CSQ wie in VEP |

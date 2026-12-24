@@ -15,6 +15,7 @@ Der Bericht liest nur die fertige VCF und den Kopf von `PREFIX.log.jsonl`; er re
 - `clinvar_plp`: ClinVar nennt das Allel pathogen oder wahrscheinlich pathogen, auch mit geringer Penetranz; „widersprüchlich“ zählt nicht. Die Sterne folgen der Prüfstufe von ClinVar (0 bis 4).
 - `rare_high`: selten und hohe Wirkung nach VEP auf einem maßgeblichen proteinkodierenden Transkript. Selten heißt unter 1 % in gnomAD insgesamt und in den Gruppen afr, amr, eas, nfe und sas; nicht in gnomAD zählt als selten. Hat die Probe auf jeder Kopie eine gemeinsame Folge mit anderen Varianten ([HCSQ](../verfahren/hcsq.de.md)), zählt deren Wirkung: zwei Rasterverschiebungen, die einander aufheben, sind keine hohe Wirkung, zwei Missense-Varianten, die zusammen einen Stopp ergeben, schon.
 - `rare_moderate`: selten und mäßige Wirkung (z. B. Missense, oder nur einzeln betrachtet hoch). Nur in der TSV.
+- `rare_splice_shifted`: selten, ohne eine dieser Wirkungen, aber ein Indel in einer Wiederholung, das in gleichwertiger Lage eine Spleißstelle trifft ([FLAGS](../verfahren/csq.de.md) `splice_shifted`). Die Zeilen stehen nur in der TSV, ihre Zahl in den Kernaussagen.
 
 Gezählt werden nur Allele, die die Probe trägt (`--sample`, Vorgabe: die erste). Ohne Probe zählen alle Allele, ohne Genotyp.
 

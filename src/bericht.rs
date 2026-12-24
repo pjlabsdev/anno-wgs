@@ -38,6 +38,7 @@ const TEXTE: &[(&str, &str, &str)] = &[
     ("no-clinvar", "Ohne ClinVar-Paket annotiert: keine Aussage zu bekannten krankheitsverursachenden Varianten", "Annotated without the ClinVar pack: no statement on known disease-causing variants"),
     ("high-count", "{ $n } weitere seltene Varianten (unter 1 % in gnomAD) mit hoher Wirkung auf ein Protein, davon { $hom } homozygot oder hemizygot", "{ $n } further rare variants (below 1 % in gnomAD) with a high impact on a protein, { $hom } of them homozygous or hemizygous"),
     ("high-count-nofreq", "{ $n } weitere Varianten mit hoher Wirkung auf ein Protein, davon { $hom } homozygot oder hemizygot; ohne gnomAD-Paket ist nicht bekannt, welche selten sind", "{ $n } further variants with a high impact on a protein, { $hom } of them homozygous or hemizygous; without the gnomAD pack it is not known which are rare"),
+    ("splice-count", "{ $n } seltene Einfügungen oder Deletionen in Wiederholungen berühren eine Spleißstelle nur in einer gleichwertigen Schreibweise. Die Spleißstelle steht danach noch da, eine Wirkung ist damit nicht ausgeschlossen", "{ $n } rare insertions or deletions in repeats touch a splice site only in an equivalent notation. The splice site is still there afterwards, which does not rule out an effect"),
     ("weak", "{ $n } der Funde in den Tabellen sind schwach belegt (Filter, Tiefe, Genotypqualität oder Read-Anteil) und mit ? markiert", "{ $n } of the findings in the tables are weakly supported (filter, depth, genotype quality or share of reads) and marked with ?"),
     ("unsure-of", "{ $text }. Als unsicher gemeldet vom Variantencaller: { $n }", "{ $text }. Reported as unsure by the variant caller: { $n }"),
     ("unsure-one", "{ $text }. Der Variantencaller meldet diesen Aufruf als unsicher: { $why }", "{ $text }. The variant caller reports this call as unsure: { $why }"),
@@ -284,6 +285,10 @@ pub fn bauen(e: &Ergebnis, a: &Angaben, tsv: &[u8]) -> Value {
         aussagen.push(json!({"id": "clinvar", "text": davon(tx("plp-count", json!({"n": alle.len(), "strong": alle.iter().filter(|f| f.sterne >= 2).count(), "hom": alle.iter().filter(doppelt).count(), "common": alle.iter().filter(|f| f.haeufig()).count()})), &mut alle.iter().copied()), "certainty": {"level": "partial"}, "source": quelle("category=clinvar_plp")}));
     }
     aussagen.push(json!({"id": "high", "text": davon(tx(if e.kopf.gnomad { "high-count" } else { "high-count-nofreq" }, json!({"n": hoch.len(), "hom": hoch.iter().filter(|f| doppelt(f)).count()})), &mut hoch.iter().copied()), "certainty": {"level": "partial"}, "source": quelle("category=rare_high")}));
+    let spleiss: Vec<&Fund> = e.funde.iter().filter(|f| f.spleiss && !f.plp).collect();
+    if !spleiss.is_empty() {
+        aussagen.push(json!({"id": "splice_shifted", "text": davon(tx("splice-count", json!({"n": spleiss.len()})), &mut spleiss.iter().copied()), "certainty": {"level": "partial"}, "source": quelle("category=rare_splice_shifted")}));
+    }
     let gezeigt: Vec<&&Fund> = acmg.iter().chain(&plp).chain(&hoch).collect();
     let schwach = gezeigt.iter().filter(|f| !f.belegt()).count();
     if schwach > 0 {

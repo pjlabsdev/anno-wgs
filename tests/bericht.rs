@@ -47,6 +47,8 @@ const PATH2: &str = ";ClinVar_ID=1;ClinVar_CLNSIG=Pathogenic;ClinVar_CLNREVSTAT=
 
 #[test]
 fn funde_und_acmg_regeln() {
+    // FLAGS nennt eine Spleißstelle in gleichwertiger Lage.
+    let lage = |gen: &str| csq("splice_polypyrimidine_tract_variant&intron_variant", "LOW", gen, "protein_coding", "c.5-9del", "", 1, "", true).replace("|1||SNV|", "|1|splice_shifted|deletion|");
     let m = |gen: &str, p: &str| csq("missense_variant", "MODERATE", gen, "protein_coding", "c.1A>G", p, 1, "", true);
     let stopp = |gen: &str| csq("stop_gained", "HIGH", gen, "protein_coding", "c.4C>T", "p.Gln2Ter", 1, "", true);
     let het = "0/1:30:99:15,15";
@@ -68,6 +70,9 @@ fn funde_und_acmg_regeln() {
             zeile(71, "G", &stopp("GENB"), ";gnomAD_AF=0.001;gnomAD_AF_afr=0.02", het),
             zeile(72, "G", &stopp("GENC"), PATH2, "0/0:30:99:30,0"),
             zeile(73, "G", &csq("intron_variant", "MODIFIER", "GEND", "protein_coding", "c.5+9A>G", "", 1, "", true), ";ClinVar_CLNSIG=Conflicting_classifications_of_pathogenicity", het),
+            // selten, häufig
+            zeile(80, "G", &lage("GENE"), "", het),
+            zeile(81, "G", &lage("GENF"), ";gnomAD_AF=0.2;gnomAD_AF_afr=0.2", het),
         ],
     );
     let acmg: Vec<(&str, &str)> = v.iter().filter(|z| z["category"].starts_with("clinvar_plp")).map(|z| (z["pos"].as_str(), z["acmg_sf"].as_str())).collect();
@@ -79,7 +84,9 @@ fn funde_und_acmg_regeln() {
     assert_eq!(v[0]["clinvar_conditions"], "Krankheit A");
     let a = v.iter().find(|z| z["gene"] == "GENA").unwrap();
     assert_eq!((a["category"].as_str(), a["well_supported"].as_str()), ("rare_high", "no"));
-    assert!(!v.iter().any(|z| ["GENB", "GENC", "GEND"].contains(&z["gene"].as_str())));
+    assert!(!v.iter().any(|z| ["GENB", "GENC", "GEND", "GENF"].contains(&z["gene"].as_str())));
+    assert_eq!(v.iter().find(|z| z["gene"] == "GENE").unwrap()["category"], "rare_splice_shifted");
+    assert!(t["findings"].as_array().unwrap().iter().any(|x| x["id"] == "splice_shifted"));
 
     // Teil: Prüfsumme, jeder Schlüssel in beiden Sprachen, Tabellen
     let mut koerper = t.clone();

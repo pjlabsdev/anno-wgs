@@ -25,9 +25,9 @@ eigenes Lesen der Namen).
 | HGVSc, 3'-Regel | 0 / 7.834.237 | 0 / 7.834.994 | 0 / 15.381 | 0 / 15.403 |
 | HGVSc nahe einem Transkriptende | 3.292.375 / 36.136.845 | 0 / 36.151.020 | 319 / 2.132 | 0 / 2.132 |
 | HGVSc über ein Transkriptende | 9.444.511 / 13.825.986 | 0 / 13.892.286 | 545 / 813 | 0 / 819 |
-| Folge am Start | 2.755 / 9.647.287 | 0 / 9.610.766 | 36 / 19.998 | 0 / 19.992 |
-| Folge am Protein | 543 / 9.286.487 | 0 / 9.250.920 | 3 / 10.197 | 0 / 10.197 |
-| Folge und HGVSp nahe einem Transkriptende | 191.148 / 2.795.910 | 0 / 2.891.521 | 596 / 3.807 | 0 / 4.057 |
+| Folge am Start | 2.755 / 9.647.287 | 0 / 9.610.764 | 36 / 19.998 | 0 / 19.992 |
+| Folge am Protein | 543 / 9.286.487 | 0 / 9.250.919 | 3 / 10.197 | 0 / 10.197 |
+| Folge und HGVSp nahe einem Transkriptende | 191.148 / 2.795.910 | 0 / 2.890.740 | 596 / 3.807 | 0 / 4.057 |
 | HGVSp, CDS ohne einfachen Stopp | 187.470 / 1.361.870 | 2.709 / 1.273.930 | 3.039 / 10.422 | 0 / 10.438 |
 
 Je Chromosom: `je_chromosom.tsv`.

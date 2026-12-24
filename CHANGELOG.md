@@ -35,16 +35,22 @@ development history with every single measurement is in German:
     off variants that reach beyond the transcript, so that a deletion of 17 bases is named as a
     deletion of 1; they now get an HGVSc only if an equivalent position lies fully inside. Around
     the ends of all coding transcripts 0 of 50,046,257 HGVSc are wrong or missing, 12,737,750 by
-    VEP rules; of the consequences and protein names there 0 of 2,895,578 are wrong, 191,744 by
+    VEP rules; of the consequences and protein names there 0 of 2,894,797 are wrong, 191,744 by
     VEP rules.
   - If the stop codon ends exactly at the exon end, intron bases behind it are `c.1170+431`, not
     `c.*431`, a position in the 3' UTR (`ANNO_HGVSC_STOPP=0`: as VEP).
   - Consequences of indels in repeats no longer depend on which end of the repeat the VCF names
     (`ANNO_SPLEISS_LAGE=0`: as VEP). They follow the most 3' position, as HGVSc does, and a splice
-    site counts as lost only if no equivalent position leaves it intact. Of the ClinVar indels
-    added after the rule was chosen (64,062), 24 benign and 19 pathogenic lose IMPACT HIGH, 76
-    pathogenic and 6 benign gain it. In HG002 56 variants lose it and 39 gain it, among them
+    site counts as lost only if no equivalent position leaves it intact and strong. It counts as
+    weakened if the polypyrimidine tract is cut, a second `AG` comes before the exon, the base
+    before the `AG` becomes a purine, the whole exon is missing, or an exon is duplicated with its
+    donor. Of 251,650 ClinVar indels (2025-05), 233 benign and 29 pathogenic lose IMPACT HIGH, 311
+    pathogenic and 52 benign gain it. In HG002 52 variants lose it and 52 gain it, among them
     HSD17B13 rs72613567, now `splice_donor_variant`.
+  - FLAGS has the new value `splice_shifted` if an indel touches a splice site only in an
+    equivalent position. The report lists rare ones without another effect on a protein as
+    `rare_splice_shifted` and counts them in the key findings. All 43 pathogenic ClinVar indels
+    that lose IMPACT HIGH stay visible in the report.
   - Splice consequences of delins and MNVs follow the bases really changed (`ANNO_SPLEISS=0`:
     as VEP): 28,482 of 16,346,812 wrong, now 0.
   - In transcripts whose CDS starts inside a codon all HGVSc positions count the missing bases,
@@ -57,7 +63,7 @@ development history with every single measurement is in German:
   - Two new checks without VEP over all chromosomes: `anno-wgs-validate hgvs` reads every name,
     position and splice consequence back on the genome, `spiegel` turns everything to the opposite
     strand ([results](validation/results/lage_unabhaengig/README.md)). With all switches at 0 the
-    output is byte-identical to before; HG002 takes 62 s as before.
+    output is byte-identical to before; HG002 takes the same time as before.
   - HG002, whole genome, before the last five points: 2,255 of 4,048,342 lines change. 549 HGVSc are new, 108 cut-off ones are
     removed and 2,656 corrected. The number after `extTer` is now the position of the new stop,
     as HGVS defines it.

@@ -115,6 +115,10 @@ pub struct TxOut {
     pub distance: Option<i64>,
     pub hgvsc: Option<String>,
     pub hgvsp: Option<String>,
+    /// Eine gleichwertige Lage trifft die Spleißstelle, die Folge nennt sie aber nicht (`lage`).
+    pub spleiss_lage: bool,
+    /// Die Spleißfolgen gelten für eine andere gleichwertige Lage als der Rest (`lage`).
+    pub spleiss_dazu: bool,
 }
 
 /// Rang je Folge (VEP 116 Constants), für Sortierung und schwerste Folge.

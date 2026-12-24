@@ -79,8 +79,12 @@ fn gegenstrang_ergibt_dasselbe() {
 /// Kleines Gen: 5'-UTR und Start in Exon 1, `CAG|gtgtgt…` am Donor, Stopp in Exon 2.
 /// `phase` > 0: Das CDS beginnt mitten im Codon.
 fn klein(anfang: &str, phase: usize) -> (Vec<u8>, Tx) {
-    //            1         11        21         31        41        51        61        71
-    let seq = format!("{}{}{}{}", "C".repeat(20), anfang, "GTGTGTAAGTCCTTCCTTCCTTCCTGACTTTTTTTTTTTTCAG", "GCTGAATTCTAAGCTCCCCCCCC");
+    klein_mit(anfang, "GTGTGTAAGTCCTTCCTTCCTTCCTGACTTTTTTTTTTTTCAG", phase)
+}
+
+fn klein_mit(anfang: &str, intron: &str, phase: usize) -> (Vec<u8>, Tx) {
+    assert_eq!(intron.len(), 43);
+    let seq = format!("{}{}{}{}", "C".repeat(20), anfang, intron, "GCTGAATTCTAAGCTCCCCCCCC");
     let e1 = (21, 20 + anfang.len());
     let e2 = (e1.1 + 44, e1.1 + 44 + 14);
     let g = format!("gene_id \"G1.1\"; transcript_id \"T1.1\"; gene_type \"protein_coding\"; gene_name \"G\"; transcript_type \"protein_coding\"; protein_id \"P1.1\";{}", if phase > 0 { " tag \"cds_start_NF\"; tag \"mRNA_start_NF\";" } else { "" });
@@ -124,7 +128,30 @@ fn deletion_in_wiederholung_laesst_die_spleissstelle_stehen() {
     assert!(!o.consequences.iter().any(|x| x.contains("acceptor")), "{:?}", o.consequences);
     // Das GT ganz weg trifft die Spleißstelle.
     let o = rechne(&seq, &t, 34, "GGTGTGT", "G");
-    assert!(o.consequences.contains(&"splice_donor_variant"), "{:?}", o.consequences);
+    assert!(o.consequences.contains(&"splice_donor_variant") && !o.spleiss_lage, "{:?}", o.consequences);
+    // Mit einem GT mehr bleiben die ersten sechs Basen. Bewiesen harmlos ist das nicht: FLAGS weist darauf hin.
+    let (seq, t) = klein_mit("CCATGAAACCACAG", "GTGTGTGTAAGTCCTTCCTTCCTTCCTGACTTTTTTTTTTCAG", 0);
+    let o = rechne(&seq, &t, 34, "GGT", "G");
+    assert!(!o.consequences.contains(&"splice_donor_variant") && o.spleiss_lage, "{:?}", o.consequences);
+}
+
+#[test]
+fn geschwaechter_akzeptor_gilt_als_veraendert() {
+    // Vor dem Exon steht nachher wieder CAG, aber ohne den Pyrimidintrakt.
+    let (seq, t) = klein_mit("CCATGAAACCACAG", "GTGTGTAAGTGAAGGAAGAGAGAAGGAACAGTTTTTTTTTCAG", 0);
+    let p = seq.windows(4).position(|w| w == b"ACAG").unwrap();
+    let p = p + seq[p + 4..].windows(5).position(|w| w == b"ACAGT").unwrap() + 4;
+    let o = rechne(&seq, &t, p + 1, "ACAGTTTTTTTTT", "A");
+    assert!(o.consequences.contains(&"splice_acceptor_variant"), "{:?} {:?}", o.consequences, o.hgvsc);
+    // Zwei T weniger im selben Trakt schaden nicht.
+    let o = rechne(&seq, &t, p + 4, "GTT", "G");
+    assert!(!o.consequences.contains(&"splice_acceptor_variant"), "{:?}", o.consequences);
+    // Eine Einfügung am Exonanfang bringt ein zweites AG und einen Stopp mit: beide Folgen stehen da,
+    // Name und Protein bleiben.
+    let (seq, t) = klein("CCATGAAACCACAG", 0);
+    let o = rechne(&seq, &t, 77, "G", "GGTTTAACAG");
+    assert!(o.consequences.contains(&"splice_acceptor_variant") && o.consequences.contains(&"stop_gained"), "{:?} {:?}", o.consequences, o.hgvsc);
+    assert!(o.hgvsp.is_some() && !o.spleiss_lage);
 }
 
 #[test]

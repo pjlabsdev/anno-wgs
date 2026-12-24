@@ -792,7 +792,19 @@ impl<'a> Lage<'a> {
     /// `pruefe_lage` für ein Indel, das in einer Wiederholung an mehreren Stellen gleichwertig
     /// liegen kann: Es genügt, wenn alle Angaben zu einer dieser Lagen passen.
     pub fn pruefe_lage_gleichwertig(&self, chrom: &[u8], v: &Var, o: &TxOut) -> Vec<Befund> {
-        let hier = self.pruefe_lage(v, o);
+        // Nennt die Ausgabe eine geschwächte Spleißstelle zusätzlich, gilt das für beide Teile einzeln.
+        let spleiss = |b: &Befund| b.art.starts_with("Spleißfolge");
+        if o.spleiss_dazu {
+            let mut aus = self.gleichwertig(chrom, v, o, &spleiss);
+            aus.extend(self.gleichwertig(chrom, v, o, &|b| !spleiss(b)));
+            return aus;
+        }
+        self.gleichwertig(chrom, v, o, &|_| true)
+    }
+
+    fn gleichwertig(&self, chrom: &[u8], v: &Var, o: &TxOut, nur: &dyn Fn(&Befund) -> bool) -> Vec<Befund> {
+        let pruefe = |v: &Var| self.pruefe_lage(v, o).into_iter().filter(|b| nur(b)).collect::<Vec<_>>();
+        let hier = pruefe(v);
         if v.r.is_empty() == v.a.is_empty() || hier.iter().all(|b| b.fehler.is_none()) {
             return hier;
         }
@@ -810,7 +822,7 @@ impl<'a> Lage<'a> {
                 if start < 2 || !soll.gleich(&Aenderung { von: start, bis: end, neu: w.a.clone() }, chrom) {
                     break;
                 }
-                let dort = self.pruefe_lage(&w, o);
+                let dort = pruefe(&w);
                 if !dort.is_empty() && dort.iter().all(|b| b.fehler.is_none()) {
                     return dort;
                 }

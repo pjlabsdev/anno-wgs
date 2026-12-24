@@ -5,7 +5,7 @@
 //! deren Verlust, auch wenn Exon und Spleißstelle danach noch vollständig dastehen
 //! (`CAG|GTGTGT` ohne das erste `GT` ist wieder `CAG|GTGT`).
 
-use crate::csq::{Ctx, Regeln, TxOut, Var};
+use crate::csq::{rank, Ctx, Regeln, TxOut, Var};
 use crate::tx::Tx;
 
 /// Wo eine Lage im Transkript liegt.
@@ -75,6 +75,17 @@ fn ort(tx: &Tx, von: i64, bis: i64) -> Ort {
     Ort::Rand
 }
 
+/// Ergebnis von [`massgeblich`].
+#[derive(Default)]
+struct Wahl {
+    /// Die Lage, wenn es nicht die aus der VCF ist.
+    lage: Option<Var>,
+    /// Lage, von der nur die Spleißfolge gilt.
+    dazu: Option<Var>,
+    /// Irgendeine der Lagen trifft eine Spleißstelle.
+    spleiss: bool,
+}
+
 /// Die Lage, nach der sich Folge und Positionen richten, wenn es nicht die aus der VCF ist.
 ///
 /// Es ist die Lage, die auch der HGVS-Name nennt: so weit hinten im Transkript wie möglich. Damit
@@ -85,14 +96,18 @@ fn ort(tx: &Tx, von: i64, bis: i64) -> Ort {
 /// 2. Sonst gilt die hinterste Lage, bei der die Spleißstellen ganz bleiben.
 /// 3. Sonst ist die Spleißstelle verändert, wenn irgendeine Lage sie trifft.
 ///
+/// 4. Steht die Spleißstelle zwar noch da, aber geschwächt (`geschwaecht`), gilt sie als verändert.
+///    Im Exon bleiben Name und Folge am Protein, die Spleißfolge kommt dazu.
+///
 /// Sechs Basen am Anfang des Introns, weil auch die dritte bis sechste zur Bindung nötig sind:
 /// Von den ClinVar-Indels, die nur dort liegen, sind 117 pathogen und 14 gutartig, von denen
 /// weiter hinten 3 und 113.
-fn massgeblich(tx: &Tx, v: &Var, chrom: &[u8]) -> Option<Var> {
+///
+fn massgeblich(tx: &Tx, v: &Var, chrom: &[u8]) -> Wahl {
     // Über einen Leserastersprung (PEG10, Lücke von zwei Basen im CDS) hinweg sind zwei Lagen
     // am Genom gleich, in der mRNA aber nicht: Er begrenzt die Verschiebung.
     if v.r.is_empty() == v.a.is_empty() {
-        return None;
+        return Wahl::default();
     }
     let (mut l, mut r) = spielraum(chrom, v);
     if tx.has_frameshift_intron {
@@ -103,13 +118,14 @@ fn massgeblich(tx: &Tx, v: &Var, chrom: &[u8]) -> Option<Var> {
             } else if von > e {
                 l = l.min(von - e - 1);
             } else {
-                return None;
+                return Wahl::default();
             }
         }
     }
     if l == 0 && r == 0 {
-        return None;
+        return Wahl::default();
     }
+    let hin = |k: i64| (k != 0).then(|| verschoben(v, k));
     let bei = |k: i64| ort(tx, v.start + k, v.end + k);
     // Von der hintersten Lage nach vorn, wenn möglich ganz im Transkript.
     let alle = (0..=l + r).map(|k| if tx.strand > 0 { r - k } else { k - l });
@@ -118,23 +134,102 @@ fn massgeblich(tx: &Tx, v: &Var, chrom: &[u8]) -> Option<Var> {
         // Keine Lage ganz im Transkript: Steht es bei einer Lage daneben noch vollständig da, gilt
         // die nächste davon, sonst die hinterste.
         let abstand = |k: i64| (tx.start - (v.end + k)).max(v.start + k - tx.end);
-        let k = alle.clone().filter(|&k| abstand(k) > 0).min_by_key(|&k| abstand(k)).or_else(|| alle.clone().next())?;
-        return (k != 0).then(|| verschoben(v, k));
+        let k = alle.clone().filter(|&k| abstand(k) > 0).min_by_key(|&k| abstand(k)).or_else(|| alle.clone().next()).unwrap_or(0);
+        return Wahl { lage: hin(k), ..Wahl::default() };
     };
     let k = if matches!(bei(letzte), Ort::Exon(_) | Ort::Intron(_)) {
         letzte
     } else {
         lagen.clone().find(|&k| matches!(bei(k), Ort::Intron(_))).or_else(|| lagen.find(|&k| bei(k) == Ort::Spleiss)).unwrap_or(letzte)
     };
-    (k != 0).then(|| verschoben(v, k))
+    if !tx.has_frameshift_intron && matches!(bei(k), Ort::Exon(_) | Ort::Intron(_)) && geschwaecht(tx, v, chrom, (l, r), k) {
+        if let Some(j) = alle.clone().find(|&k| bei(k) == Ort::Spleiss) {
+            return match bei(k) {
+                Ort::Exon(_) => Wahl { lage: hin(k), dazu: Some(verschoben(v, j)), spleiss: true },
+                _ => Wahl { lage: hin(j), dazu: None, spleiss: true },
+            };
+        }
+    }
+    // Meist liegen alle Lagen im selben Exon oder Intron; dann ist nichts abzusuchen.
+    let spleiss = !tx.has_frameshift_intron && !matches!(ort(tx, v.start - l, v.end + r), Ort::Exon(_) | Ort::Intron(_)) && alle.clone().any(|k| bei(k) == Ort::Spleiss);
+    Wahl { lage: hin(k), dazu: None, spleiss }
+}
+
+/// Die Spleißstelle steht bei der gewählten Lage `k` noch da, die Änderung trifft sie aber doch:
+///
+/// - Das ganze Exon fehlt.
+/// - Eine Einfügung bringt vor dem Exon ein zweites `AG` mit; genommen wird meist das erste.
+/// - Die Deletion nimmt den Pyrimidintrakt mit: in den 18 Basen vor dem `AG` mindestens vier
+///   Pyrimidine weniger.
+/// - Aus `CAG` oder `TAG` vor dem Exon wird `AAG` oder `GAG`.
+/// - Mindestens 30 Basen des Exons samt Donor sind verdoppelt; dann passt auch der zweite Donor.
+///
+/// Gewählt an den ClinVar-Indels, deren Spleißstelle sonst als unverändert gälte: Von denen, die
+/// hier hängen bleiben, sind die meisten pathogen, vom Rest die meisten gutartig
+/// (`validation/results/lage_unabhaengig`).
+fn geschwaecht(tx: &Tx, v: &Var, chrom: &[u8], (l, r): (i64, i64), k: i64) -> bool {
+    let (von, bis) = (v.start - l, v.end + r);
+    let plus = tx.strand > 0;
+    let n = v.a.len().max(v.r.len()) as i64;
+    let intron = matches!(ort(tx, v.start + k, v.end + k), Ort::Intron(_));
+    for &(s, e) in &tx.introns {
+        let trifft = |a: i64, b: i64| von <= b && bis >= a;
+        let (akzeptor, donor) = if plus { ((e - 1, e), (s, s + 1)) } else { ((s, s + 1), (e - 1, e)) };
+        if v.a.is_empty() && (trifft(akzeptor.0, akzeptor.1) || trifft(donor.0, donor.1)) && tx.exons.iter().any(|x| n > x.1 - x.0 && von <= x.0 && bis >= x.1) {
+            return true;
+        }
+        if trifft(akzeptor.0, akzeptor.1) {
+            // Bei der gewählten Lage im Intron, sonst bei der äußersten, die noch davor liegt.
+            let j = if intron { k } else if plus { (e - v.end).min(r) } else { (s - v.start).max(-l) };
+            let w = verschoben(v, j);
+            if j < -l || j > r || if plus { w.end > e } else { w.start < s } {
+                continue;
+            }
+            let hol = |a: i64, b: i64| chrom.get((a.max(1) - 1) as usize..b.max(0) as usize).unwrap_or(&[]);
+            // Die letzten Basen des Introns vor und nach der Änderung, in Leserichtung.
+            let (alt, neu) = if plus {
+                (hol(e - 19, e).to_vec(), [hol(w.start - 22, w.start - 1), &w.a, hol(w.end + 1, e)].concat())
+            } else {
+                (crate::seq::revcomp(hol(s, s + 19)), crate::seq::revcomp(&[hol(s, w.start - 1), &w.a, hol(w.end + 1, w.end + 22)].concat()))
+            };
+            if alt.len() < 20 || neu.len() < 20 {
+                continue;
+            }
+            let g = neu.len();
+            let zweites = |m: usize| neu[g.saturating_sub(m + 2)..g - 1].windows(2).any(|x| x == b"AG");
+            if !v.a.is_empty() && zweites(v.a.len()) {
+                return true;
+            }
+            let py = |x: &[u8]| x.iter().filter(|b| matches!(b, b'C' | b'T')).count();
+            let (a, b) = (&alt[..18], &neu[g - 20..g - 2]);
+            if intron && (py(a) >= py(b) + 4 || (py(&a[17..]) == 1 && py(&b[17..]) == 0)) {
+                return true;
+            }
+        }
+        if intron && v.r.is_empty() && l + r >= n && trifft(donor.0, donor.1) {
+            // Verdoppelt sind bei der hintersten Lage die `n` Basen davor.
+            let im_exon = if plus { s - (v.start + r - n) } else { v.end - l + n - e };
+            if im_exon >= 30 {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Folge, Namen und Positionen einer Variante auf einem Transkript.
 pub fn ausgabe(tx: &Tx, v: &Var, regeln: Regeln, chrom: &[u8]) -> TxOut {
     if regeln == Regeln::V116 && schalter_lage() {
-        if let Some(w) = massgeblich(tx, v, chrom) {
-            return Ctx::new(tx, &w, regeln).output(Some(chrom));
+        let w = massgeblich(tx, v, chrom);
+        let mut o = Ctx::new(tx, w.lage.as_ref().unwrap_or(v), regeln).output(Some(chrom));
+        if let Some(d) = &w.dazu {
+            o.consequences.retain(|c| !c.starts_with("splice_"));
+            o.consequences.extend(Ctx::new(tx, d, regeln).output(None).consequences.into_iter().filter(|c| c.starts_with("splice_")));
+            o.consequences.sort_by_key(|c| rank(c));
+            o.spleiss_dazu = true;
         }
+        o.spleiss_lage = w.spleiss && !o.consequences.iter().any(|c| matches!(*c, "splice_acceptor_variant" | "splice_donor_variant" | "transcript_ablation"));
+        return o;
     }
     Ctx::new(tx, v, regeln).output(Some(chrom))
 }
