@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>anno-wgs Ablauf</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* PJ Labs: IBM Plex Mono 400/500, Gold als einziger Akzent, hell und dunkel. Das Schema steht als Daten in #schema-data, gleich auf beiden Seiten; tests/ablauf.rs prüft es. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e0e0e);--ink:light-dark(#141414,#ececec);--mut:light-dark(#5f5f5f,#a3a3a3);--line:light-dark(#d6d6d6,#333);--box:light-dark(#f6f6f4,#171717);--acc:light-dark(#a88600,#d7af00);--acc-t:light-dark(#7A5A16,#D4AE5C);--accbg:light-dark(#fbf4d9,#2a2408)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "IBM Plex Mono",ui-monospace,Menlo,monospace;font-weight:400}
+b,strong,h1,h2,h3,th{font-weight:500}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px);max-width:1320px;margin:0 auto}
+h1{font-size:clamp(26px,3.4vw,40px);line-height:1.1;margin:0 0 10px}
+h2{font-size:21px;line-height:1.25;margin:44px 0 12px}
+p{max-width:84ch;margin:0 0 12px}
+.lead{color:var(--mut)}
+.wide{overflow-x:auto;border:1px solid var(--line);border-radius:6px}
+.wide svg{min-width:900px;display:block;width:100%;height:auto}
+figcaption{color:var(--mut);font-size:13px;margin-top:10px;max-width:96ch}
+table{border-collapse:collapse;width:100%;font-size:14px;margin-top:8px}
+th,td{text-align:left;vertical-align:top;padding:8px 10px;border-bottom:1px solid var(--line)}
+th{color:var(--mut)}td.n{text-align:right;white-space:nowrap}
+code{font-family:inherit;background:var(--box);padding:1px 5px;border-radius:3px;overflow-wrap:anywhere}
+.note{border-left:3px solid var(--acc);background:var(--accbg);padding:10px 14px;margin:18px 0;max-width:96ch}
+nav{display:flex;gap:18px;flex-wrap:wrap;font-size:14px;margin-top:18px}nav a{color:var(--acc-t);text-decoration:none}
+svg text{font-family:"IBM Plex Mono",ui-monospace,monospace;fill:currentColor}
+</style>
+</head>
+<body>
+<div class="band">
+<h1>anno-wgs: von der Variantendatei zu Folgen, Häufigkeiten und Funden</h1>
+<p class="lead">Was das Programm im Einzelnen tut. Das Datenpaket wird einmal geladen; danach arbeitet jeder Lauf lokal und ohne Netz. Alles läuft in einem einzigen Rust-Programm.</p>
+<nav><a href="#schema">Gesamtschema</a><a href="#paket">Datenpaket</a><a href="#lauf">Lauf je Probe</a><a href="#codon">Selbes Codon</a><a href="#suche">Nachschlagen</a><a href="#bericht">Bericht</a><a href="#ausgabe">Ausgabe</a><a href="#stand">Stand</a><a href="ablauf.html" hreflang="en" lang="en">English</a></nav>
+
+<figure id="schema">
+<div class="wide"><svg id="svg" viewBox="0 0 1260 680" role="img" aria-label="Ablauf von anno-wgs: Datenpaket einmal laden, dann je Probe Lesen, Folgen, selbes Codon, Nachschlagen, Schreiben und Bericht"></svg></div>
+<figcaption>Abbildung 1. Oben das Datenpaket, einmal geladen; in der Mitte der Weg jeder Probe; unten das Protokoll. Gold: das Datenpaket und die rechnenden Kerne. Ein Fehler beendet den Lauf mit seinem Fehlercode (NW-E…).</figcaption>
+</figure>
+
+<script type="application/json" id="schema-data">
+{
+ "lanes": [
+  {
+   "y": 22,
+   "label": "EINMALIG: DATENPAKET",
+   "label_en": "ONCE: DATA PACK"
+  },
+  {
+   "y": 232,
+   "label": "JE PROBE: LAUF",
+   "label_en": "PER SAMPLE: RUN"
+  },
+  {
+   "y": 560,
+   "label": "PROTOKOLL",
+   "label_en": "RUN LOG"
+  }
+ ],
+ "boxes": [
+  {
+   "id": "rel",
+   "x": 20,
+   "y": 44,
+   "w": 230,
+   "h": 60,
+   "kind": "in",
+   "title": "Daten-Release",
+   "lines": [
+    "Stücke zu 500 MB"
+   ],
+   "title_en": "Data release",
+   "lines_en": [
+    "parts of 500 MB"
+   ]
+  },
+  {
+   "id": "ncbi",
+   "x": 20,
+   "y": 130,
+   "w": 230,
+   "h": 60,
+   "kind": "in",
+   "title": "NCBI",
+   "lines": [
+    "aktuelles ClinVar"
+   ],
+   "title_en": "NCBI",
+   "lines_en": [
+    "current ClinVar"
+   ]
+  },
+  {
+   "id": "load",
+   "x": 270,
+   "y": 44,
+   "w": 200,
+   "h": 146,
+   "kind": "step",
+   "title": "Paket laden",
+   "lines": [
+    "Größe und SHA-256",
+    "aus dem Manifest;",
+    "setzt nach",
+    "Abbruch fort"
+   ],
+   "title_en": "Load pack",
+   "lines_en": [
+    "size and SHA-256",
+    "from the manifest;",
+    "resumes after a",
+    "break"
+   ]
+  },
+  {
+   "id": "pack",
+   "x": 500,
+   "y": 110,
+   "w": 470,
+   "h": 80,
+   "kind": "data",
+   "title": "Datenpaket auf der Platte",
+   "lines": [
+    "GENCODE, gnomAD, ClinVar, rsIDs"
+   ],
+   "title_en": "Data pack on disk",
+   "lines_en": [
+    "GENCODE, gnomAD, ClinVar, rsIDs"
+   ]
+  },
+  {
+   "id": "vcf",
+   "x": 20,
+   "y": 256,
+   "w": 152,
+   "h": 70,
+   "kind": "in",
+   "title": "VCF / BCF",
+   "lines": [
+    "Varianten und",
+    "Genotypen"
+   ],
+   "title_en": "VCF / BCF",
+   "lines_en": [
+    "variants and",
+    "genotypes"
+   ]
+  },
+  {
+   "id": "fa",
+   "x": 20,
+   "y": 400,
+   "w": 152,
+   "h": 80,
+   "kind": "in",
+   "title": "FASTA",
+   "lines": [
+    "Referenz",
+    "GRCh38 / 37"
+   ],
+   "title_en": "FASTA",
+   "lines_en": [
+    "reference",
+    "GRCh38 / 37"
+   ]
+  },
+  {
+   "id": "rd",
+   "x": 188,
+   "y": 256,
+   "w": 162,
+   "h": 236,
+   "kind": "step",
+   "title": "Lesen",
+   "lines": [
+    "Build aus den",
+    "Längen der",
+    "Chromosomen;",
+    "Blöcke zu 20.000",
+    "Zeilen parallel"
+   ],
+   "title_en": "Read",
+   "lines_en": [
+    "build from the",
+    "chromosome",
+    "lengths; blocks",
+    "of 20,000 lines",
+    "in parallel"
+   ]
+  },
+  {
+   "id": "csq",
+   "x": 366,
+   "y": 256,
+   "w": 180,
+   "h": 236,
+   "kind": "core",
+   "title": "Folgen (CSQ)",
+   "lines": [
+    "jedes Allel auf",
+    "jedem Transkript,",
+    "Regeln von",
+    "VEP 116; HGVSc,",
+    "HGVSp, HGVSg"
+   ],
+   "title_en": "Effects (CSQ)",
+   "lines_en": [
+    "every allele on",
+    "every transcript",
+    "by the rules of",
+    "VEP 116; HGVSc,",
+    "HGVSp, HGVSg"
+   ]
+  },
+  {
+   "id": "hc",
+   "x": 562,
+   "y": 256,
+   "w": 180,
+   "h": 112,
+   "kind": "core",
+   "title": "Selbes Codon",
+   "lines": [
+    "Varianten eines",
+    "Haplotyps vereint",
+    "(HCSQ)"
+   ],
+   "title_en": "Same codon",
+   "lines_en": [
+    "variants on one",
+    "haplotype joined",
+    "(HCSQ)"
+   ]
+  },
+  {
+   "id": "lk",
+   "x": 758,
+   "y": 256,
+   "w": 170,
+   "h": 112,
+   "kind": "core",
+   "title": "Nachschlagen",
+   "lines": [
+    "gnomAD, ClinVar,",
+    "rsID: Position",
+    "und Allel gleich"
+   ],
+   "title_en": "Look-up",
+   "lines_en": [
+    "gnomAD, ClinVar,",
+    "rsID: position",
+    "and allele equal"
+   ]
+  },
+  {
+   "id": "wr",
+   "x": 944,
+   "y": 256,
+   "w": 108,
+   "h": 112,
+   "kind": "step",
+   "title": "Schreiben",
+   "lines": [
+    "Eingabe-",
+    "folge"
+   ],
+   "title_en": "Write",
+   "lines_en": [
+    "in input",
+    "order"
+   ]
+  },
+  {
+   "id": "o1",
+   "x": 1068,
+   "y": 290,
+   "w": 172,
+   "h": 44,
+   "kind": "out",
+   "title": ".vcf.gz / .bcf",
+   "lines": [],
+   "title_en": ".vcf.gz / .bcf",
+   "lines_en": []
+  },
+  {
+   "id": "rep",
+   "x": 758,
+   "y": 392,
+   "w": 294,
+   "h": 146,
+   "kind": "core",
+   "title": "Bericht (--report)",
+   "lines": [
+    "liest die fertige VCF:",
+    "pathogen in ClinVar,",
+    "ACMG-SF-Gene, seltene",
+    "Varianten hoher Wirkung"
+   ],
+   "title_en": "Report (--report)",
+   "lines_en": [
+    "reads the finished VCF:",
+    "pathogenic in ClinVar,",
+    "ACMG SF genes, rare variants",
+    "of high impact"
+   ]
+  },
+  {
+   "id": "o2",
+   "x": 1068,
+   "y": 392,
+   "w": 172,
+   "h": 42,
+   "kind": "out",
+   "title": ".report.json",
+   "lines": [],
+   "title_en": ".report.json",
+   "lines_en": []
+  },
+  {
+   "id": "o3",
+   "x": 1068,
+   "y": 444,
+   "w": 172,
+   "h": 42,
+   "kind": "out",
+   "title": ".html (DE/EN)",
+   "lines": [],
+   "title_en": ".html (DE/EN)",
+   "lines_en": []
+  },
+  {
+   "id": "o4",
+   "x": 1068,
+   "y": 496,
+   "w": 172,
+   "h": 42,
+   "kind": "out",
+   "title": ".variants.tsv",
+   "lines": [],
+   "title_en": ".variants.tsv",
+   "lines_en": []
+  },
+  {
+   "id": "log",
+   "x": 366,
+   "y": 584,
+   "w": 874,
+   "h": 60,
+   "kind": "out",
+   "title": "PREFIX.log.jsonl und .log.txt",
+   "lines": [
+    "Kopf, jeder Schritt mit Zählungen, jede Entscheidung mit Grund, Fehler NW-E…"
+   ],
+   "title_en": "PREFIX.log.jsonl and .log.txt",
+   "lines_en": [
+    "header, every step with counts, every decision with its reason, errors NW-E…"
+   ]
+  }
+ ],
+ "arrows": [
+  {
+   "from": "rel",
+   "to": "load",
+   "route": "h"
+  },
+  {
+   "from": "ncbi",
+   "to": "load",
+   "route": "h"
+  },
+  {
+   "from": "load",
+   "to": "pack",
+   "route": "h"
+  },
+  {
+   "from": "pack",
+   "to": "csq",
+   "route": "v"
+  },
+  {
+   "from": "pack",
+   "to": "lk",
+   "route": "v"
+  },
+  {
+   "from": "vcf",
+   "to": "rd",
+   "route": "h"
+  },
+  {
+   "from": "fa",
+   "to": "rd",
+   "route": "h"
+  },
+  {
+   "from": "rd",
+   "to": "csq",
+   "route": "h"
+  },
+  {
+   "from": "csq",
+   "to": "hc",
+   "route": "h"
+  },
+  {
+   "from": "hc",
+   "to": "lk",
+   "route": "h"
+  },
+  {
+   "from": "lk",
+   "to": "wr",
+   "route": "h"
+  },
+  {
+   "from": "wr",
+   "to": "o1",
+   "route": "h"
+  },
+  {
+   "from": "wr",
+   "to": "rep",
+   "route": "v"
+  },
+  {
+   "from": "rep",
+   "to": "o2",
+   "route": "h"
+  },
+  {
+   "from": "rep",
+   "to": "o3",
+   "route": "h"
+  },
+  {
+   "from": "rep",
+   "to": "o4",
+   "route": "h"
+  },
+  {
+   "from": "csq",
+   "to": "log",
+   "route": "v"
+  },
+  {
+   "from": "rep",
+   "to": "log",
+   "route": "v"
+  }
+ ]
+}
+</script>
+<script>
+(function(){
+const en=document.documentElement.lang==='en',d=JSON.parse(document.getElementById('schema-data').textContent),s=document.getElementById('svg'),N='http://www.w3.org/2000/svg';
+const el=(t,a,p)=>{const e=document.createElementNS(N,t);for(const k in a)e.setAttribute(k,a[k]);(p||s).appendChild(e);return e};
+const defs=el('defs',{});const m=el('marker',{id:'ar',viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto'},defs);el('path',{d:'M0 0L10 5L0 10z',fill:'currentColor'},m);
+for(const l of d.lanes){const t=el('text',{x:20,y:l.y,'font-size':15,'font-weight':500,style:'fill:var(--acc)'});t.textContent=en?l.label_en:l.label;el('line',{x1:20,y1:l.y+8,x2:1240,y2:l.y+8,stroke:'currentColor','stroke-opacity':.25})}
+const B={};for(const b of d.boxes){B[b.id]=b;const gold=b.kind==='data'||b.kind==='core';
+el('rect',{x:b.x,y:b.y,width:b.w,height:b.h,rx:5,fill:'none',stroke:gold?'var(--acc)':'currentColor','stroke-width':gold?2:1.2,'stroke-dasharray':b.kind==='out'?'4 3':''}).style.stroke=gold?'var(--acc)':'';
+const t=el('text',{x:b.x+8,y:b.y+22,'font-size':15,'font-weight':500});t.textContent=en?b.title_en:b.title;
+(en?b.lines_en:b.lines).forEach((ln,i)=>{const u=el('text',{x:b.x+8,y:b.y+40+i*19,'font-size':15,opacity:.75});u.textContent=ln})}
+for(const a of d.arrows){const A=B[a.from],C=B[a.to];let x1,y1,x2,y2;
+if(a.route==='h'){const y=(Math.max(A.y,C.y)+Math.min(A.y+A.h,C.y+C.h))/2;y1=y2=y;if(C.x>=A.x+A.w){x1=A.x+A.w;x2=C.x}else{x1=A.x;x2=C.x+C.w}}
+else{const x=(Math.max(A.x,C.x)+Math.min(A.x+A.w,C.x+C.w))/2;x1=x2=x;if(C.y>=A.y+A.h){y1=A.y+A.h;y2=C.y}else{y1=A.y;y2=C.y+C.h}}
+el('line',{x1,y1,x2,y2,stroke:'currentColor','stroke-width':1.2,'marker-end':'url(#ar)'})}
+})();
+</script>
+
+<h2 id="paket">Datenpaket</h2>
+<table>
+<tr><th>Teil</th><th>Was es ist</th></tr>
+<tr><td>Transkripte</td><td>GENCODE 49 für GRCh38, GENCODE 19 für GRCh37</td></tr>
+<tr><td>gnomAD</td><td>joint 4.1, jede Variante mit exakten Zahlen und Häufigkeiten; häufige und seltene Varianten in zwei Dateien, damit ein Lauf nur das Nötige entpackt</td></tr>
+<tr><td>ClinVar</td><td>Einstufung, Sterne und Krankheiten; <code>anno-wgs paket clinvar</code> holt die aktuelle Datei von NCBI und baut die Tabelle lokal</td></tr>
+<tr><td>rsIDs</td><td>dbSNP 156, wahlweise (<code>--rsid</code>)</td></tr>
+<tr><td>Kette GRCh37 nach GRCh38</td><td>nur für GRCh37 (<code>--grch37</code>); kommt von ihrer eigenen Quelle, nicht aus dem Paket</td></tr>
+</table>
+<p><code>anno-wgs paket laden</code> vergleicht jedes Stück mit Größe und SHA-256 im eingebauten Manifest und versucht es bis zu fünfmal. <code>anno-wgs paket pruefen</code> prüft ein vorhandenes Paket.</p>
+
+<h2 id="lauf">Lauf je Probe</h2>
+<table>
+<tr><th>Schritt im Protokoll</th><th>Was geschieht</th></tr>
+<tr><td><code>transcripts</code></td><td>Transkripte lesen. GRCh38 oder GRCh37 wird an den Längen der Hauptchromosomen in der Referenz und im VCF-Kopf erkannt; gemischte Builds beenden den Lauf.</td></tr>
+<tr><td><code>packs</code></td><td>Dateien des Datenpakets öffnen.</td></tr>
+<tr><td><code>annotate</code></td><td>Blöcke zu 20.000 Zeilen auf allen Threads: Folgen jedes Allels auf jedem Transkript bis 5.000 Basen Abstand, selbes Codon, Nachschlagen. Die Ausgabe behält die Reihenfolge der Eingabe und ist mit jeder Zahl von Threads gleich.</td></tr>
+</table>
+<p>Die Folgen entsprechen den Regeln von Ensembl VEP 116 (<code>--regeln 105</code>: VEP 105). HGVSc und HGVSp werden wie bei VEP zum 3′-Ende geschoben; HGVSg folgt der HGVS-Empfehlung. Symbolische Allele wie <code>&lt;DEL&gt;</code> laufen ohne Folgen durch und werden gezählt.</p>
+
+<h2 id="codon">Selbes Codon</h2>
+<p>VEP betrachtet jede Variante allein. Liegen zwei Varianten eines Menschen im selben Codon auf derselben Chromosomenkopie, ändert sich das Protein durch beide zusammen. anno-wgs schreibt das zusätzlich als <code>INFO/HCSQ</code>; <code>CSQ</code> bleibt wie bei VEP. SNVs werden ins Codon eingesetzt; mit Indel oder MNV werden alle Varianten der Gruppe zu einem Allel, das dann wie eine einzelne Variante bewertet wird. Ohne Phase, bei überlappenden Allelen oder über ein Intron hinweg gibt es keine Angabe. <code>ANNO_HCSQ_INDEL=0</code>: nur SNVs; <code>ANNO_HAPLOTYP=0</code>: aus.</p>
+
+<h2 id="suche">Nachschlagen</h2>
+<p>Jedes Allel wird auf seine kürzeste Form gebracht und mit Position, Referenz- und Alternativallel gesucht. Ein anderes Allel an derselben Position ist kein Treffer. Auf GRCh37 wird das Allel zuerst mit der Kette nach GRCh38 übertragen, bei Indels nur, wenn die ganze Wiederholung in einem lückenlosen Block liegt; die Koordinaten der Ausgabe bleiben auf GRCh37.</p>
+
+<h2 id="bericht">Bericht</h2>
+<p>Der Bericht liest die fertige VCF und nennt für eine Probe: Varianten, die ClinVar als pathogen oder wahrscheinlich pathogen einstuft, zuerst die in den 84 Genen der Liste ACMG SF v3.3, und seltene Varianten (unter 1 % in gnomAD) mit hoher Wirkung. Funde mit Tiefe unter 10, Genotypqualität unter 20 oder Read-Anteil unter 20 % sind mit einem Fragezeichen markiert. Nur für Forschung; ein Fund ist kein Befund.</p>
+
+<h2 id="ausgabe">Ausgabe</h2>
+<table>
+<tr><th>Datei</th><th>Inhalt</th></tr>
+<tr><td>.vcf.gz / .bcf</td><td>die Eingabe mit <code>CSQ</code>, <code>HCSQ</code>, <code>gnomAD_*</code>, <code>ClinVar_*</code> und <code>dbSNP</code></td></tr>
+<tr><td>PREFIX.report.json</td><td>Berichtsteil für Genome, <code>genome.report.v1</code></td></tr>
+<tr><td>PREFIX.html</td><td>Ergebnisseite auf Deutsch und Englisch</td></tr>
+<tr><td>PREFIX.variants.tsv</td><td>alle Funde, einer je Zeile</td></tr>
+<tr><td>PREFIX.log.jsonl, .log.txt</td><td>Protokoll <code>genome.log.v1</code>; Genotypen stehen nie darin</td></tr>
+</table>
+
+<h2 id="stand">Stand</h2>
+<table>
+<tr><th>Prüfung</th><th>anno-wgs</th><th>Vergleich</th></tr>
+<tr><td>Genomische Namen (HGVSg) gegen ClinVar, chr21</td><td><span data-v="clinvar_hgvsg">40.870</span> von <span data-v="clinvar_hgvsg">40.887</span></td><td><span data-v="clinvar_hgvsg">40.491</span> (VEP 116.3)</td></tr>
+<tr><td>Mehrere SNVs in einem Codon, HGDP + 1000 Genomes, chr21</td><td><span data-v="haplotyp_hgdp1kg">15.998</span> von <span data-v="haplotyp_hgdp1kg">15.998</span></td><td>0 (VEP 116.3, jede Variante allein)</td></tr>
+<tr><td>dasselbe auf chr19, ungesehen</td><td><span data-v="haplotyp_indel">43.375</span> von <span data-v="haplotyp_indel">43.375</span></td><td>mit VEP nicht gemessen</td></tr>
+<tr><td>Mit einem Indel, chr19, ungesehen</td><td><span data-v="haplotyp_indel">138</span> von <span data-v="haplotyp_indel">138</span></td><td>0 (VEP-Regeln, geschrieben von anno-wgs)</td></tr>
+</table>
+<p>Nicht abgedeckt: zwei Leserasterverschiebungen in verschiedenen Codons, die einander aufheben; Reads, Strukturvarianten und Kopienzahlen. Das Programm prüft nicht, ob eine Variante echt ist.</p>
+</div>
+</body>
+</html>

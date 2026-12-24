@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Funktionsgrafik `docs/ablauf.html` (Englisch) und `docs/ablauf.de.html` (Deutsch).
+  `tests/ablauf.rs` prüft Pfeile, Boxen, Zahlen und beide Sprachen gegeneinander.
 - HCSQ auch mit Indels und MNVs: Varianten im selben Codon auf demselben Haplotyp werden
   zu einem Allel zusammengesetzt und gemeinsam bewertet. HGDP+1KG chr19 (ungesehen): 138
   von 138 Fällen richtig, Einzelangaben nach VEP-Regeln 0 von 138; simuliert 9.453 von

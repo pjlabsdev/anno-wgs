@@ -29,6 +29,10 @@ anno-wgs-paket packen gnomad.agp chr1.tsv.gz … chrY.tsv.gz
 anno-wgs-paket pruefen gnomad.agp chr1.tsv.gz … chrY.tsv.gz
 ```
 
+## Ablauf
+
+Wie das Programm arbeitet, als Schaltbild: [English](docs/ablauf.html), [Deutsch](docs/ablauf.de.html).
+
 ## Handbuch
 
 Alle Befehle, Schalter (`ANNO_*`), Dateiformate und Verfahren: [docs/handbuch/index.md](docs/handbuch/index.md). Ein Test (`tests/handbuch.rs`) prüft, dass jeder Befehl und jede Umgebungsvariable dort steht und alle Links auflösen.
