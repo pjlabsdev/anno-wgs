@@ -4,40 +4,40 @@
 anno-wgs mcp
 ```
 
-Startet einen Model-Context-Protocol-Server über stdio (JSON-RPC 2.0, eine Nachricht je Zeile, Protokollversion 2025-06-18), damit Claude und andere Agenten anno-wgs bedienen können. Eintrag für Claude Desktop oder Claude Code:
+Starts a Model Context Protocol server over stdio (JSON-RPC 2.0, one message per line, protocol version 2025-06-18), so that Claude and other agents can use anno-wgs. Entry for Claude Desktop or Claude Code:
 
 ```json
-{"mcpServers": {"anno-wgs": {"command": "/pfad/zu/anno-wgs", "args": ["mcp"]}}}
+{"mcpServers": {"anno-wgs": {"command": "/path/to/anno-wgs", "args": ["mcp"]}}}
 ```
 
-Der Server arbeitet nur auf diesem Rechner: Er startet `anno-wgs annotate` als Kindprozess und liest Dateien; nichts geht ins Netz. Er zeigt dieselben Daten wie Ausgabe-VCF und [Protokoll](../formate/protokoll.md). Aus der Ausgabe gibt er nur die Spalten 1 bis 8 heraus, nie Probenspalten oder Genotypen. Die einzige ändernde Aktion ist `run_cancel`. Läufe, die der Server gestartet hat, enden mit ihm.
+The server works only on this computer: it starts `anno-wgs annotate` as a child process and reads files; nothing goes to the network. It shows the same data as the output VCF and the [run log](../formate/protokoll.md). From the output it gives only columns 1 to 8, never sample columns or genotypes. The only action that changes something is `run_cancel`. Runs started by the server end with it.
 
-Ressourcen: alle Handbuchseiten (`anno-wgs://handbuch/<seite>`) und die Protokolle der hier gestarteten Läufe.
+Resources: all manual pages (`anno-wgs://handbuch/<page>`, German with `.de` at the end) and the run logs of the runs started here.
 
 ## run_start
 
-Startet [annotate](annotate.md). Argumente: `input`, `output`, `fasta` (Pflicht), `pack` (Paketordner), `gtf`, `gnomad`, `clinvar`, `rsid`, `rules` (`116` oder `105`), `threads`, `trace` (`chr:pos` oder rsIDs, durch Komma getrennt). Antwort: `run_id`, `prefix`, Pfad des Protokolls.
+Starts [annotate](annotate.md). Arguments: `input`, `output`, `fasta` (required), `pack` (pack folder), `gtf`, `gnomad`, `clinvar`, `rsid`, `rules` (`116` or `105`), `threads`, `trace` (`chr:pos` or rsIDs, separated by commas). Answer: `run_id`, `prefix`, path of the run log.
 
 ## run_status
 
-Zustand (`running`, `finished`, `failed`, `cancelled`, `running or interrupted`), letzter Schritt, letztes Lebenszeichen mit Restzeit, Zählungen von `annotate` und der Fehler mit Code. Mit `run_id` oder mit `prefix` für jeden Lauf mit Protokoll.
+State (`running`, `finished`, `failed`, `cancelled`, `running or interrupted`), last step, last sign of life with time left, counts of `annotate` and the error with its code. With `run_id`, or with `prefix` for any run that has a run log.
 
 ## run_cancel
 
-Hält einen vom Server gestarteten Lauf an. Die halbe Ausgabe bleibt liegen; das Protokoll endet ohne `end_run`.
+Stops a run started by the server. The half-written output stays; the run log ends without `end_run`.
 
 ## result_read
 
-Sätze einer Ausgabe-VCF mit ihrer Annotation, nur Spalten 1 bis 8: `CSQ` und `HCSQ` je Transkript nach Feldnamen zerlegt, dazu `gnomAD_*`, `ClinVar_*`, `dbSNP`. Filter: `position` (`chr17:43045712`), `region` (`chr17:43044295-43125483`), `rsid`, `gene` (Symbol), `consequence` (SO-Begriff, z. B. `missense_variant`); höchstens `limit` Sätze (Vorgabe 20), `matched` nennt alle Treffer.
+Records of an output VCF with their annotation, only columns 1 to 8: `CSQ` and `HCSQ` per transcript split by field name, with `gnomAD_*`, `ClinVar_*`, `dbSNP`. Filters: `position` (`chr17:43045712`), `region` (`chr17:43044295-43125483`), `rsid`, `gene` (symbol), `consequence` (SO term, e.g. `missense_variant`); at most `limit` records (default 20), `matched` gives the number of all hits.
 
 ## log_read
 
-Ereignisse aus `PREFIX.log.jsonl`, gefiltert nach `kind`, `step`, enthaltenem Text (`contains`) und `after_seq`; höchstens `limit` (Vorgabe 200), bei mehr Treffern die letzten.
+Events from `PREFIX.log.jsonl`, filtered by `kind`, `step`, contained text (`contains`) and `after_seq`; at most `limit` (default 200), the last ones if there are more hits.
 
 ## explain
 
-Alles, was ein Lauf zu einer Stelle (`chr:pos` oder rsID) oder einer Entscheidung (`HCSQ`, `gnomad.agp`, `compression`) festgehalten hat: Entscheidungen mit Grund, Spur, Fehler und der annotierte Satz aus der Ausgabe.
+Everything a run recorded about a site (`chr:pos` or rsID) or a decision (`HCSQ`, `gnomad.agp`, `compression`): decisions with their reason, trace, errors and the annotated record from the output.
 
 ## version
 
-Version und Commit, Schema des Protokolls, CSQ- und HCSQ-Felder, unterstützte Regeln und jeder Schalter mit Vorgabe.
+Version and commit, schema of the run log, CSQ and HCSQ fields, supported rules and every switch with its default.

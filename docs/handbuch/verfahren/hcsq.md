@@ -1,26 +1,26 @@
-# Haplotyp-Folgen (HCSQ)
+# Haplotype consequences (HCSQ)
 
-Liegen mehrere Varianten einer Probe im selben Codon auf demselben Haplotyp (homozygot oder gleich phasiert), ändern sie das Protein gemeinsam. Die Einzelangaben in `CSQ` sind dann fast immer falsch. anno-wgs schreibt dafür zusätzlich `INFO/HCSQ`; `CSQ` bleibt wie bei VEP.
+If several variants of a sample lie in the same codon on the same haplotype (homozygous or phased together), they change the protein jointly. The single statements in `CSQ` are then almost always wrong. For this anno-wgs also writes `INFO/HCSQ`; `CSQ` stays as in VEP.
 
-## Felder
+## Fields
 
-`Feature|Sample|Haplotype|Positions|Codons|Amino_acids|Consequence|HGVSp`, mehrere Angaben mit Komma getrennt. `Sample` zählt die Probenspalten ab 1, `Haplotype` ist 1 oder 2, `Positions` sind die `POS` aller beteiligten Zeilen. Dieselbe Angabe steht an jeder dieser Zeilen.
+`Feature|Sample|Haplotype|Positions|Codons|Amino_acids|Consequence|HGVSp`, several statements separated by commas. `Sample` counts the sample columns from 1, `Haplotype` is 1 or 2, `Positions` are the `POS` of all lines involved. The same statement is on each of these lines.
 
-## Verfahren
+## Method
 
-- Nur SNVs: die Basen werden im Codon ersetzt und das Codon übersetzt.
-- Mit Indel oder MNV: alle Varianten, die über gemeinsame Codons zusammenhängen, werden zu einem Allel zusammengesetzt und wie eine einzelne Variante nach den VEP-Regeln bewertet. Beispiel: eine Löschung einer Base und eine Einfügung einer Base im selben Codon sind einzeln zwei Leserasterverschiebungen, zusammen ein Austausch einer Aminosäure.
-- Heben sich die Varianten auf, steht `no_sequence_alteration`.
+- Only SNVs: the bases are replaced in the codon and the codon is translated.
+- With an indel or MNV: all variants connected through shared codons are joined into one allele and rated by the VEP rules like a single variant. Example: a deletion of one base and an insertion of one base in the same codon are two frameshifts on their own, but together an exchange of one amino acid.
+- If the variants cancel each other out, the statement is `no_sequence_alteration`.
 
-## Keine Angabe
+## No statement
 
-- heterozygot ohne Phase oder in verschiedenen Phasenblöcken (`PS`)
-- Varianten, die einander überlappen
-- Indel oder MNV am Exonrand oder mit einem Partner jenseits des Introns
-- eine Einfügung genau zwischen zwei Codons berührt keines von beiden
+- heterozygous without phase or in different phase sets (`PS`)
+- variants that overlap each other
+- indel or MNV at the border of an exon or with a partner beyond the intron
+- an insertion exactly between two codons touches neither of them
 
-Zwei Leserasterverschiebungen in verschiedenen Codons, die einander aufheben, werden nicht verbunden.
+Two frameshifts in different codons that cancel each other out are not joined.
 
-## Schalter und Messung
+## Switches and measurement
 
-`ANNO_HCSQ_INDEL=0` schreibt HCSQ nur aus SNVs, `ANNO_HAPLOTYP=0` gar keine. Messung mit [`anno-wgs-validate haplotyp` und `haplotyp-indel`](../befehle/validate.md) an phasierten Haplotypen aus HGDP+1KG und GIAB HG002.
+`ANNO_HCSQ_INDEL=0` writes HCSQ from SNVs only, `ANNO_HAPLOTYP=0` none at all. Measured with [`anno-wgs-validate haplotyp` and `haplotyp-indel`](../befehle/validate.md) on phased haplotypes from HGDP+1KG and GIAB HG002.

@@ -1,36 +1,38 @@
-# Handbuch anno-wgs
+# anno-wgs manual
 
-anno-wgs annotiert Varianten aus VCF/BCF lokal, ohne Netz: Folgen auf Transkripte nach den Regeln von Ensembl VEP (CSQ), HGVS, Haplotyp-Folgen (HCSQ), gnomAD-Häufigkeiten, ClinVar und rsIDs aus dbSNP. Research use only.
+anno-wgs annotates variants from VCF/BCF locally, without a network: consequences on transcripts by the rules of Ensembl VEP (CSQ), HGVS, haplotype consequences (HCSQ), gnomAD frequencies, ClinVar and rsIDs from dbSNP. Research use only.
 
-## Befehle
+[Deutsche Fassung](index.de.md)
 
-- [annotate](befehle/annotate.md): VCF annotieren
-- [paket](befehle/paketladen.md): Datenpaket laden, prüfen, ClinVar erneuern
-- [mcp](befehle/mcp.md): MCP-Server für Claude und andere Agenten
-- [anno-wgs-paket](befehle/paket.md): Datenpakete bauen, prüfen, umpacken, zweiteilen
-- [anno-wgs-validate](befehle/validate.md): gegen VEP, ClinVar und Haplotyp-Wahrheit messen
+## Commands
 
-## Formate
+- [annotate](befehle/annotate.md): annotate a VCF
+- [pack](befehle/paketladen.md): load and check the data pack, renew ClinVar
+- [mcp](befehle/mcp.md): MCP server for Claude and other agents
+- [anno-wgs-paket](befehle/paket.md): build, check, repack and split data packs
+- [anno-wgs-validate](befehle/validate.md): measure against VEP, ClinVar and haplotype truth
 
-- [Datenpaket-Ordner](formate/paketordner.md)
-- [gnomAD-Paket `.agp`](formate/agp.md)
-- [Tabelle `.awt` (ClinVar, rsIDs)](formate/awt.md)
-- [Ausgabe-VCF](formate/ausgabe.md)
-- [Berichtsteil und Ergebnisseite](formate/bericht.md)
-- [Protokoll `genome.log.v1`](formate/protokoll.md)
+## Formats
 
-## Verfahren
+- [Data pack folder](formate/paketordner.md)
+- [gnomAD pack `.agp`](formate/agp.md)
+- [Table `.awt` (ClinVar, rsIDs)](formate/awt.md)
+- [Output VCF](formate/ausgabe.md)
+- [Report part and result page](formate/bericht.md)
+- [Run log `genome.log.v1`](formate/protokoll.md)
 
-- [Folgen und HGVS (CSQ)](verfahren/csq.md)
-- [Haplotyp-Folgen (HCSQ)](verfahren/hcsq.md)
-- [Zweiteilung häufig/selten](verfahren/zweiteilung.md)
-- [Tempo: Pipeline und Messung](verfahren/tempo.md)
-- [GRCh37: Erkennung und Übertragung nach GRCh38](verfahren/grch37.md)
+## Methods
 
-## Fehler
+- [Consequences and HGVS (CSQ)](verfahren/csq.md)
+- [Haplotype consequences (HCSQ)](verfahren/hcsq.md)
+- [Splitting frequent and rare variants](verfahren/zweiteilung.md)
+- [Speed: pipeline and measurement](verfahren/tempo.md)
+- [GRCh37: recognition and transfer to GRCh38](verfahren/grch37.md)
 
-- [Fehlercodes `NW-E…`](fehler.md)
+## Errors
 
-## Schalter
+- [Error codes `NW-E…`](fehler.md)
 
-- [Umgebungsvariablen `ANNO_*`](schalter.md)
+## Switches
+
+- [Environment variables `ANNO_*`](schalter.md)

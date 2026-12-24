@@ -1,7 +1,7 @@
-# gnomAD-Paket `.agp`
+# gnomAD pack `.agp`
 
-Kennung `AWGPAK1` (Format 1, Spalten je Block mit LZMA2) oder `AWGPAK2` (Format 2). gnomAD joint v4.1 exakt, alle Varianten mit AC > 0 (736.080.165).
+Magic `AWGPAK1` (format 1, columns per block with LZMA2) or `AWGPAK2` (format 2). gnomAD joint v4.1 exactly, all variants with AC > 0 (736,080,165).
 
-Format 2: Blöcke zu 65.536 Einträgen (seltener Teil: 4096), je Block Spalten als Teilströme (Position, REF/ALT, Filter, AC, AN, nhomalt, FAF, grpmax, Gruppen-AC/AN), jede Spalte mit dem schnellsten Codec innerhalb des Spielraums 1,6 zum kleinsten: roh, LZMA2, rANS Ordnung 0 oder 1 (eigener Codec, `src/rans.rs`). Zahlen werden in Byte-Ebenen zerlegt (`src/spalte.rs`). Ein Bitfeld je Eintrag markiert Gruppen mit AC > 0. Ein Index am Dateiende nennt je Block Chromosom, erste und letzte Position.
+Format 2: blocks of 65,536 entries (rare part: 4096), in each block columns as streams (position, REF/ALT, filter, AC, AN, nhomalt, FAF, grpmax, group AC/AN), each column with the fastest codec within 1.6 times the smallest: raw, LZMA2, rANS order 0 or 1 (own codec, `src/rans.rs`). Numbers are split into byte planes (`src/spalte.rs`). A bit field per entry marks the groups with AC > 0. An index at the end of the file gives the chromosome, first and last position of each block.
 
-Zweigeteilte Pakete: siehe [Zweiteilung](../verfahren/zweiteilung.md).
+Split packs: see [splitting](../verfahren/zweiteilung.md).

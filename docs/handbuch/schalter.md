@@ -1,60 +1,60 @@
-# Umgebungsvariablen `ANNO_*`
+# Environment variables `ANNO_*`
 
-Jede Tempo-Änderung hat einen Schalter, der den alten Weg herstellt; die Ausgabe ist dann byte-gleich. Sie dienen zum Messen und werden nach Bestätigung auf ungesehenen Daten im folgenden Release entfernt.
+Every change made for speed has a switch that restores the old way; the output is then byte-identical. The switches are for measuring and are removed in the following release once the change is confirmed on unseen data.
 
-## Messung und Ausgabe
+## Measurement and output
 
-| Variable | Wirkung |
+| Variable | Effect |
 |---|---|
-| `ANNO_ZEIT=1` | Rechenzeit je Schritt (CSQ, HCSQ, gnomAD, ClinVar, rsID, Anhängen) ausgeben |
-| `ANNO_GZ_STUFE=<0-9>` | Stufe der BGZF-Ausgabe (Vorgabe 6) |
-| `ANNO_PROTOKOLL=0` | kein [Protokoll](formate/protokoll.md) schreiben |
-| `ANNO_TRACE=<chr:pos,rsID>` | Stellen verfolgen wie `--trace` |
-| `ANNO_SELTEN=0` | seltenen Teil zweigeteilter Pakete nicht öffnen (nur zum Messen, ändert das Ergebnis) |
+| `ANNO_ZEIT=1` | print the computing time per step (CSQ, HCSQ, gnomAD, ClinVar, rsID, append) |
+| `ANNO_GZ_STUFE=<0-9>` | level of the BGZF output (default 6) |
+| `ANNO_PROTOKOLL=0` | write no [run log](formate/protokoll.md) |
+| `ANNO_TRACE=<chr:pos,rsID>` | follow sites, as `--trace` |
+| `ANNO_SELTEN=0` | do not open the rare part of split packs (only for measuring, changes the result) |
 
-## Ergebnis (ändern die Ausgabe)
+## Result (change the output)
 
-| Variable | Wirkung bei `=0` |
+| Variable | Effect with `=0` |
 |---|---|
-| `ANNO_HAPLOTYP` | keine HCSQ |
-| `ANNO_HCSQ_INDEL` | HCSQ nur aus SNVs, ohne Indels und MNVs |
-| `ANNO_HGVSG_REPEAT` | HGVSg ohne Wiederholungsschreibweise |
-| `ANNO_SEQEDITS` | Referenzpeptid ohne SeqEdits (Selenocystein, initial_met) |
-| `ANNO_CSQ_ERSETZEN` | vorhandenes INFO/CSQ bleibt stehen |
-| `ANNO_BUILD_PRUEFEN` | Build der VCF und FASTA nicht prüfen (dann gilt GRCh38) |
-| `ANNO_LANG=de` | Sprache der Meldungen auf der Konsole und erste Sprache der [Ergebnisseite](formate/bericht.md) (`de` oder `en`; sonst nach `LANG`, Vorgabe Englisch). Das [Protokoll](formate/protokoll.md) ist immer englisch, nur die Meldung eines Fehlers steht dort in der gewählten Sprache |
-| `ANNO_PAKET_QUELLE=<url>` | andere Quelle für [`paket laden`](befehle/paketladen.md) |
-| `ANNO_LADEN_PAUSE_MS=<n>` | Pause vor dem zweiten Ladeversuch in Millisekunden (Vorgabe 1000, danach je doppelt) |
-| `ANNO_LIFT_WIEDERHOLUNG` | GRCh37: Wiederholungsbereich von Indels bei der Übertragung nach GRCh38 nicht prüfen ([GRCh37](verfahren/grch37.md)) |
-| `ANNO_GCIO` | Ein- und Ausgabe nur als VCF-Text/gzip |
+| `ANNO_HAPLOTYP` | no HCSQ |
+| `ANNO_HCSQ_INDEL` | HCSQ from SNVs only, without indels and MNVs |
+| `ANNO_HGVSG_REPEAT` | HGVSg without repeat notation |
+| `ANNO_SEQEDITS` | reference peptide without SeqEdits (selenocysteine, initial_met) |
+| `ANNO_CSQ_ERSETZEN` | an existing INFO/CSQ stays |
+| `ANNO_BUILD_PRUEFEN` | do not check the build of VCF and FASTA (GRCh38 is then assumed) |
+| `ANNO_LANG=de` | language of the messages on the console and first language of the [result page](formate/bericht.md) (`de` or `en`; otherwise from `LANG`, default English). The [run log](formate/protokoll.md) is always English, only the message of an error is in the chosen language |
+| `ANNO_PAKET_QUELLE=<url>` | another source for [`pack load`](befehle/paketladen.md) |
+| `ANNO_LADEN_PAUSE_MS=<n>` | pause before the second download attempt in milliseconds (default 1000, doubled after that) |
+| `ANNO_LIFT_WIEDERHOLUNG` | GRCh37: do not check the repeat around indels in the transfer to GRCh38 ([GRCh37](verfahren/grch37.md)) |
+| `ANNO_GCIO` | input and output only as VCF text/gzip |
 
-## Tempo (Ausgabe gleich)
+## Speed (same output)
 
-| Variable | Alter Weg bei `=0` |
+| Variable | Old way with `=0` |
 |---|---|
-| `ANNO_PIPELINE` | Blöcke nacheinander statt Pipeline |
-| `ANNO_VORLADEN` | Paketblöcke nacheinander entpacken |
-| `ANNO_ZUTEILER` | kein Vorrat im Speicherzuteiler |
-| `ANNO_SPRINGEN` | nicht gesuchte Spalten einzeln lesen |
-| `ANNO_RANS_SCHNELL` | rANS Ordnung 0 mit Prüfung je Wort |
-| `ANNO_BREIT_EINMAL` | breite Tabellenblöcke in jedem Thread entpacken |
-| `ANNO_CSQ_DIREKT` | CSQ-Felder über Zwischenliste |
-| `ANNO_CDNA_ZAHL` | Exons je Aufruf sortieren, cDNA-Position über Text |
-| `ANNO_ORD_MERKEN` | Exon-Reihenfolge je Aufruf prüfen, alle Exons durchlaufen |
-| `ANNO_HGVSC_DIREKT` | HGVSc über `format!` |
-| `ANNO_NUM_DIREKT` | EXON/INTRON, Positionen und Zahlen über `format!` |
-| `ANNO_ZEILE_DIREKT` | Ausgabezeile und Transkriptname über `format!` |
-| `ANNO_FMT6` | AF-Text über zwei Formatierungen |
-| `ANNO_FMT6_GANZ` | AF-Ziffern über `format!` statt ganzzahlig |
-| `ANNO_GTF_PARALLEL` | GTF auf einem Thread lesen |
+| `ANNO_PIPELINE` | blocks one after another instead of a pipeline |
+| `ANNO_VORLADEN` | unpack pack blocks one after another |
+| `ANNO_ZUTEILER` | no reserve in the memory allocator |
+| `ANNO_SPRINGEN` | read columns that are not wanted one value at a time |
+| `ANNO_RANS_SCHNELL` | rANS order 0 with a check per word |
+| `ANNO_BREIT_EINMAL` | unpack wide table blocks in every thread |
+| `ANNO_CSQ_DIREKT` | CSQ fields through an intermediate list |
+| `ANNO_CDNA_ZAHL` | sort exons per call, cDNA position through text |
+| `ANNO_ORD_MERKEN` | check the exon order per call, walk through all exons |
+| `ANNO_HGVSC_DIREKT` | HGVSc through `format!` |
+| `ANNO_NUM_DIREKT` | EXON/INTRON, positions and numbers through `format!` |
+| `ANNO_ZEILE_DIREKT` | output line and transcript name through `format!` |
+| `ANNO_FMT6` | AF text through two formatting steps |
+| `ANNO_FMT6_GANZ` | AF digits through `format!` instead of integers |
+| `ANNO_GTF_PARALLEL` | read the GTF on one thread |
 
-## Pakete bauen
+## Building packs
 
-| Variable | Wirkung |
+| Variable | Effect |
 |---|---|
-| `ANNO_FORMAT2=0` | Format 1 schreiben |
-| `ANNO_TAB_SNV=0` | Tabellen ohne SNV-Code-Byte |
-| `ANNO_SPIELRAUM=<x>` | Codec-Wahl: schnellster innerhalb x mal kleinster (Vorgabe 1,6; 1.1 = alter Stand) |
-| `ANNO_WB_KLEIN=0` | LZMA-Wörterbuch immer 4 MiB |
-| `ANNO_GTF_KURZ=0` | `transkripte` behält alle Attribute |
-| `ANNO_GTF_BGZF=0` | `transkripte` schreibt gzip am Stück |
+| `ANNO_FORMAT2=0` | write format 1 |
+| `ANNO_TAB_SNV=0` | tables without the SNV code byte |
+| `ANNO_SPIELRAUM=<x>` | choice of codec: the fastest within x times the smallest (default 1.6; 1.1 = old state) |
+| `ANNO_WB_KLEIN=0` | LZMA dictionary always 4 MiB |
+| `ANNO_GTF_KURZ=0` | `transkripte` keeps all attributes |
+| `ANNO_GTF_BGZF=0` | `transkripte` writes gzip in one piece |

@@ -1,8 +1,8 @@
-# Zweiteilung häufig/selten
+# Splitting frequent and rare variants
 
-Eine Probe trifft fast nur häufige Varianten (HG002: 99,7 % der Allele haben gnomAD-AF ≥ 1e-4). `anno-wgs-paket zweiteilen` legt deshalb zwei Dateien an:
+A sample hits almost only frequent variants (HG002: 99.7 % of the alleles have a gnomAD AF ≥ 1e-4). `anno-wgs-paket zweiteilen` therefore creates two files:
 
-- `<datei>`: Einträge mit AF ≥ 1e-4 (gnomAD 91,1 Mio.) in Blöcken zu 65.536, beim Annotieren für die gesuchten Stellen entpackt.
-- `<datei>.selten`: alle anderen in Blöcken zu 4096, nur blockweise an der gesuchten Stelle gelesen, wenn der häufige Teil die Variante nicht hat.
+- `<file>`: entries with AF ≥ 1e-4 (gnomAD 91.1 million) in blocks of 65,536, unpacked for the sites wanted while annotating.
+- `<file>.selten`: all others in blocks of 4096, read only block by block at the site wanted, when the frequent part does not have the variant.
 
-rsIDs werden nach demselben Schlüssel (Position, REF, ALT im häufigen gnomAD-Teil) geteilt. Alle Zeilen eines Schlüssels landen im selben Teil, deshalb ändert ein Zusammenstoß des Prüfschlüssels kein Ergebnis. Das Ergebnis ist byte-gleich zum ungeteilten Paket. Pakete und Tabellen öffnen `.selten` von selbst.
+rsIDs are split by the same key (position, REF, ALT in the frequent gnomAD part). All lines of a key end up in the same part, so a collision of the check key changes no result. The result is byte-identical to the pack that is not split. Packs and tables open `.selten` by themselves.

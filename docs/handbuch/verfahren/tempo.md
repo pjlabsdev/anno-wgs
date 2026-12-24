@@ -1,5 +1,5 @@
-# Tempo: Pipeline und Messung
+# Speed: pipeline and measurement
 
-Lesen, Annotieren (Blöcke zu 20.000 Zeilen, mehrere Threads) und Schreiben laufen gleichzeitig; die Ausgabe bleibt in Eingabereihenfolge. Je Block werden nur die gnomAD-, ClinVar- und rsID-Einträge an den gesuchten Stellen entpackt.
+Reading, annotating (blocks of 20,000 lines, several threads) and writing run at the same time; the output keeps the order of the input. For each block only the gnomAD, ClinVar and rsID entries at the sites wanted are unpacked.
 
-HG002 ganz (4.048.342 Zeilen, Cloud 4 Kerne, Grundpaket und volle rsIDs, gz-Stufe 6): Stand 5.12.2026 12:51, Stand 8.12.2026 0:59, entpackte Ausgabe identisch. Jede Tempo-Änderung hat einen [Schalter](../schalter.md), der den alten Weg byte-gleich herstellt.
+Whole HG002 (4,048,342 lines, cloud with 4 cores, base pack and full rsIDs, gz level 6): 12:51 as of 5 December 2026, 0:59 as of 8 December 2026, unpacked output identical. Every change made for speed has a [switch](../schalter.md) that restores the old way byte for byte.

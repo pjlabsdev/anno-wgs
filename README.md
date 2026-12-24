@@ -1,27 +1,33 @@
 # anno-wgs
 
-Varianten-Annotation: Folgen auf Transkripte, dbSNP, ClinVar und gnomAD-Häufigkeiten, lokal ohne Netz.
+[Deutsch](README.de.md)
 
-Teil von PJ Labs: Jedes externe Werkzeug der Genom-Auswertung wird durch ein eigenes Tool ersetzt, komplett in Rust, schneller und genauer als das Original, gemessen an einer vom Original unabhängigen Wahrheit.
+Variant annotation: consequences on transcripts, dbSNP, ClinVar and gnomAD frequencies, on your computer and without a network.
 
-**Ersetzt:** Ensembl VEP, bcftools annotate, SnpEff
+Part of PJ Labs: every external tool of the genome analysis is replaced by an own tool, written entirely in Rust, faster and more accurate than the original, measured on a truth that does not depend on the original.
 
-## Stand
+**Replaces:** Ensembl VEP, bcftools annotate, SnpEff
 
-In Entwicklung. Die Verfahren entstehen zuerst in Genome 4 und werden hierher ausgegliedert, sobald sie gegen ihr Original gemessen sind.
+## Status
 
-## Benutzung
+In development, no release yet. Measured (details in [`validation/results`](validation/results) and in the [manual](docs/handbuch/index.md)):
+
+- **Speed:** whole HG002, 4,048,342 lines with gnomAD, ClinVar and rsIDs, in about 1 minute on 4 cores.
+- **Several variants in the same codon** ([HCSQ](docs/handbuch/verfahren/hcsq.md)): 138 of 138 cases with indels or MNVs correct (HGDP+1KG, chr19).
+- **GRCh37:** HG002 on both builds, 4,038,374 alleles with equal gnomAD, ClinVar and rsID values, none different.
+
+## Usage
 
 ```sh
-anno-wgs paket laden annodaten            # einmalig, 5,7 GB; rsIDs mit --rsid, GRCh37 mit --grch37
-anno-wgs annotate --paket annodaten --fasta GRCh38.fa -i ein.vcf.gz -o aus.vcf.gz --report
+anno-wgs pack load annodata            # once, 5.7 GB; rsIDs with --rsid, GRCh37 with --grch37
+anno-wgs annotate --pack annodata --fasta GRCh38.fa -i in.vcf.gz -o out.vcf.gz --report
 ```
 
-`--report` schreibt dazu [Berichtsteil, Ergebnisseite und Fundliste](docs/handbuch/formate/bericht.md): pathogene Varianten aus ClinVar, Gene der Liste ACMG SF v3.3 und seltene Varianten mit hoher Wirkung. Das [Datenpaket](docs/handbuch/befehle/paketladen.md) wird mit Prüfsummen geladen, ein abgebrochener Download setzt fort.
+Messages are in English, with `ANNO_LANG=de` in German. `--report` also writes a [report part, a result page and a list of findings](docs/handbuch/formate/bericht.md): pathogenic variants from ClinVar, genes of the list ACMG SF v3.3 and rare variants with high impact. The [data pack](docs/handbuch/befehle/paketladen.md) is loaded with checksums, and an interrupted download resumes.
 
-GRCh38 und GRCh37 (b37, hs37d5, hg19) werden an den Chromosomenlängen erkannt. Auf GRCh37 laufen Folgen und HGVS mit GENCODE v19; gnomAD, ClinVar und rsIDs kommen aus denselben GRCh38-Paketen über die Kette GRCh37→GRCh38 (`--kette` oder im Paketordner), siehe [GRCh37](docs/handbuch/verfahren/grch37.md).
+GRCh38 and GRCh37 (b37, hs37d5, hg19) are recognised by the chromosome lengths. On GRCh37 consequences and HGVS use GENCODE v19; gnomAD, ClinVar and rsIDs come from the same GRCh38 packs through the chain GRCh37→GRCh38 (`--chain` or in the pack folder), see [GRCh37](docs/handbuch/verfahren/grch37.md).
 
-Das gnomAD-Paket selbst bauen (exakt, gnomAD joint v4.1, Format in `src/paket.rs`):
+To build the gnomAD pack yourself (exact, gnomAD joint v4.1, format in `src/paket.rs`):
 
 ```sh
 anno-wgs-paket gnomad gnomad.joint.v4.1.sites.chr21.vcf.bgz chr21.tsv
@@ -29,20 +35,14 @@ anno-wgs-paket packen gnomad.agp chr1.tsv.gz … chrY.tsv.gz
 anno-wgs-paket pruefen gnomad.agp chr1.tsv.gz … chrY.tsv.gz
 ```
 
-## Ablauf
+## How it works
 
-Wie das Programm arbeitet, als Schaltbild: [English](docs/ablauf.html), [Deutsch](docs/ablauf.de.html).
+The program as a diagram: [English](docs/ablauf.html), [Deutsch](docs/ablauf.de.html).
 
-## Handbuch
+## Manual
 
-Alle Befehle, Schalter (`ANNO_*`), Dateiformate und Verfahren: [docs/handbuch/index.md](docs/handbuch/index.md). Ein Test (`tests/handbuch.rs`) prüft, dass jeder Befehl und jede Umgebungsvariable dort steht und alle Links auflösen.
+All commands, switches (`ANNO_*`), file formats and methods: [docs/handbuch/index.md](docs/handbuch/index.md). A test (`tests/handbuch.rs`) checks that every command and every environment variable is in it, that all links resolve and that the English and German pages match.
 
-## Plan
-
-- Transkript-Folgen (HGVS) gegen VEP 116 auf GIAB- und ClinVar-Stellen
-- rsIDs, ClinVar-Bewertung und gnomAD-Häufigkeit aus lokalen Indexdateien
-- Tempo-Ziel: ganzes Genom in Minuten statt Stunden
-
-## Lizenz
+## License
 
 MIT. Research use only.

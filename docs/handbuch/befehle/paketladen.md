@@ -1,37 +1,39 @@
-# anno-wgs paket
+# anno-wgs pack
 
-Lädt, prüft und erneuert das Datenpaket. Jede Programmversion kennt ihr Paket: das eingebaute Manifest (`pakete/manifest.json`) nennt jede Datei mit Größe, SHA-256, Stand und Lizenz.
+Loads, checks and renews the data pack. Every program version knows its pack: the built-in manifest (`pakete/manifest.json`) lists each file with size, SHA-256, release and license.
 
 ```sh
-anno-wgs paket laden <ordner> [--rsid] [--grch37] [--ersetzen] [--quelle <url|ordner>] [--log <prefix>]
-anno-wgs paket pruefen <ordner> [--rsid] [--grch37] [--schnell] [--json]
-anno-wgs paket liste [--json]
-anno-wgs paket clinvar <ordner> [--quelle <url|clinvar.vcf.gz>] [--log <prefix>]
+anno-wgs pack load <folder> [--rsid] [--grch37] [--replace] [--source <url|folder>] [--log <prefix>]
+anno-wgs pack check <folder> [--rsid] [--grch37] [--quick] [--json]
+anno-wgs pack list [--json]
+anno-wgs pack clinvar <folder> [--source <url|clinvar.vcf.gz>] [--log <prefix>]
 ```
 
-| Gruppe | Inhalt | Größe |
+The German names work too: `paket laden`, `pruefen`, `liste`, `--ersetzen`, `--quelle`, `--schnell`.
+
+| Group | Content | Size |
 |---|---|---|
-| Grundpaket | GENCODE 49, ClinVar, gnomAD joint 4.1 | 5,73 GB |
-| `--rsid` | rsIDs aus dbSNP 156 | 5,76 GB |
-| `--grch37` | GENCODE 19 und die Kette GRCh37→GRCh38 | 24 MB |
+| base pack | GENCODE 49, ClinVar, gnomAD joint 4.1 | 5.73 GB |
+| `--rsid` | rsIDs from dbSNP 156 | 5.76 GB |
+| `--grch37` | GENCODE 19 and the chain GRCh37→GRCh38 | 24 MB |
 
-## laden
+## load
 
-- Holt nur, was fehlt. Vorhandene Dateien werden mit SHA-256 geprüft und bleiben.
-- Große Dateien kommen in Stücken von 500 MB. Jedes Stück wird geprüft und angehängt; erst die ganze, geprüfte Datei bekommt ihren Namen. Bis dahin endet er auf `.laden`.
-- Nach einem Abbruch setzt derselbe Befehl am letzten Byte fort. Während eines Laufs gibt es bis zu fünf Versuche je Stück.
-- Eine Datei mit falschem Inhalt wird nicht ungefragt überschrieben (NW-E018), nur mit `--ersetzen`. Eine eigene ClinVar-Fassung bleibt.
-- `--quelle` nimmt eine andere Adresse oder einen Ordner mit denselben Dateien (auch `ANNO_PAKET_QUELLE`).
-- Das Laden übernimmt `curl` (auf macOS, Windows 10 und neuer und den meisten Linux-Systemen vorhanden), sonst `wget`. Übertragen wird nur die Anfrage nach den Paketdateien, nie Daten des Nutzers.
-- Fortschritt mit Bytes und Restzeit steht im [Protokoll](../formate/protokoll.md) (`<ordner>/paket.log.jsonl` oder `--log`), Schritt `pack_download`.
-- Rückgabe 0: vollständig und geprüft; 1: Fehler ([NW-E017, NW-E018](../fehler.md)).
+- Fetches only what is missing. Files that are present are checked with SHA-256 and stay.
+- Large files come in parts of 500 MB. Each part is checked and appended; only the whole, checked file gets its name. Until then the name ends in `.laden`.
+- After an interruption the same command resumes at the last byte. During a run there are up to five attempts per part.
+- A file with the wrong content is not overwritten unasked (NW-E018), only with `--replace`. Your own ClinVar version stays.
+- `--source` takes another address or a folder with the same files (also `ANNO_PAKET_QUELLE`).
+- The download is done by `curl` (present on macOS, Windows 10 and later and most Linux systems), otherwise by `wget`. Only the request for the pack files is sent, never data of the user.
+- Progress with bytes and time left is in the [run log](../formate/protokoll.md) (`<folder>/paket.log.jsonl` or `--log`), step `pack_download`.
+- Exit status 0: complete and checked; 1: error ([NW-E017, NW-E018](../fehler.md)).
 
-Die Kette GRCh37→GRCh38 stammt von UCSC, ist nur für nichtkommerzielle Nutzung frei und wird von uns nicht verteilt: `--grch37` lädt sie direkt von ihrer Quelle (Hail). Für kommerzielle Nutzung braucht es eine Lizenz von UCSC (https://genome.ucsc.edu/license/).
+The chain GRCh37→GRCh38 is by UCSC, is free only for non-commercial use and is not distributed by us: `--grch37` loads it straight from its source (Hail). Commercial use needs a license from UCSC (https://genome.ucsc.edu/license/).
 
-## pruefen
+## check
 
-Vergleicht den Ordner mit dem Manifest, mit `--schnell` nur die Größen. Rückgabe 0: vollständig. `--json` gibt `anno-wgs.pack_status.v1` aus: `complete`, `pack_version`, `bytes_needed`, `bytes_present`, `missing`, `mismatch` und je Datei `state` (`ok`, `missing`, `mismatch`, `own_version`), `release` und `license`.
+Compares the folder with the manifest, with `--quick` only the sizes. Exit status 0: complete. `--json` prints `anno-wgs.pack_status.v1`: `complete`, `pack_version`, `bytes_needed`, `bytes_present`, `missing`, `mismatch` and for each file `state` (`ok`, `missing`, `mismatch`, `own_version`), `release` and `license`.
 
 ## clinvar
 
-Lädt das aktuelle ClinVar (GRCh38) von NCBI, oder nimmt eine Datei, und baut daraus `clinvar.awt`; jeder Block wird zurückgelesen. Der Stand steht in `clinvar.awt.stand.json` und im [Bericht](../formate/bericht.md).
+Loads the current ClinVar (GRCh38) from NCBI, or takes a file, and builds `clinvar.awt` from it; every block is read back. The release is in `clinvar.awt.stand.json` and in the [report](../formate/bericht.md).

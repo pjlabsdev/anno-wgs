@@ -1,42 +1,42 @@
-# Fehlercodes
+# Error codes
 
-Endet ein Lauf mit Fehler, steht auf der Fehlerausgabe `anno-wgs: Fehler NW-E…: <Meldung>` und darunter, was zu tun ist; im [Protokoll](formate/protokoll.md) steht dasselbe als `error`-Zeile. Rückgabewert 1, bei falschem Aufruf 2. Ein Code ändert nie seine Bedeutung.
+When a run ends with an error, standard error shows `anno-wgs: error NW-E…: <message>` and below it what to do; the [run log](formate/protokoll.md) has the same as an `error` line. Exit status 1, or 2 for a wrong call. A code never changes its meaning.
 
 ## NW-E001
-Falscher Aufruf: Argument fehlt, unbekannte Option oder ungültiger Wert. `anno-wgs` ohne Argumente zeigt die Aufrufzeilen; [annotate](befehle/annotate.md) beschreibt jede Option.
+Wrong call: an argument is missing, an option is unknown or a value is invalid. `anno-wgs` without arguments shows the usage; [annotate](befehle/annotate.md) describes every option.
 
 ## NW-E010
-Eingabedatei fehlt: VCF, GTF, FASTA oder Paketdatei gibt es unter dem Pfad nicht. Pfad prüfen; Pfade mit Leerzeichen in Anführungszeichen setzen.
+Input file missing: there is no VCF, GTF, FASTA or pack file at the path. Check the path; put paths with spaces in quotes.
 
 ## NW-E011
-Eingabedatei leer (Größe 0), meist ein abgebrochener Download oder Kopiervorgang. Datei neu laden.
+Input file empty (size 0), mostly an interrupted download or copy. Load the file again.
 
 ## NW-E012
-Ordner statt Datei, oder bei `--paket` eine Datei statt des Ordners.
+Folder instead of a file, or with `--pack` a file instead of the folder.
 
 ## NW-E013
-Datenpaket unvollständig: im [Paketordner](formate/paketordner.md) fehlt die Transkriptdatei `*.gtf.gz`. Paket vollständig entpacken oder `--gtf` angeben.
+Data pack incomplete: the transcript file `*.gtf.gz` is missing in the [pack folder](formate/paketordner.md). Load the whole pack with `anno-wgs pack load FOLDER`, or give `--gtf`.
 
 ## NW-E014
-Eingabe oder Paket beschädigt: ungültiges VCF/BCF, falsches Paketformat oder abgeschnittene Datei. Datei neu laden; ein Paket mit `anno-wgs-paket pruefen` prüfen.
+Input or pack damaged: invalid VCF/BCF, wrong pack format or truncated file. Load the file again; `anno-wgs pack check FOLDER` checks a pack.
 
 ## NW-E015
-Lesen oder Schreiben fehlgeschlagen: Datenträger getrennt, Netzlaufwerk weg oder Platte voll. Auf eine lokale Platte mit freiem Platz kopieren und neu starten.
+Reading or writing failed: drive disconnected, network drive gone or disk full. Copy to a local disk with free space and start again.
 
 ## NW-E016
-Genome-Build nicht unterstützt: VCF oder FASTA liegen weder auf GRCh38 noch auf GRCh37 (erkannt an den Längen der Hauptchromosomen), mischen Contigs zweier Builds, oder VCF und Referenz gehören zu verschiedenen Builds. VCF und Referenz desselben Builds angeben; andere Builds zuerst umrechnen. `ANNO_BUILD_PRUEFEN=0` schaltet die Prüfung ab (dann gilt GRCh38).
+Genome build not supported: VCF or FASTA are on neither GRCh38 nor GRCh37 (recognised by the lengths of the main chromosomes), mix contigs of two builds, or VCF and reference are on different builds. Give VCF and reference of the same build; convert other builds first. `ANNO_BUILD_PRUEFEN=0` turns the check off (GRCh38 is then assumed).
 
 ## NW-E017
-Datenpaket lässt sich nicht laden: keine Verbindung, die Quelle hat die Datei nicht, oder weder curl noch wget ist vorhanden. Verbindung prüfen und denselben Befehl noch einmal starten, er setzt fort. Mit `--quelle` geht auch ein lokaler Ordner ([paket](befehle/paketladen.md)).
+Data pack cannot be loaded: no connection, the source does not have the file, or neither curl nor wget is present. Check the connection and run the same command again; it resumes. `--source` also takes a local folder ([pack](befehle/paketladen.md)).
 
 ## NW-E018
-Eine Paketdatei passt nicht zum Manifest: beschädigte Übertragung, veraltete oder veränderte Datei. `anno-wgs paket laden ORDNER --ersetzen` lädt sie neu.
+A pack file does not match the manifest: damaged transfer, outdated or changed file. `anno-wgs pack load FOLDER --replace` loads it again.
 
 ## NW-E020
-Ergebnis oder Protokoll lässt sich nicht schreiben: Ausgabeordner fehlt oder ist schreibgeschützt.
+Result or run log cannot be written: the output folder does not exist or is write protected.
 
 ## NW-E021
-`anno-wgs diag` findet `PREFIX.log.jsonl` oder `PREFIX.log.txt` nicht. Das Präfix der Ausgabe angeben (`aus.vcf.gz` → `aus`).
+`anno-wgs diag` does not find `PREFIX.log.jsonl` or `PREFIX.log.txt`. Give the prefix of the output (`out.vcf.gz` → `out`).
 
 ## NW-E099
-Interner Fehler (Programmfehler). Das Diagnosepaket (`anno-wgs diag PREFIX`) mit einer Beschreibung an den Issue-Tracker schicken.
+Internal error (a bug). Send the diagnosis file (`anno-wgs diag PREFIX`) with a description to the issue tracker.

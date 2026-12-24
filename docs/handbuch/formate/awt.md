@@ -1,5 +1,5 @@
-# Tabelle `.awt`
+# Table `.awt`
 
-Kennung `AWGTAB1` oder `AWGTAB2`. Zeilen mit Chromosom, Position, REF, ALT und freien Feldern (ClinVar: ID und INFO; dbSNP: rsID-Liste), Byte für Byte erhalten. Format 2: Teilströme wie im [gnomAD-Paket](agp.md), A/C/G/T-SNVs als ein Code-Byte, rsID-Listen mit Rückbezug auf die vorige Zeile.
+Magic `AWGTAB1` or `AWGTAB2`. Lines with chromosome, position, REF, ALT and free fields (ClinVar: ID and INFO; dbSNP: list of rsIDs), kept byte by byte. Format 2: streams as in the [gnomAD pack](agp.md), A/C/G/T SNVs as one code byte, rsID lists relative to the line before.
 
-Blöcke über mehr als 5 Mb (ClinVar) werden ganz entpackt und zwischen den Threads geteilt; jeden Block entpackt nur ein Thread.
+Blocks that span more than 5 Mb (ClinVar) are unpacked as a whole and shared between the threads; only one thread unpacks each block.

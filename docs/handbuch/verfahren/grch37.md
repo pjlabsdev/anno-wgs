@@ -1,27 +1,27 @@
 # GRCh37
 
-anno-wgs erkennt das Build an den Längen der Hauptchromosomen in der Referenz (`.fai`) und im VCF-Kopf (`##contig`). GRCh38 und GRCh37 (b37, hs37d5, hg19) werden angenommen; ein anderes Build, gemischte Contigs oder VCF und Referenz auf verschiedenen Builds brechen mit [NW-E016](../fehler.md) ab. Das erkannte Build steht als Entscheidung `build` im [Protokoll](../formate/protokoll.md).
+anno-wgs recognises the build by the lengths of the main chromosomes in the reference (`.fai`) and in the VCF header (`##contig`). GRCh38 and GRCh37 (b37, hs37d5, hg19) are accepted; another build, mixed contigs or VCF and reference on different builds end with [NW-E016](../fehler.md). The build found is the decision `build` in the [run log](../formate/protokoll.md).
 
-## Was auf GRCh37 anders läuft
+## What is different on GRCh37
 
-| Teil | GRCh37 |
+| Part | GRCh37 |
 |---|---|
-| Transkripte | GENCODE v19 (dieselben Transkripte wie VEP für GRCh37), im Paketordner neben der GRCh38-Datei |
-| CSQ, HGVSc, HGVSp | auf GRCh37 gerechnet, wie auf GRCh38 |
-| HGVSg | RefSeq-Kennungen von GRCh37 (`NC_000001.10` …, `NC_000023.10`, `NC_000024.9`), MT `NC_012920.1` |
-| gnomAD, ClinVar, rsIDs | dieselben GRCh38-Pakete; jedes Allel wird dafür mit der Kette `grch37_to_grch38.over.chain.gz` nach GRCh38 übertragen |
-| Ausgabe | Koordinaten, REF und ALT bleiben auf GRCh37; nur die nachgeschlagenen Werte kommen von GRCh38 |
+| Transcripts | GENCODE v19 (the same transcripts as VEP for GRCh37), in the pack folder next to the GRCh38 file |
+| CSQ, HGVSc, HGVSp | computed on GRCh37, as on GRCh38 |
+| HGVSg | RefSeq accessions of GRCh37 (`NC_000001.10` …, `NC_000023.10`, `NC_000024.9`), MT `NC_012920.1` |
+| gnomAD, ClinVar, rsIDs | the same GRCh38 packs; each allele is transferred to GRCh38 for this with the chain `grch37_to_grch38.over.chain.gz` |
+| Output | coordinates, REF and ALT stay on GRCh37; only the values looked up come from GRCh38 |
 
-Chromosomen heißen in b37 `1`…`22`, `X`, `Y`, `MT`, in GENCODE `chr1`…`chrM`; anno-wgs gleicht die Namen an. Die hg19-chrM (16.571 bp) ist nicht die rCRS: Varianten darauf bekommen keine Transkripte und kein HGVSg.
+Chromosomes are called `1`…`22`, `X`, `Y`, `MT` in b37 and `chr1`…`chrM` in GENCODE; anno-wgs matches the names. The hg19 chrM (16,571 bp) is not the rCRS: variants on it get no transcripts and no HGVSg.
 
-## Übertragung nach GRCh38
+## Transfer to GRCh38
 
-Ein Allel wird nur übertragen, wenn es ganz in einem lückenlosen Block der Kette auf einem Hauptchromosom liegt. Bei Indels muss der ganze Wiederholungsbereich, in dem die Lücke wandern kann, in diesem Block liegen; sonst kann GRCh38 dort eine andere Wiederholungszahl haben, und dieselbe Variante hieße dort anders. Auf dem Minusstrang wird das Indel nach rechts geschoben, umgedreht und auf GRCh38 wieder links ausgerichtet. Pseudoautosomale Bereiche von chrY werden wie in gnomAD und ClinVar auf chrX gesucht.
+An allele is transferred only if it lies fully in one block of the chain without gaps, on a main chromosome. For indels the whole repeat in which the gap can move must lie in this block; otherwise GRCh38 may have another number of repeats there, and the same variant would have another name. On the minus strand the indel is moved to the right, reversed and left-aligned again on GRCh38. Pseudoautosomal regions of chrY are looked up on chrX, as in gnomAD and ClinVar.
 
-Nicht übertragene Allele bekommen keine gnomAD-, ClinVar- und rsID-Werte; ihre Zahl steht im Protokoll (`lift_no_chain`, `lift_block_boundary`, `lift_alt_only`). `ANNO_LIFT_WIEDERHOLUNG=0` schaltet die Prüfung des Wiederholungsbereichs ab.
+Alleles that are not transferred get no gnomAD, ClinVar and rsID values; their number is in the run log (`lift_no_chain`, `lift_block_boundary`, `lift_alt_only`). `ANNO_LIFT_WIEDERHOLUNG=0` turns the check of the repeat off.
 
-## Prüfung
+## Check
 
-`anno-wgs-validate liftover` überträgt jede ClinVar-Variante von GRCh37 (ClinVar 2018-10-28) und vergleicht sie mit derselben VariationID in ClinVar GRCh38 (2025-05-04): 422.272 von 422.354 gleich, 53 anders, 29 nicht übertragen. Die 53 sind Fälle, in denen ClinVar die Allele seit 2018 neu geschrieben hat (Referenz an der Stelle in beiden Builds gleich) oder die Variante neu verortet hat. Die Wiederholungsprüfung verhindert einen falschen Fall (chr2:31805878, GRCh38 hat dort ein G mehr) und lässt 13 richtige unübertragen.
+`anno-wgs-validate liftover` transfers every ClinVar variant from GRCh37 (ClinVar 2018-10-28) and compares it with the same VariationID in ClinVar GRCh38 (2025-05-04): 422,272 of 422,354 equal, 53 different, 29 not transferred. The 53 are cases in which ClinVar has rewritten the alleles since 2018 (reference at the site equal in both builds) or placed the variant elsewhere. The repeat check prevents one wrong case (chr2:31805878, GRCh38 has one more G there) and leaves 13 correct ones without a transfer.
 
-HGVSg gegen ClinVar 2018 GRCh37 (`anno-wgs-validate clinvar`, alle Chromosomen): 385.254 gleich geschrieben, 43.686 anders geschrieben, davon 43.680 nach Einsetzen in die Referenz dieselbe Sequenz. CSQ gegen gnomAD v2.1.1 (VEP 85, `anno-wgs-validate vcf … 85`): Folgen und HGVSp auf chr21 und chr22 je 99,99 % gleich. Dieselbe Probe auf beiden Builds (`anno-wgs-validate builds`, HG002 GIAB v4.2.1): 4.038.374 Allele mit gleichen gnomAD-, ClinVar- und rsID-Werten, keines verschieden.
+HGVSg against ClinVar 2018 GRCh37 (`anno-wgs-validate clinvar`, all chromosomes): 385,254 written the same, 43,686 written differently, of which 43,680 give the same sequence when put into the reference. CSQ against gnomAD v2.1.1 (VEP 85, `anno-wgs-validate vcf … 85`): consequences and HGVSp equal in 99.99 % each on chr21 and chr22. The same sample on both builds (`anno-wgs-validate builds`, HG002 GIAB v4.2.1): 4,038,374 alleles with equal gnomAD, ClinVar and rsID values, none different.

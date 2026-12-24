@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Handbuch und README auf Englisch (`*.md`), Deutsch als zweite Fassung (`*.de.md`). Ein Test
+  hält Aufbau, Zahlen und Links beider Sprachen gleich. Der MCP-Server liefert beide.
+- Der Bericht nennt unter „Geprüft“ auch die Messung der HCSQ mit Indels und MNVs.
 - Meldungen des Programms auf Englisch, mit Deutsch als zweiter Sprache: Aufrufzeilen,
   Fehler mit "what to do", Fortschritt und Abschlusszeile. `ANNO_LANG=de` (oder `LANG`
   auf Deutsch) zeigt sie auf Deutsch. Protokoll und Entscheidungen sind immer englisch.

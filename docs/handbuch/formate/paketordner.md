@@ -1,14 +1,14 @@
-# Datenpaket-Ordner
+# Data pack folder
 
-`anno-wgs annotate --paket <ordner>` nimmt aus dem Ordner:
+`anno-wgs annotate --pack <folder>` takes from the folder:
 
-| Datei | Inhalt |
+| File | Content |
 |---|---|
-| `*.gtf.gz` | GENCODE-Transkripte (die letzte nach Name, wenn mehrere) |
-| `gnomad.agp` (+ `gnomad.agp.selten`) | [gnomAD-Paket](agp.md) |
-| `clinvar.awt` | ClinVar-[Tabelle](awt.md) |
-| `rsid.awt` (+ `rsid.awt.selten`) | rsIDs aus dbSNP 156 (getrennt geliefert, liegt nicht im Grundpaket) |
-| `gencode.v19.*.gtf.gz` | GENCODE-v19-Transkripte für [GRCh37](../verfahren/grch37.md) |
-| `grch37_to_grch38.over.chain.gz` | Kette GRCh37→GRCh38 für gnomAD, ClinVar und rsIDs bei GRCh37 |
+| `*.gtf.gz` | GENCODE transcripts (the last by name if there are several) |
+| `gnomad.agp` (+ `gnomad.agp.selten`) | [gnomAD pack](agp.md) |
+| `clinvar.awt` | ClinVar [table](awt.md) |
+| `rsid.awt` (+ `rsid.awt.selten`) | rsIDs from dbSNP 156 (delivered separately, not in the base pack) |
+| `gencode.v19.*.gtf.gz` | GENCODE v19 transcripts for [GRCh37](../verfahren/grch37.md) |
+| `grch37_to_grch38.over.chain.gz` | chain GRCh37→GRCh38 for gnomAD, ClinVar and rsIDs on GRCh37 |
 
-Die Transkriptdatei richtet sich nach dem Build der Referenz: Dateien mit `gencode.v19.` oder `grch37` im Namen gelten für GRCh37, alle anderen für GRCh38. Einzeln angegebene Dateien (`--gtf`, `--gnomad`, ..., `--kette`) gehen vor. Grundpaket (GENCODE 49, gnomAD 4.1, ClinVar) Stand 8.12.2026: 5,73 GB.
+The transcript file follows the build of the reference: files with `gencode.v19.` or `grch37` in the name are for GRCh37, all others for GRCh38. Files given on their own (`--gtf`, `--gnomad`, ..., `--chain`) come first. Base pack (GENCODE 49, gnomAD 4.1, ClinVar) as of 8 December 2026: 5.73 GB.
