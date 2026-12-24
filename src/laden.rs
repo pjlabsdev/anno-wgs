@@ -9,6 +9,7 @@
 //! Programm keinen eigenen TLS-Stapel. Übertragen werden nur öffentliche Paketdateien,
 //! nie Daten des Nutzers.
 
+use crate::txt;
 use crate::protokoll::{self as pr, J};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -71,29 +72,29 @@ impl Manifest {
     pub fn lesen(text: &str) -> Result<Manifest, Fehler> {
         let v: Value = serde_json::from_str(text).map_err(|e| ungueltig(&e.to_string()))?;
         if v["schema"] != SCHEMA {
-            return Err(ungueltig(&format!("schema ist nicht {SCHEMA}")));
+            return Err(ungueltig(&txt!("schema is not {SCHEMA}", "schema ist nicht {SCHEMA}")));
         }
-        let s = |v: &Value, k: &str| v[k].as_str().map(String::from).ok_or_else(|| ungueltig(&format!("{k} fehlt")));
+        let s = |v: &Value, k: &str| v[k].as_str().map(String::from).ok_or_else(|| ungueltig(&txt!("{k} is missing", "{k} fehlt")));
         // Namen kommen in Pfade: nur einfache Dateinamen
         let name = |v: &Value| {
             let n = s(v, "name")?;
             let gut = !n.is_empty() && !n.starts_with('.') && n.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
-            if gut { Ok(n) } else { Err(ungueltig(&format!("ungültiger Dateiname {n:?}"))) }
+            if gut { Ok(n) } else { Err(ungueltig(&txt!("invalid file name {n:?}", "ungültiger Dateiname {n:?}"))) }
         };
         let summe = |v: &Value| {
             let h = s(v, "sha256")?;
-            if h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { Ok(h) } else { Err(ungueltig("sha256 ungültig")) }
+            if h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { Ok(h) } else { Err(ungueltig(&txt!("invalid sha256", "sha256 ungültig"))) }
         };
-        let groesse = |v: &Value| v["bytes"].as_u64().filter(|&n| n > 0).ok_or_else(|| ungueltig("bytes fehlt"));
+        let groesse = |v: &Value| v["bytes"].as_u64().filter(|&n| n > 0).ok_or_else(|| ungueltig(&txt!("bytes is missing", "bytes fehlt")));
         let mut dateien = vec![];
-        for d in v["files"].as_array().ok_or_else(|| ungueltig("files fehlt"))? {
+        for d in v["files"].as_array().ok_or_else(|| ungueltig(&txt!("files is missing", "files fehlt")))? {
             let mut teile = vec![];
             for t in d["parts"].as_array().unwrap_or(&vec![]) {
                 teile.push(Teil { name: name(t)?, bytes: groesse(t)?, sha256: summe(t)? });
             }
             let bytes = groesse(d)?;
             if !teile.is_empty() && teile.iter().map(|t| t.bytes).sum::<u64>() != bytes {
-                return Err(ungueltig("Stücke ergeben nicht die Dateigröße"));
+                return Err(ungueltig(&txt!("parts do not add up to the file size", "Stücke ergeben nicht die Dateigröße")));
             }
             dateien.push(Datei { name: name(d)?, gruppe: s(d, "group")?, bytes, sha256: summe(d)?, stand: s(d, "release")?, lizenz: s(d, "license")?, url: d["url"].as_str().map(String::from), teile });
         }
@@ -135,7 +136,8 @@ fn laenge(p: &Path) -> u64 {
 }
 
 fn gb(n: u64) -> String {
-    if n >= 100_000_000 { format!("{:.2} GB", n as f64 / 1e9).replace('.', ",") } else { format!("{:.1} MB", n as f64 / 1e6).replace('.', ",") }
+    let s = if n >= 100_000_000 { format!("{:.2} GB", n as f64 / 1e9) } else { format!("{:.1} MB", n as f64 / 1e6) };
+    if crate::sprache::deutsch() { s.replace('.', ",") } else { s }
 }
 
 /// Fortschritt über alle Dateien: Zeile auf stderr und Ereignis im Protokoll.
@@ -156,7 +158,7 @@ impl Anzeige {
         let s = self.t.elapsed().as_secs_f64();
         let rate = neu as f64 / s.max(0.001);
         let rest = (neu > 0).then(|| (self.gesamt - n) as f64 / rate);
-        let zeile = format!("{:5.1} %  {} von {}  {:.0} MB/s{}  {name}", 100.0 * n as f64 / self.gesamt.max(1) as f64, gb(n), gb(self.gesamt), rate / 1e6, rest.map(|r| format!("  noch {}:{:02} min", r as u64 / 60, r as u64 % 60)).unwrap_or_default());
+        let zeile = txt!("{:5.1} %  {} of {}  {:.0} MB/s{}  {name}", "{:5.1} %  {} von {}  {:.0} MB/s{}  {name}", 100.0 * n as f64 / self.gesamt.max(1) as f64, gb(n), gb(self.gesamt), rate / 1e6, rest.map(|r| txt!("  {}:{:02} min left", "  noch {}:{:02} min", r as u64 / 60, r as u64 % 60)).unwrap_or_default());
         if io::stderr().is_terminal() {
             eprint!("\r\x1b[K{zeile}");
         } else if n * 10 / self.gesamt.max(1) > self.zehntel {
@@ -186,7 +188,7 @@ fn ist_url(q: &str) -> bool {
 /// Ein Versuch, `adresse` nach `ziel` zu laden; vorhandene Bytes werden fortgesetzt.
 /// `Err` nennt den Grund als Text.
 fn holen(adresse: &str, ziel: &Path, mut takt: impl FnMut(u64)) -> Result<(), Fehler> {
-    let schreibfehler = || Fehler("NW-E015", format!("{} lässt sich nicht schreiben (Platte voll?)", ziel.display()));
+    let schreibfehler = || Fehler("NW-E015", txt!("{} cannot be written (disk full?)", "{} lässt sich nicht schreiben (Platte voll?)", ziel.display()));
     if !ist_url(adresse) {
         // lokaler Ordner als Quelle: kopieren
         let p = Path::new(adresse.strip_prefix("file://").unwrap_or(adresse));
@@ -216,7 +218,7 @@ fn holen(adresse: &str, ziel: &Path, mut takt: impl FnMut(u64)) -> Result<(), Fe
             programm = "wget";
             let mut w = Command::new("wget");
             w.args(["-q", "-c", "--timeout=60", "--tries=1", "-O"]).arg(ziel).arg("--").arg(adresse);
-            start(&mut w).map_err(|_| Fehler("NW-E017", "weder curl noch wget gefunden".into()))?
+            start(&mut w).map_err(|_| Fehler("NW-E017", txt!("neither curl nor wget found", "weder curl noch wget gefunden")))?
         }
         Err(e) => return Err(Fehler("NW-E017", format!("curl: {e}"))),
     };
@@ -240,7 +242,7 @@ fn holen(adresse: &str, ziel: &Path, mut takt: impl FnMut(u64)) -> Result<(), Fe
     match (programm, status.code()) {
         (_, Some(0)) => Ok(()),
         ("curl", Some(23)) | ("wget", Some(3)) => Err(schreibfehler()),
-        (p, c) => Err(Fehler("NW-E017", format!("{adresse}: {}", if text.is_empty() { format!("{p} endete mit {c:?}") } else { text }))),
+        (p, c) => Err(Fehler("NW-E017", format!("{adresse}: {}", if text.is_empty() { txt!("{p} ended with {c:?}", "{p} endete mit {c:?}") } else { text }))),
     }
 }
 
@@ -250,7 +252,7 @@ fn stueck(adresse: &str, ziel: &Path, bytes: u64, summe: &str, an: &mut Anzeige,
     let mut verworfen = 0;
     for v in 0..VERSUCHE {
         if v > 0 {
-            pr::warnung("pack_download", &format!("{name}: {}; Versuch {} von {VERSUCHE}", letzter.1, v + 1));
+            pr::warnung("pack_download", &format!("{name}: {}; attempt {} of {VERSUCHE}", letzter.1, v + 1));
             std::thread::sleep(Duration::from_millis(wartezeit(v)));
         }
         if laenge(ziel) > bytes {
@@ -268,14 +270,14 @@ fn stueck(adresse: &str, ziel: &Path, bytes: u64, summe: &str, an: &mut Anzeige,
             }
         }
         if laenge(ziel) < bytes {
-            letzter = Fehler("NW-E017", format!("{name}: nur {} von {bytes} Bytes angekommen", laenge(ziel)));
+            letzter = Fehler("NW-E017", txt!("{name}: only {} of {bytes} bytes arrived", "{name}: nur {} von {bytes} Bytes angekommen", laenge(ziel)));
             continue;
         }
         if laenge(ziel) == bytes && sha256(ziel, None)? == summe {
             return Ok(());
         }
         std::fs::remove_file(ziel)?;
-        letzter = Fehler("NW-E018", format!("{name}: SHA-256 oder Größe passt nicht zum Manifest"));
+        letzter = Fehler("NW-E018", txt!("{name}: SHA-256 or size does not match the manifest", "{name}: SHA-256 oder Größe passt nicht zum Manifest"));
         verworfen += 1;
         if verworfen == 2 {
             break;
@@ -368,7 +370,7 @@ fn datei(quelle: &str, ordner: &Path, d: &Datei, an: &mut Anzeige) -> Result<(),
         drop(f);
         if laenge(&vorl) != d.bytes || sha256(&vorl, None)? != d.sha256 {
             std::fs::remove_file(&vorl)?;
-            return Err(Fehler("NW-E018", format!("{}: zusammengesetzte Datei passt nicht zum Manifest", d.name)));
+            return Err(Fehler("NW-E018", txt!("{}: the joined file does not match the manifest", "{}: zusammengesetzte Datei passt nicht zum Manifest", d.name)));
         }
     }
     std::fs::OpenOptions::new().write(true).open(&vorl)?.sync_all()?;
@@ -414,12 +416,12 @@ pub fn laden(m: &Manifest, quelle: &str, ordner: &Path, rsid: bool, grch37: bool
         let laden = z == Zustand::Fehlt || (ersetzen && z != Zustand::Gut);
         pr::entscheidung("pack_download", &d.name, if laden { "download" } else { "keep" }, z.text(), J::o(vec![("bytes", J::U(d.bytes)), ("release", J::s(&*d.stand))]));
         if z == Zustand::Anders && !ersetzen {
-            return Err(Fehler("NW-E018", format!("{} liegt schon da, passt aber nicht zum Paket {}", ordner.join(&d.name).display(), m.version)));
+            return Err(Fehler("NW-E018", txt!("{} is already there but does not match pack {}", "{} liegt schon da, passt aber nicht zum Paket {}", ordner.join(&d.name).display(), m.version)));
         }
         if laden {
             offen.push(d);
         } else {
-            eprintln!("vorhanden  {:<34} {:>10}{}", d.name, gb(laenge(&ordner.join(&d.name))), if z == Zustand::Eigen { "  eigene Fassung, bleibt" } else { "" });
+            eprintln!("{}", txt!("present    {:<34} {:>10}{}", "vorhanden  {:<34} {:>10}{}", d.name, gb(laenge(&ordner.join(&d.name))), if z == Zustand::Eigen { txt!("  own version, kept", "  eigene Fassung, bleibt") } else { String::new() }));
         }
         aus.push((d.name.clone(), z));
     }
@@ -428,14 +430,14 @@ pub fn laden(m: &Manifest, quelle: &str, ordner: &Path, rsid: bool, grch37: bool
     let mut an = Anzeige { gesamt, fertig: 0, vorher, t: Instant::now(), protokoll: None, zehntel: 0 };
     for d in offen {
         if d.url.is_some() {
-            eprintln!("Hinweis    {}: {}", d.name, d.lizenz);
+            eprintln!("{}", txt!("note       {}: {}", "Hinweis    {}: {}", d.name, d.lizenz));
         }
         let s = pr::beginn(&format!("pack_download {}", d.name));
         let r = datei(quelle, ordner, d, &mut an);
         an.ende();
         r?;
         s.ende(J::o(vec![("bytes", J::U(d.bytes))]));
-        eprintln!("geladen    {:<34} {:>10}  geprüft", d.name, gb(d.bytes));
+        eprintln!("{}", txt!("loaded     {:<34} {:>10}  checked", "geladen    {:<34} {:>10}  geprüft", d.name, gb(d.bytes)));
     }
     Ok(aus)
 }
@@ -473,7 +475,7 @@ pub fn clinvar(quelle: &str, ordner: &Path) -> Result<(u64, String), Fehler> {
     let kaputt = |e: io::Error| Fehler(crate::fehler::code_fuer(&e), format!("{name}: {e}"));
     let (stand, build) = clinvar_kopf(&name).map_err(kaputt)?;
     if build != "GRCh38" {
-        return Err(Fehler("NW-E016", format!("{name}: ClinVar für {build:?}, gebraucht wird GRCh38")));
+        return Err(Fehler("NW-E016", txt!("{name}: ClinVar for {build:?}, GRCh38 is needed", "{name}: ClinVar für {build:?}, gebraucht wird GRCh38")));
     }
     let ziel = ordner.join("clinvar.awt");
     // packen und in Format 2 bringen (dort wird jeder Block zurückgelesen und verglichen)
@@ -483,7 +485,7 @@ pub fn clinvar(quelle: &str, ordner: &Path) -> Result<(u64, String), Fehler> {
         let n = crate::tabelle::clinvar_packen(&name, &v1)?;
         // eine abgeschnittene oder fremde Datei ergibt keine brauchbare Tabelle
         if n == 0 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "keine ClinVar-Zeilen"));
+            return Err(io::Error::new(io::ErrorKind::InvalidData, txt!("no ClinVar lines", "keine ClinVar-Zeilen")));
         }
         crate::tabelle::umpacken(&v1, &v2, std::thread::available_parallelism().map_or(1, |n| n.get()))?;
         Ok(n)
@@ -538,7 +540,7 @@ pub fn beschreiben(p: &Path, name: &str, grenze: u64) -> io::Result<(u64, String
 }
 
 fn aufruf() -> ! {
-    crate::fehler::abbruch("NW-E001", "anno-wgs paket laden <ordner> [--rsid] [--grch37] [--ersetzen] [--quelle <url|ordner>] [--log <prefix>] | paket pruefen <ordner> [--rsid] [--grch37] [--schnell] [--json] | paket liste [--json] | paket clinvar <ordner> [--quelle <url|clinvar.vcf.gz>]")
+    crate::fehler::abbruch("NW-E001", "anno-wgs pack load <folder> [--rsid] [--grch37] [--replace] [--source <url|folder>] [--log <prefix>] | pack check <folder> [--rsid] [--grch37] [--quick] [--json] | pack list [--json] | pack clinvar <folder> [--source <url|clinvar.vcf.gz>]")
 }
 
 /// `anno-wgs paket …` (`a` ohne Programmname und "paket").
@@ -578,16 +580,16 @@ pub fn befehl(a: &[String]) {
         }
     };
     match (a.first().map(String::as_str), ordner) {
-        (Some("laden" | "download"), Some(d)) => {
+        (Some("laden" | "load" | "download"), Some(d)) => {
             start("pack_download", &d);
             let q = quelle.or_else(|| std::env::var("ANNO_PAKET_QUELLE").ok()).unwrap_or_else(|| m.quelle.clone());
             let v = laden(&m, &q, &d, rsid, grch37, ersetzen).unwrap_or_else(|e| abbruch(e));
             pr::schluss(true, v.into_iter().map(|x| x.0).collect());
-            eprintln!("anno-wgs: Datenpaket {} vollständig in {}", m.version, d.display());
+            eprintln!("{}", txt!("anno-wgs: data pack {} complete in {}", "anno-wgs: Datenpaket {} vollständig in {}", m.version, d.display()));
         }
-        (Some("pruefen" | "verify"), Some(d)) => {
+        (Some("pruefen" | "check" | "verify"), Some(d)) => {
             if !d.is_dir() && !json {
-                crate::fehler::abbruch("NW-E010", &format!("Paketordner nicht gefunden: {}", d.display()));
+                crate::fehler::abbruch("NW-E010", &txt!("pack folder not found: {}", "Paketordner nicht gefunden: {}", d.display()));
             }
             let (mut fehlt, mut anders, mut zeilen) = (vec![], vec![], vec![]);
             let (mut noetig, mut da) = (0u64, 0u64);
@@ -620,17 +622,17 @@ pub fn befehl(a: &[String]) {
                 );
             }
             if !anders.is_empty() {
-                crate::fehler::abbruch("NW-E018", &format!("passt nicht zum Paket {}: {}", m.version, anders.join(", ")));
+                crate::fehler::abbruch("NW-E018", &txt!("does not match pack {}: {}", "passt nicht zum Paket {}: {}", m.version, anders.join(", ")));
             }
             if !fehlt.is_empty() {
-                crate::fehler::abbruch("NW-E013", &format!("fehlt in {}: {}", d.display(), fehlt.join(", ")));
+                crate::fehler::abbruch("NW-E013", &txt!("missing in {}: {}", "fehlt in {}: {}", d.display(), fehlt.join(", ")));
             }
         }
         (Some("liste" | "list"), None) => {
             if json {
                 print!("{MANIFEST}");
             } else {
-                println!("Datenpaket {} von {}", m.version, m.quelle);
+                println!("{}", txt!("data pack {} from {}", "Datenpaket {} von {}", m.version, m.quelle));
                 for d in &m.dateien {
                     println!("{:<8} {:<34} {:>10}  {}  [{}]", d.gruppe, d.name, gb(d.bytes), d.stand, d.lizenz);
                 }
@@ -640,9 +642,9 @@ pub fn befehl(a: &[String]) {
             start("pack_clinvar", &d);
             let q = quelle.unwrap_or_else(|| CLINVAR_URL.into());
             let (n, stand) = clinvar(&q, &d).unwrap_or_else(|e| abbruch(e));
-            pr::notiz("pack_clinvar", &format!("{n} Zeilen, Stand {stand}"));
+            pr::notiz("pack_clinvar", &format!("{n} lines, release {stand}"));
             pr::schluss(true, vec!["clinvar.awt".into()]);
-            eprintln!("anno-wgs: ClinVar {stand}, {n} Zeilen in {}", d.join("clinvar.awt").display());
+            eprintln!("{}", txt!("anno-wgs: ClinVar {stand}, {n} lines in {}", "anno-wgs: ClinVar {stand}, {n} Zeilen in {}", d.join("clinvar.awt").display()));
         }
         _ => aufruf(),
     }

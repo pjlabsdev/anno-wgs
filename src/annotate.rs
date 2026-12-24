@@ -1017,7 +1017,7 @@ fn lauf_bauen(o: &Optionen, b_vcf: Option<crate::build::Build>, b_fa: Option<cra
         let Some(k) = &o.kette else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
-                "GRCh37: gnomAD, ClinVar und rsIDs liegen auf GRCh38 und brauchen die Kette grch37_to_grch38.over.chain.gz (im Paketordner oder mit --kette)",
+                crate::txt!("GRCh37: gnomAD, ClinVar and rsIDs are on GRCh38 and need the chain grch37_to_grch38.over.chain.gz (in the pack folder or with --chain)", "GRCh37: gnomAD, ClinVar und rsIDs liegen auf GRCh38 und brauchen die Kette grch37_to_grch38.over.chain.gz (im Paketordner oder mit --kette)"),
             ));
         };
         let k = crate::liftover::Kette::lesen(k)?;
@@ -1046,7 +1046,7 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
     }
     schritt.ende(J::o(vec![("transcripts", J::U(n_tx)), ("chromosomes", J::U(raw.len() as u64))]));
     if std::env::var("ANNO_ZEIT").is_ok_and(|v| v == "1") {
-        eprintln!("anno-wgs: GTF gelesen in {:.1} s", t.elapsed().as_secs_f64());
+        eprintln!("anno-wgs: GTF read in {:.1} s", t.elapsed().as_secs_f64());
     }
     // VCF, VCF.gz und BCF; Datensätze kommen als VCF-Textzeilen.
     let mut rdr = gc_io::vcf::Reader::open(&o.input, o.threads.clamp(1, 4))?;
@@ -1125,7 +1125,7 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
     };
     let schritt = pr::beginn("annotate");
     if lauf.kette.is_some() && !schalter_pipeline() {
-        return Err(std::io::Error::other("GRCh37 mit gnomAD, ClinVar oder rsIDs läuft nur über die Pipeline (ANNO_PIPELINE=0 weglassen)"));
+        return Err(std::io::Error::other(crate::txt!("GRCh37 with gnomAD, ClinVar or rsIDs runs only through the pipeline (leave out ANNO_PIPELINE=0)", "GRCh37 mit gnomAD, ClinVar oder rsIDs läuft nur über die Pipeline (ANNO_PIPELINE=0 weglassen)")));
     }
     if schalter_pipeline() {
         let z = pipeline(o, &lauf, rdr, w, fa, raw, haplo, pk.as_ref(), tb.as_ref(), rs.as_ref())?;
@@ -1486,12 +1486,12 @@ fn pipeline(
         drop(tx_in);
         let zz = schreiber.join().unwrap()?;
         if !gesendet {
-            return Err(std::io::Error::other("Pipeline abgebrochen"));
+            return Err(std::io::Error::other("pipeline stopped"));
         }
         z.dazu(&zz);
         if std::env::var("ANNO_ZEIT").is_ok_and(|v| v == "1") {
-            let s: Vec<String> = ["CSQ", "HCSQ", "gnomAD", "ClinVar", "rsID", "Anhängen"].iter().zip(&ZEIT).map(|(n, x)| format!("{n} {:.1} s", x.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e9)).collect();
-            eprintln!("anno-wgs: Zeit je Schritt (alle Threads): {}", s.join(", "));
+            let s: Vec<String> = ["CSQ", "HCSQ", "gnomAD", "ClinVar", "rsID", "append"].iter().zip(&ZEIT).map(|(n, x)| format!("{n} {:.1} s", x.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e9)).collect();
+            eprintln!("anno-wgs: time per step (all threads): {}", s.join(", "));
         }
         Ok(z)
     })
@@ -1499,7 +1499,7 @@ fn pipeline(
 
 fn run_text(o: &Optionen) -> std::io::Result<Zaehler> {
     if o.gnomad.is_some() || o.clinvar.is_some() || o.rsid.is_some() {
-        return Err(std::io::Error::other("--gnomad, --clinvar und --rsid brauchen die Ein- und Ausgabe über gc-io (ANNO_GCIO=0 ist gesetzt)"));
+        return Err(std::io::Error::other(crate::txt!("--gnomad, --clinvar and --rsid need input and output with gc-io (ANNO_GCIO=0 is set)", "--gnomad, --clinvar und --rsid brauchen die Ein- und Ausgabe über gc-io (ANNO_GCIO=0 ist gesetzt)")));
     }
     let mut fa = Fasta::open(Path::new(&o.fasta))?;
     let b_fa = crate::build::pruefe(&o.fasta, fa.contigs())?;

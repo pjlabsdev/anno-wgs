@@ -256,7 +256,7 @@ pub fn vget(b: &[u8], i: &mut usize) -> io::Result<u64> {
     let mut x = 0u64;
     let mut s = 0;
     loop {
-        let c = *b.get(*i).ok_or_else(|| fehler("Paket: varint abgeschnitten"))?;
+        let c = *b.get(*i).ok_or_else(|| fehler("pack: varint truncated"))?;
         *i += 1;
         x |= ((c & 0x7f) as u64) << s;
         if c < 0x80 {
@@ -264,7 +264,7 @@ pub fn vget(b: &[u8], i: &mut usize) -> io::Result<u64> {
         }
         s += 7;
         if s > 63 {
-            return Err(fehler("Paket: varint zu lang"));
+            return Err(fehler("pack: varint too long"));
         }
     }
 }
@@ -312,7 +312,7 @@ pub(crate) fn entpacken(b: &[u8], roh: usize) -> io::Result<Vec<u8>> {
     let mut o = Vec::with_capacity(roh);
     r.read_to_end(&mut o)?;
     if o.len() != roh {
-        return Err(fehler("Paket: Spalte hat falsche Länge"));
+        return Err(fehler("pack: column has the wrong length"));
     }
     Ok(o)
 }
@@ -392,7 +392,7 @@ fn stroeme2(b: &[u8]) -> io::Result<Stroeme> {
         g.push(Strom::flach(crate::spalte::lesen(b, &mut i)?));
     }
     if i != b.len() {
-        return Err(fehler("Paket: Block zu lang"));
+        return Err(fehler("pack: block too long"));
     }
     Ok((n, sp, g))
 }
@@ -404,7 +404,7 @@ fn stroeme1(b: &[u8]) -> io::Result<Stroeme> {
     for _ in 0..NSP {
         let roh = vget(b, &mut i)? as usize;
         let l = vget(b, &mut i)? as usize;
-        let d = b.get(i..i + l).ok_or_else(|| fehler("Paket: Block abgeschnitten"))?;
+        let d = b.get(i..i + l).ok_or_else(|| fehler("pack: block truncated"))?;
         sp.push(entpacken(d, roh)?);
         i += l;
     }
@@ -458,7 +458,7 @@ fn spalten(es: &[Eintrag]) -> io::Result<Vec<Vec<u8>>> {
                     ratio[g] = e.gan[g] as f64 / e.an as f64;
                 }
             } else if e.gan[g] != 0 {
-                return Err(fehler("Paket: Gruppen-AN ohne Gruppen-AC"));
+                return Err(fehler("pack: group AN without group AC"));
             }
         }
         if e.faf == 0 {
@@ -546,7 +546,7 @@ fn aus_spalten_springen(n: usize, sp: &mut [Strom], gr: &mut [Strom], f: &[u32])
             for z in [&mut r, &mut a] {
                 let s = &mut sp[2];
                 let l = vget(&s.p[0], &mut s.k[0])? as usize;
-                let x = s.p[0].get(s.k[0]..s.k[0] + l).ok_or_else(|| fehler("Paket: Allel abgeschnitten"))?;
+                let x = s.p[0].get(s.k[0]..s.k[0] + l).ok_or_else(|| fehler("pack: allele truncated"))?;
                 if will {
                     z.extend(x);
                 }
@@ -560,7 +560,7 @@ fn aus_spalten_springen(n: usize, sp: &mut [Strom], gr: &mut [Strom], f: &[u32])
         let an = lan as u64;
         let m = if maske {
             let s = &mut gr[16];
-            let m = *s.p[0].get(s.k[0]).ok_or_else(|| fehler("Paket: Bitfeld abgeschnitten"))?;
+            let m = *s.p[0].get(s.k[0]).ok_or_else(|| fehler("pack: bit field truncated"))?;
             s.k[0] += 1;
             m
         } else {
@@ -607,7 +607,7 @@ fn aus_spalten_springen(n: usize, sp: &mut [Strom], gr: &mut [Strom], f: &[u32])
         let fv = sp[10].v()?;
         let gv = sp[11].v()? as u8;
         let mut e = Eintrag { pos, r#ref: r, alt: a, gac, gan, ..Default::default() };
-        e.filter = dict.get(id).cloned().ok_or_else(|| fehler("Paket: Filter fehlt"))?;
+        e.filter = dict.get(id).cloned().ok_or_else(|| fehler("pack: filter missing"))?;
         e.ac = ac;
         e.an = an;
         e.nhomalt = nh;
@@ -645,7 +645,7 @@ fn aus_spalten_alt(n: usize, sp: &mut [Strom], gr: &mut [Strom], nur: Option<&[u
             for z in [&mut e.r#ref, &mut e.alt] {
                 let a = &mut sp[2];
                 let l = vget(&a.p[0], &mut a.k[0])? as usize;
-                let x = a.p[0].get(a.k[0]..a.k[0] + l).ok_or_else(|| fehler("Paket: Allel abgeschnitten"))?;
+                let x = a.p[0].get(a.k[0]..a.k[0] + l).ok_or_else(|| fehler("pack: allele truncated"))?;
                 if will {
                     z.extend(x);
                 }
@@ -662,7 +662,7 @@ fn aus_spalten_alt(n: usize, sp: &mut [Strom], gr: &mut [Strom], nur: Option<&[u
         let an = lan as u64;
         let m = if maske {
             let s = &mut gr[16];
-            let m = *s.p[0].get(s.k[0]).ok_or_else(|| fehler("Paket: Bitfeld abgeschnitten"))?;
+            let m = *s.p[0].get(s.k[0]).ok_or_else(|| fehler("pack: bit field truncated"))?;
             s.k[0] += 1;
             m
         } else {
@@ -683,7 +683,7 @@ fn aus_spalten_alt(n: usize, sp: &mut [Strom], gr: &mut [Strom], nur: Option<&[u
         if !will {
             continue;
         }
-        e.filter = dict.get(id).cloned().ok_or_else(|| fehler("Paket: Filter fehlt"))?;
+        e.filter = dict.get(id).cloned().ok_or_else(|| fehler("pack: filter missing"))?;
         e.ac = ac;
         e.an = an;
         e.nhomalt = nh;
@@ -735,12 +735,12 @@ impl<W: Write> Schreiber<W> {
         if chrom != self.chrom {
             self.leeren()?;
             if self.bloecke.iter().any(|b| b.chrom == chrom) {
-                return Err(fehler("Paket: Chromosom kommt zweimal vor"));
+                return Err(fehler("pack: chromosome occurs twice"));
             }
             self.chrom = chrom.to_string();
         } else if let Some(l) = self.puffer.last() {
             if e.pos < l.pos {
-                return Err(fehler("Paket: Eingabe nicht nach Position sortiert"));
+                return Err(fehler("pack: input not sorted by position"));
             }
         }
         self.puffer.push(e);
@@ -847,7 +847,7 @@ impl Ausgabe {
                                 let r = (|| {
                                     let d = block_kodieren2(&bl[q].1)?;
                                     if block_dekodieren2(&d)? != bl[q].1 {
-                                        return Err(fehler("Paket: geteilter Block weicht ab"));
+                                        return Err(fehler("pack: split block differs"));
                                     }
                                     Ok(d)
                                 })();
@@ -919,7 +919,7 @@ pub(crate) fn schluessel_menge(p: &Paket, chrom: &str, threads: usize) -> io::Re
 pub fn zweiteilen(ein: &str, aus: &str, schwelle: f64, klein: usize, threads: usize) -> io::Result<(u64, u64)> {
     let p = Paket::open(ein)?;
     if p.selten.is_some() {
-        return Err(fehler("Paket: Eingabe ist schon zweigeteilt"));
+        return Err(fehler("pack: input is already split"));
     }
     let mut f = File::open(ein)?;
     let sp = selten_pfad(aus);
@@ -950,7 +950,7 @@ pub fn zweiteilen(ein: &str, aus: &str, schwelle: f64, klein: usize, threads: us
         for (q, r) in es {
             let r = r?;
             if r.len() != teil[q].n as usize {
-                return Err(fehler("Paket: Block hat falsche Anzahl"));
+                return Err(fehler("pack: block has the wrong count"));
             }
             for e in r {
                 if haeufig(&e) {
@@ -1003,11 +1003,11 @@ pub fn umpacken(ein: &str, aus: &str, threads: usize) -> io::Result<u64> {
                                 let r = (|| {
                                     let es = dekodieren(&roh[q], v2)?;
                                     if es.len() != teil[q].n as usize {
-                                        return Err(fehler("Paket: Block hat falsche Anzahl"));
+                                        return Err(fehler("pack: block has the wrong count"));
                                     }
                                     let d2 = block_kodieren2(&es)?;
                                     if block_dekodieren2(&d2)? != es {
-                                        return Err(fehler("Paket: umgepackter Block weicht ab"));
+                                        return Err(fehler("pack: repacked block differs"));
                                     }
                                     Ok(d2)
                                 })();
@@ -1169,22 +1169,22 @@ impl Paket {
         let mut m = [0u8; 8];
         f.read_exact(&mut m)?;
         if &m != MAGIC && &m != MAGIC2 {
-            return Err(fehler("Paket: kein AWGPAK1/AWGPAK2"));
+            return Err(fehler("pack: not AWGPAK1/AWGPAK2"));
         }
         let v2 = &m == MAGIC2;
         let len = f.seek(SeekFrom::End(0))?;
         if len < 32 {
-            return Err(fehler("Paket: zu kurz"));
+            return Err(fehler("pack: too short"));
         }
         f.seek(SeekFrom::End(-16))?;
         let mut t = [0u8; 16];
         f.read_exact(&mut t)?;
         if &t[8..] != ENDE {
-            return Err(fehler("Paket: Ende fehlt (unvollständige Datei?)"));
+            return Err(fehler("pack: end missing (incomplete file?)"));
         }
         let vbeg = u64::from_le_bytes(t[..8].try_into().unwrap());
         if vbeg < 8 || vbeg > len - 16 {
-            return Err(fehler("Paket: Verzeichnis außerhalb"));
+            return Err(fehler("pack: directory out of range"));
         }
         f.seek(SeekFrom::Start(vbeg))?;
         let mut v = vec![0u8; (len - 16 - vbeg) as usize];
@@ -1194,7 +1194,7 @@ impl Paket {
         let mut bloecke = Vec::with_capacity(n);
         for _ in 0..n {
             let l = vget(&v, &mut i)? as usize;
-            let chrom = String::from_utf8_lossy(v.get(i..i + l).ok_or_else(|| fehler("Paket: Verzeichnis abgeschnitten"))?).into_owned();
+            let chrom = String::from_utf8_lossy(v.get(i..i + l).ok_or_else(|| fehler("pack: directory truncated"))?).into_owned();
             i += l;
             let mut x = [0u64; 5];
             for y in x.iter_mut() {
@@ -1206,11 +1206,11 @@ impl Paket {
         for (i, b) in bloecke.iter().enumerate() {
             let e = bereiche.entry(b.chrom.clone()).or_insert((i, i));
             if e.1 + 1 != i && e.0 != i {
-                return Err(fehler("Paket: Blöcke eines Chromosoms nicht zusammenhängend"));
+                return Err(fehler("pack: blocks of a chromosome not contiguous"));
             }
             e.1 = i;
             if i > e.0 && bloecke[i - 1].letzte > b.erste {
-                return Err(fehler("Paket: Blöcke nicht nach Position sortiert"));
+                return Err(fehler("pack: blocks not sorted by position"));
             }
         }
         let sp = selten_pfad(pfad);
@@ -1274,7 +1274,7 @@ impl Paket {
             self.f.read_exact(&mut d)?;
             let es = dekodieren(&d, self.v2)?;
             if es.len() != b.n as usize {
-                return Err(fehler("Paket: Block hat falsche Anzahl"));
+                return Err(fehler("pack: block has the wrong count"));
             }
             self.cache = Some((i, es));
         }
@@ -1346,10 +1346,10 @@ pub fn minimal(pos: u32, r: &[u8], a: &[u8]) -> (u32, Vec<u8>, Vec<u8>) {
 pub fn tsv_eintrag(l: &str) -> io::Result<Option<(String, Eintrag)>> {
     let c: Vec<&str> = l.split('\t').collect();
     if c.len() != 28 {
-        return Err(fehler("TSV: erwartet 28 Spalten"));
+        return Err(fehler("TSV: 28 columns expected"));
     }
     let zahl = |s: &str| -> io::Result<u64> {
-        if s == "." { Ok(0) } else { s.parse().map_err(|_| fehler("TSV: keine Zahl")) }
+        if s == "." { Ok(0) } else { s.parse().map_err(|_| fehler("TSV: not a number")) }
     };
     let ac = zahl(c[5])?;
     if ac == 0 {
@@ -1369,7 +1369,7 @@ pub fn tsv_eintrag(l: &str) -> io::Result<Option<(String, Eintrag)>> {
         let v: f64 = c[8].parse().map_err(|_| fehler("TSV: FAF"))?;
         e.faf = (v * 1e8).round() as u64;
         if e.faf == 0 || fmt6(e.faf as f64 / 1e8) != c[8] {
-            return Err(fehler(&format!("TSV: FAF {} nicht im 1e-8-Raster darstellbar", c[8])));
+            return Err(fehler(&format!("TSV: FAF {} cannot be written in steps of 1e-8", c[8])));
         }
     }
     e.grpmax = if c[9] == "." {

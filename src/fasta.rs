@@ -62,7 +62,7 @@ impl Fasta {
                 .fai
                 .get(chrom)
                 .cloned()
-                .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, format!("Chromosom {chrom} fehlt in der Referenz")))?;
+                .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, crate::txt!("chromosome {chrom} is missing in the reference", "Chromosom {chrom} fehlt in der Referenz")))?;
             let mut f = File::open(&self.path)?;
             f.seek(SeekFrom::Start(e.offset))?;
             let lines = e.len.div_ceil(e.line_bases.max(1));

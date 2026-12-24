@@ -89,11 +89,11 @@ fn tabelle_schreiben(o: &mut Vec<u8>, ks: &[(u8, [u32; 256])]) {
 fn tabelle_lesen(b: &[u8], i: &mut usize) -> io::Result<Vec<(u8, [u32; 256])>> {
     let n = vget(b, i)? as usize;
     if n > 256 {
-        return Err(fehler("rANS: zu viele Kontexte"));
+        return Err(fehler("rANS: too many contexts"));
     }
     let mut ks = Vec::with_capacity(n);
     for _ in 0..n {
-        let k = *b.get(*i).ok_or_else(|| fehler("rANS: Tabelle abgeschnitten"))?;
+        let k = *b.get(*i).ok_or_else(|| fehler("rANS: table truncated"))?;
         *i += 1;
         let m = vget(b, i)? as usize;
         let mut f = [0u32; 256];
@@ -104,13 +104,13 @@ fn tabelle_lesen(b: &[u8], i: &mut usize) -> io::Result<Vec<(u8, [u32; 256])>> {
             s = if j == 0 { d } else { s + d };
             let x = vget(b, i)? as u32 + 1;
             if s > 255 || x > M {
-                return Err(fehler("rANS: Tabelle ungültig"));
+                return Err(fehler("rANS: invalid table"));
             }
             f[s] = x;
             sum += x;
         }
         if sum != M {
-            return Err(fehler("rANS: Tabelle summiert nicht auf 4096"));
+            return Err(fehler("rANS: table does not sum to 4096"));
         }
         ks.push((k, f));
     }
@@ -178,9 +178,9 @@ pub fn packen(d: &[u8], ordnung: u8) -> Vec<u8> {
 
 /// Entpackt; Länge und Inhalt werden streng geprüft.
 pub fn entpacken(b: &[u8]) -> io::Result<Vec<u8>> {
-    let ordnung = *b.first().ok_or_else(|| fehler("rANS: leer"))?;
+    let ordnung = *b.first().ok_or_else(|| fehler("rANS: empty"))?;
     if ordnung > 1 {
-        return Err(fehler("rANS: unbekannte Ordnung"));
+        return Err(fehler("rANS: unknown order"));
     }
     let mut i = 1;
     let n = vget(b, &mut i)? as usize;
@@ -188,17 +188,17 @@ pub fn entpacken(b: &[u8]) -> io::Result<Vec<u8>> {
         tabelle_lesen(b, &mut i)?
     } else {
         let tl = vget(b, &mut i)? as usize;
-        let t = entpacken(b.get(i..i + tl).ok_or_else(|| fehler("rANS: Tabelle abgeschnitten"))?)?;
+        let t = entpacken(b.get(i..i + tl).ok_or_else(|| fehler("rANS: table truncated"))?)?;
         i += tl;
         let mut j = 0;
         let ks = tabelle_lesen(&t, &mut j)?;
         if j != t.len() {
-            return Err(fehler("rANS: Tabelle zu lang"));
+            return Err(fehler("rANS: table too long"));
         }
         ks
     };
     let l = vget(b, &mut i)? as usize;
-    let d = b.get(i..i + l).ok_or_else(|| fehler("rANS: Daten abgeschnitten"))?;
+    let d = b.get(i..i + l).ok_or_else(|| fehler("rANS: data truncated"))?;
     // Je Kontext und Schlitz ein Eintrag: Symbol (8 Bit), Häufigkeit-1 (12 Bit), Beginn (12 Bit).
     let mut idx = [u16::MAX; 256];
     let mut slot: Vec<u32> = vec![0; ks.len() * M as usize];
@@ -215,7 +215,7 @@ pub fn entpacken(b: &[u8]) -> io::Result<Vec<u8>> {
         }
     }
     if d.len() < 4 * N || d.len() % 2 != 0 {
-        return if n == 0 && d.is_empty() { Ok(Vec::new()) } else { Err(fehler("rANS: Zustand fehlt")) };
+        return if n == 0 && d.is_empty() { Ok(Vec::new()) } else { Err(fehler("rANS: state missing")) };
     }
     let mut x = [0u32; N];
     for (k, xi) in x.iter_mut().enumerate() {
@@ -232,7 +232,7 @@ pub fn entpacken(b: &[u8]) -> io::Result<Vec<u8>> {
     let mut fehlt = n > 0 && tab.is_empty();
     let schnell = ordnung == 0 && !tab.is_empty();
     if schnell {
-        o0(d, tab.try_into().map_err(|_| fehler("rANS: Tabelle"))?, &mut x, &mut out, &mut p)?;
+        o0(d, tab.try_into().map_err(|_| fehler("rANS: table"))?, &mut x, &mut out, &mut p)?;
     }
     for (k, o) in out.iter_mut().enumerate() {
         if fehlt || schnell {
@@ -254,7 +254,7 @@ pub fn entpacken(b: &[u8]) -> io::Result<Vec<u8>> {
         if *xs < L {
             let w = match d.get(p..p + 2) {
                 Some(w) => u16::from_le_bytes([w[0], w[1]]),
-                None => return Err(fehler("rANS: Daten zu kurz")),
+                None => return Err(fehler("rANS: data too short")),
             };
             *xs = (*xs << 16) | w as u32;
             p += 2;
@@ -266,10 +266,10 @@ pub fn entpacken(b: &[u8]) -> io::Result<Vec<u8>> {
         }
     }
     if fehlt {
-        return Err(fehler("rANS: Kontext fehlt in der Tabelle"));
+        return Err(fehler("rANS: context missing in the table"));
     }
     if p != d.len() || x != [L; N] {
-        return Err(fehler("rANS: Daten passen nicht"));
+        return Err(fehler("rANS: data do not match"));
     }
     Ok(out)
 }
@@ -324,7 +324,7 @@ fn o0_alt(d: &[u8], tab: &[u32; M as usize], x: &mut [u32; N], out: &mut [u8], p
             let e = tab[r as usize];
             let mut xn = (((e >> 8) & 0xfff) + 1) * (xs >> BITS) + r - (e >> 20);
             if xn < L {
-                let w = d.get(*p..*p + 2).ok_or_else(|| fehler("rANS: Daten zu kurz"))?;
+                let w = d.get(*p..*p + 2).ok_or_else(|| fehler("rANS: data too short"))?;
                 xn = (xn << 16) | u16::from_le_bytes([w[0], w[1]]) as u32;
                 *p += 2;
             }

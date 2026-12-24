@@ -399,7 +399,7 @@ pub fn schreiben(vcf: &str, praefix: &str, probe: Option<&str>, threads: usize, 
 
 /// `anno-wgs report <aus.vcf.gz> [--sample NAME] [--prefix P] [--threads N]`
 pub fn befehl(a: &[String]) {
-    let falsch = || -> ! { crate::fehler::abbruch("NW-E001", "anno-wgs report <annotiert.vcf[.gz]|.bcf> [--sample NAME] [--prefix PREFIX] [--threads N]") };
+    let falsch = || -> ! { crate::fehler::abbruch("NW-E001", "anno-wgs report <annotated.vcf[.gz]|.bcf> [--sample NAME] [--prefix PREFIX] [--threads N]") };
     let (mut vcf, mut probe, mut praefix) = (None, None, None);
     let mut threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let mut i = 0;

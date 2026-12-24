@@ -181,11 +181,11 @@ pub fn fehler(code: &str, msg: &str) {
         vec![
             ("code", J::s(code)),
             ("message", J::s(msg)),
-            ("what", J::opt(c.map(|c| c.was))),
-            ("cause", J::opt(c.map(|c| c.ursache))),
-            ("fix", J::opt(c.map(|c| c.tun))),
+            ("what", J::opt(c.map(|c| c.en[0]))),
+            ("cause", J::opt(c.map(|c| c.en[1]))),
+            ("fix", J::opt(c.map(|c| c.en[2]))),
         ],
-        &format!("{code} {msg}{}", c.map(|c| format!(" | zu tun: {}", c.tun)).unwrap_or_default()),
+        &format!("{code} {msg}{}", c.map(|c| format!(" | what to do: {}", c.en[2])).unwrap_or_default()),
     );
 }
 
@@ -211,7 +211,7 @@ pub fn fortschritt(schritt: &str, erledigt: u64, gesamt: u64, seit: f64, werte: 
     let text = format!(
         "{schritt} {:.1} %{} {}",
         100.0 * erledigt as f64 / gesamt.max(1) as f64,
-        rest.map(|r| format!(", noch etwa {r:.0} s")).unwrap_or_default(),
+        rest.map(|r| format!(", about {r:.0} s left")).unwrap_or_default(),
         werte.kurz()
     );
     ereignis(
@@ -305,13 +305,13 @@ pub fn kopf(modus: &str, args: &[String], parameter: J, eingaben: &[(&str, &str)
     let mut gesetzt: Vec<(String, J)> = std::env::vars().filter(|(k, _)| k.starts_with("ANNO_")).map(|(k, v)| (k, J::S(v))).collect();
     gesetzt.sort_by(|a, b| a.0.cmp(&b.0));
     let text = format!(
-        "anno-wgs {} ({}) {modus} {}/{}, {} Threads verfügbar, gesetzt: {}, Eingaben: {}",
+        "anno-wgs {} ({}) {modus} {}/{}, {} threads available, set: {}, inputs: {}",
         env!("CARGO_PKG_VERSION"),
         commit(),
         std::env::consts::OS,
         std::env::consts::ARCH,
         std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0),
-        if gesetzt.is_empty() { "keine Schalter".into() } else { gesetzt.iter().map(|(k, v)| format!("{k}={}", v.kurz())).collect::<Vec<_>>().join(" ") },
+        if gesetzt.is_empty() { "no switches".into() } else { gesetzt.iter().map(|(k, v)| format!("{k}={}", v.kurz())).collect::<Vec<_>>().join(" ") },
         infos.iter().map(|x| x.kurz()).collect::<Vec<_>>().join("; ")
     );
     let befehl: Vec<J> = args.iter().enumerate().map(|(i, a)| J::s(if i == 0 { "anno-wgs" } else { a.rsplit(['/', '\\']).next().unwrap_or(a) })).collect();
@@ -345,56 +345,56 @@ pub fn schluss(ok: bool, ausgaben: Vec<String>) {
     ereignis(
         "end_run",
         vec![("ok", J::B(ok)), ("seconds", J::F(sek())), ("peak_mb", spitze_mb()), ("outputs", J::A(ausgaben.into_iter().map(J::S).collect()))],
-        &format!("Lauf {} nach {:.1} s", if ok { "fertig" } else { "abgebrochen" }, sek()),
+        &format!("run {} after {:.1} s", if ok { "finished" } else { "stopped" }, sek()),
     );
 }
 
 /// Jeder Schalter, den das Programm liest, mit seiner Vorgabe. Ein Test prüft,
 /// dass jede Umgebungsvariable aus dem Quelltext hier steht.
 pub const SCHALTER: &[(&str, &str)] = &[
-    ("ANNO_LANG", "leer (erste Sprache der Ergebnisseite: de oder en, sonst nach LANG)"),
-    ("ANNO_PAKET_QUELLE", "leer (Quelle des Datenpakets aus dem Manifest)"),
-    ("ANNO_LADEN_PAUSE_MS", "1000 (Pause vor dem zweiten Ladeversuch, danach je doppelt)"),
-    ("ANNO_BUILD_PRUEFEN", "1 (Build der VCF und FASTA an den Contig-Längen erkennen und prüfen)"),
-    ("ANNO_LIFT_WIEDERHOLUNG", "1 (GRCh37: Wiederholungsbereich von Indels muss in einem Kettenblock liegen)"),
-    ("ANNO_BREIT_EINMAL", "1 (ClinVar-Block einmal entpacken)"),
-    ("ANNO_CDNA_ZAHL", "1 (cDNA-Position als Zahl)"),
-    ("ANNO_CSQ_DIREKT", "1 (CSQ direkt in einen String)"),
-    ("ANNO_CSQ_ERSETZEN", "1 (vorhandenes INFO/CSQ ersetzen)"),
-    ("ANNO_FMT6", "1 (Zahlen wie %g ohne format!)"),
-    ("ANNO_FMT6_GANZ", "1 (Zahlen exakt ganzzahlig gerundet)"),
-    ("ANNO_FORMAT2", "1 (Pakete Format 2 lesen)"),
-    ("ANNO_GCIO", "1 (Ein- und Ausgabe über gc-io)"),
-    ("ANNO_GTF_BGZF", "1 (anno-wgs-paket transkripte schreibt BGZF)"),
-    ("ANNO_GTF_KURZ", "1 (anno-wgs-paket transkripte kürzt die Attribute)"),
-    ("ANNO_GTF_PARALLEL", "1 (GTF auf mehreren Threads lesen)"),
-    ("ANNO_GZ_STUFE", "6 (Stufe der BGZF-Ausgabe)"),
-    ("ANNO_HAPLOTYP", "1 (HCSQ für Varianten im selben Codon)"),
-    ("ANNO_HCSQ_INDEL", "1 (HCSQ auch mit Indels und MNVs)"),
-    ("ANNO_HGVSC_DIREKT", "1 (HGVSc ohne format!)"),
-    ("ANNO_HGVSG_REPEAT", "1 (HGVSg mit Wiederholungsschreibweise)"),
-    ("ANNO_NUM_DIREKT", "1 (Zahlen ohne format!)"),
-    ("ANNO_ORD_MERKEN", "1 (Transkript-Ordnung merken)"),
-    ("ANNO_PIPELINE", "1 (Blöcke parallel, geordnet geschrieben)"),
-    ("ANNO_PROTOKOLL", "1 (Protokoll PREFIX.log.jsonl/.log.txt schreiben)"),
-    ("ANNO_RANS_SCHNELL", "1 (rANS mit Tabellen)"),
-    ("ANNO_SELTEN", "1 (seltene Blöcke lesen; 0 nur zum Messen)"),
-    ("ANNO_SEQEDITS", "1 (Referenzpeptid mit SeqEdits)"),
-    ("ANNO_SPIELRAUM", "1.6 (Spielraum der Blockgröße beim Packen)"),
-    ("ANNO_SPRINGEN", "1 (Teilströme überspringen)"),
-    ("ANNO_TAB_SNV", "1 (SNV-Byte in Tabellen)"),
-    ("ANNO_TRACE", "leer (verfolgte Stellen: chr:pos oder rsID, durch Komma getrennt)"),
-    ("ANNO_VORLADEN", "1 (Paketblöcke je Stück vorab entpacken)"),
-    ("ANNO_WB_KLEIN", "1 (LZMA-Wörterbuch nach Stromgröße)"),
-    ("ANNO_ZEILE_DIREKT", "1 (Ausgabezeile in einem Zug)"),
-    ("ANNO_ZEIT", "0 (1: Zeiten je Schritt auf stderr)"),
-    ("ANNO_ZUTEILER", "1 (eigener Speicherzuteiler)"),
+    ("ANNO_LANG", "from LANG (language of the messages and first language of the result page: de or en)"),
+    ("ANNO_PAKET_QUELLE", "none (source of the data pack from the manifest)"),
+    ("ANNO_LADEN_PAUSE_MS", "1000 (pause before the second download attempt, doubled after that)"),
+    ("ANNO_BUILD_PRUEFEN", "1 (recognise and check the build of VCF and FASTA by the contig lengths)"),
+    ("ANNO_LIFT_WIEDERHOLUNG", "1 (GRCh37: the repeat around an indel must lie in one chain block)"),
+    ("ANNO_BREIT_EINMAL", "1 (unpack a ClinVar block once)"),
+    ("ANNO_CDNA_ZAHL", "1 (cDNA position as a number)"),
+    ("ANNO_CSQ_DIREKT", "1 (CSQ straight into one string)"),
+    ("ANNO_CSQ_ERSETZEN", "1 (replace an existing INFO/CSQ)"),
+    ("ANNO_FMT6", "1 (numbers as %g without format!)"),
+    ("ANNO_FMT6_GANZ", "1 (numbers rounded exactly with integers)"),
+    ("ANNO_FORMAT2", "1 (read packs of format 2)"),
+    ("ANNO_GCIO", "1 (input and output with gc-io)"),
+    ("ANNO_GTF_BGZF", "1 (anno-wgs-paket transkripte writes BGZF)"),
+    ("ANNO_GTF_KURZ", "1 (anno-wgs-paket transkripte shortens the attributes)"),
+    ("ANNO_GTF_PARALLEL", "1 (read the GTF on several threads)"),
+    ("ANNO_GZ_STUFE", "6 (level of the BGZF output)"),
+    ("ANNO_HAPLOTYP", "1 (HCSQ for variants in the same codon)"),
+    ("ANNO_HCSQ_INDEL", "1 (HCSQ with indels and MNVs too)"),
+    ("ANNO_HGVSC_DIREKT", "1 (HGVSc without format!)"),
+    ("ANNO_HGVSG_REPEAT", "1 (HGVSg with repeat notation)"),
+    ("ANNO_NUM_DIREKT", "1 (numbers without format!)"),
+    ("ANNO_ORD_MERKEN", "1 (remember the transcript order)"),
+    ("ANNO_PIPELINE", "1 (blocks in parallel, written in order)"),
+    ("ANNO_PROTOKOLL", "1 (write the run log PREFIX.log.jsonl/.log.txt)"),
+    ("ANNO_RANS_SCHNELL", "1 (rANS with tables)"),
+    ("ANNO_SELTEN", "1 (read the rare blocks; 0 only for measuring)"),
+    ("ANNO_SEQEDITS", "1 (reference peptide with SeqEdits)"),
+    ("ANNO_SPIELRAUM", "1.6 (slack of the block size when packing)"),
+    ("ANNO_SPRINGEN", "1 (skip partial streams)"),
+    ("ANNO_TAB_SNV", "1 (SNV byte in tables)"),
+    ("ANNO_TRACE", "none (sites to follow: chr:pos or rsID, separated by commas)"),
+    ("ANNO_VORLADEN", "1 (unpack pack blocks ahead)"),
+    ("ANNO_WB_KLEIN", "1 (LZMA dictionary by stream size)"),
+    ("ANNO_ZEILE_DIREKT", "1 (output line in one go)"),
+    ("ANNO_ZEIT", "0 (1: times per step on stderr)"),
+    ("ANNO_ZUTEILER", "1 (own memory allocator)"),
 ];
 
 /// `anno-wgs diag PREFIX`: PREFIX.diag.tar mit Protokoll und Programmversion,
 /// ohne Ergebnisse und ohne Genotypen, für eine Fehlermeldung.
 pub fn diag(args: &[String]) {
-    let Some(p) = args.first() else { crate::fehler::abbruch("NW-E001", "Aufruf: anno-wgs diag PREFIX") };
+    let Some(p) = args.first() else { crate::fehler::abbruch("NW-E001", &crate::txt!("usage: anno-wgs diag PREFIX", "Aufruf: anno-wgs diag PREFIX")) };
     let p = p.trim_end_matches(".log.jsonl").trim_end_matches(".log.txt");
     let mut dateien: Vec<(String, Vec<u8>)> = vec![];
     for e in ["log.jsonl", "log.txt"] {

@@ -94,7 +94,7 @@ impl Kette {
     }
 
     pub fn aus(r: impl BufRead) -> io::Result<Kette> {
-        let fehler = |m: &str| io::Error::new(io::ErrorKind::InvalidData, format!("Kettendatei: {m}"));
+        let fehler = |m: &str| io::Error::new(io::ErrorKind::InvalidData, format!("chain file: {m}"));
         let mut bloecke: HashMap<String, Vec<Block>> = HashMap::new();
         let mut ziele: Vec<String> = Vec::new();
         let mut zi: HashMap<String, u32> = HashMap::new();
@@ -109,11 +109,11 @@ impl Kette {
             }
             if t[0] == "chain" {
                 if t.len() < 12 {
-                    return Err(fehler("Kopfzeile zu kurz"));
+                    return Err(fehler("header line too short"));
                 }
-                let zahl = |s: &str| s.parse::<u64>().map_err(|_| fehler("keine Zahl"));
+                let zahl = |s: &str| s.parse::<u64>().map_err(|_| fehler("not a number"));
                 if t[4] != "+" {
-                    return Err(fehler("Quellstrang muss + sein"));
+                    return Err(fehler("source strand must be +"));
                 }
                 let ziel = t[7].to_string();
                 let n = ziele.len() as u32;
@@ -124,12 +124,12 @@ impl Kette {
                 cur = Some((kurz(t[2]).to_string(), i, zahl(t[8])?, t[9] == "-", zahl(t[5])?, zahl(t[10])?));
                 continue;
             }
-            let Some((q, ziel, tg, minus, qp, tp)) = cur.as_mut() else { return Err(fehler("Block ohne Kopf")) };
-            let groesse: u64 = t[0].parse().map_err(|_| fehler("Blockgröße"))?;
+            let Some((q, ziel, tg, minus, qp, tp)) = cur.as_mut() else { return Err(fehler("block without header")) };
+            let groesse: u64 = t[0].parse().map_err(|_| fehler("block size"))?;
             bloecke.entry(q.clone()).or_default().push(Block { q0: *qp, laenge: groesse, ziel: *ziel, t0: *tp, minus: *minus, t_groesse: *tg });
             if t.len() >= 3 {
-                let dq: u64 = t[1].parse().map_err(|_| fehler("Lücke"))?;
-                let dt: u64 = t[2].parse().map_err(|_| fehler("Lücke"))?;
+                let dq: u64 = t[1].parse().map_err(|_| fehler("gap"))?;
+                let dt: u64 = t[2].parse().map_err(|_| fehler("gap"))?;
                 *qp += groesse + dq;
                 *tp += groesse + dt;
             } else {

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Meldungen des Programms auf Englisch, mit Deutsch als zweiter Sprache: Aufrufzeilen,
+  Fehler mit "what to do", Fortschritt und Abschlusszeile. `ANNO_LANG=de` (oder `LANG`
+  auf Deutsch) zeigt sie auf Deutsch. Protokoll und Entscheidungen sind immer englisch.
+  Ergebnis-VCF, JSON-Schlüssel und Fehlercodes bleiben gleich (HG002 ganz byte-gleich, md5 996c274b).
 - Funktionsgrafik `docs/ablauf.html` (Englisch) und `docs/ablauf.de.html` (Deutsch).
   `tests/ablauf.rs` prüft Pfeile, Boxen, Zahlen und beide Sprachen gegeneinander.
 - HCSQ auch mit Indels und MNVs: Varianten im selben Codon auf demselben Haplotyp werden
