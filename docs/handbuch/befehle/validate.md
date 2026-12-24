@@ -10,6 +10,7 @@ Messprogramm gegen unabhängige Wahrheiten und gegen VEP. Die Zahlen in PRs und 
 | `hgvsg-vep ...` | HGVSg von VEP gegen ClinVar |
 | `namen ...` | HGVSc/HGVSp gegen ClinVar-Namen auf dem MANE-Transkript |
 | `haplotyp <proben.vcf.gz> <gtf> <fasta> <anno-wgs.vcf.gz> [vep.vcf] [faelle.tsv]` | [HCSQ](../verfahren/hcsq.md) gegen phasierte Haplotypen |
+| `bericht <PREFIX.variants.tsv> <probe.vcf.gz> <clinvar.vcf.gz> [abw.tsv]` | ClinVar-Funde des [Berichts](../formate/bericht.md) gegen die direkte Verknüpfung der Eingabe mit der ClinVar-VCF |
 | `cds-filtern <ein.vcf.gz\|ein.bcf> <gtf> <aus.vcf>` | Mehrproben-Datei auf MANE-CDS-Positionen kürzen |
 | `vergleich ...` | zwei annotierte Dateien vergleichen |
 | `builds <kette> <grch37.fasta> <anno37.vcf.gz> <anno38.vcf.gz> [abw.tsv]` | dieselbe Probe auf GRCh37 und GRCh38 annotiert: gnomAD-, ClinVar- und rsID-Werte je übertragenem Allel vergleichen |

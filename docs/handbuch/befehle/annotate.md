@@ -4,7 +4,8 @@
 anno-wgs annotate --fasta <ref.fa> -i <ein.vcf[.gz]|ein.bcf> -o <aus.vcf[.gz]|aus.bcf|-> \
   [--paket <ordner>] [--gtf <gencode.gtf.gz>] [--gnomad <gnomad.agp>] \
   [--clinvar <clinvar.awt>] [--rsid <rsid.awt>] [--kette <chain.gz>] [--regeln 116|105] [--threads N] \
-  [--log <prefix>] [--trace <chr:pos|rsID,...>]
+  [--log <prefix>] [--trace <chr:pos|rsID,...>] [--report] [--sample <name>]
+anno-wgs report <aus.vcf.gz> [--sample <name>] [--prefix <prefix>] [--threads N]
 anno-wgs diag <prefix>
 anno-wgs --version
 ```
@@ -23,6 +24,8 @@ anno-wgs --version
 | `--threads` | Arbeits-Threads (Vorgabe: alle Kerne) |
 | `--log` | Präfix des [Protokolls](../formate/protokoll.md); Vorgabe: Ausgabe ohne `.vcf.gz`/`.bcf` (`aus.vcf.gz` → `aus.log.jsonl`, `aus.log.txt`); bei `-o -` nur mit `--log` |
 | `--trace` | Stellen verfolgen (`chr17:43045712`, `rs80357906`, durch Komma getrennt; auch `ANNO_TRACE`): ihre fertigen Spalten 1 bis 8 kommen ins Protokoll |
+| `--report` | nach dem Lauf [Berichtsteil, Ergebnisseite und Fundliste](../formate/bericht.md) schreiben |
+| `--sample` | Probe für den Bericht (Vorgabe: die erste) |
 
 Am Ende steht auf der Fehlerausgabe eine Zählung: Zeilen, annotierte und übersprungene Allele, CSQ-Einträge, Treffer in gnomAD, ClinVar und dbSNP, Laufzeit. Mit `ANNO_ZEIT=1` kommt die Rechenzeit je Schritt dazu.
 

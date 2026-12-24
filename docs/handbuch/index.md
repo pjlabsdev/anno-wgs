@@ -5,6 +5,7 @@ anno-wgs annotiert Varianten aus VCF/BCF lokal, ohne Netz: Folgen auf Transkript
 ## Befehle
 
 - [annotate](befehle/annotate.md): VCF annotieren
+- [paket](befehle/paketladen.md): Datenpaket laden, prüfen, ClinVar erneuern
 - [mcp](befehle/mcp.md): MCP-Server für Claude und andere Agenten
 - [anno-wgs-paket](befehle/paket.md): Datenpakete bauen, prüfen, umpacken, zweiteilen
 - [anno-wgs-validate](befehle/validate.md): gegen VEP, ClinVar und Haplotyp-Wahrheit messen
@@ -15,6 +16,7 @@ anno-wgs annotiert Varianten aus VCF/BCF lokal, ohne Netz: Folgen auf Transkript
 - [gnomAD-Paket `.agp`](formate/agp.md)
 - [Tabelle `.awt` (ClinVar, rsIDs)](formate/awt.md)
 - [Ausgabe-VCF](formate/ausgabe.md)
+- [Berichtsteil und Ergebnisseite](formate/bericht.md)
 - [Protokoll `genome.log.v1`](formate/protokoll.md)
 
 ## Verfahren
@@ -27,7 +29,7 @@ anno-wgs annotiert Varianten aus VCF/BCF lokal, ohne Netz: Folgen auf Transkript
 
 ## Fehler
 
-- [Fehlercodes `AW-E…`](fehler.md)
+- [Fehlercodes `NW-E…`](fehler.md)
 
 ## Schalter
 

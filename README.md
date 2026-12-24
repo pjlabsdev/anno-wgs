@@ -13,13 +13,15 @@ In Entwicklung. Die Verfahren entstehen zuerst in Genome 4 und werden hierher au
 ## Benutzung
 
 ```sh
-anno-wgs annotate --gtf gencode.v39.annotation.gtf.gz --fasta GRCh38.fa \
-  -i ein.vcf.gz -o aus.vcf.gz [--gnomad gnomad.agp] [--regeln 116|105] [--threads N]
+anno-wgs paket laden annodaten            # einmalig, 5,7 GB; rsIDs mit --rsid, GRCh37 mit --grch37
+anno-wgs annotate --paket annodaten --fasta GRCh38.fa -i ein.vcf.gz -o aus.vcf.gz --report
 ```
+
+`--report` schreibt dazu [Berichtsteil, Ergebnisseite und Fundliste](docs/handbuch/formate/bericht.md): pathogene Varianten aus ClinVar, Gene der Liste ACMG SF v3.3 und seltene Varianten mit hoher Wirkung. Das [Datenpaket](docs/handbuch/befehle/paketladen.md) wird mit Prüfsummen geladen, ein abgebrochener Download setzt fort.
 
 GRCh38 und GRCh37 (b37, hs37d5, hg19) werden an den Chromosomenlängen erkannt. Auf GRCh37 laufen Folgen und HGVS mit GENCODE v19; gnomAD, ClinVar und rsIDs kommen aus denselben GRCh38-Paketen über die Kette GRCh37→GRCh38 (`--kette` oder im Paketordner), siehe [GRCh37](docs/handbuch/verfahren/grch37.md).
 
-Datenpaket gnomAD (exakt, gnomAD joint v4.1, Format in `src/paket.rs`):
+Das gnomAD-Paket selbst bauen (exakt, gnomAD joint v4.1, Format in `src/paket.rs`):
 
 ```sh
 anno-wgs-paket gnomad gnomad.joint.v4.1.sites.chr21.vcf.bgz chr21.tsv

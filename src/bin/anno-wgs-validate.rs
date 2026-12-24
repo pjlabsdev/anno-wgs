@@ -791,6 +791,10 @@ fn main() {
         run_cds_filtern(&a);
         return;
     }
+    if a.len() >= 5 && a[1] == "bericht" {
+        run_bericht(&a);
+        return;
+    }
     if a.len() >= 6 && a[1] == "haplotyp" {
         run_haplotyp(&a);
         return;
@@ -1295,4 +1299,102 @@ fn hgvs_einsetzen(seq: &[u8], h: &str, lo: usize, hi: usize) -> Option<Vec<u8>> 
         return None;
     };
     Some([&seq[lo - 1..von - 1], &neu[..], &seq[bis..hi]].concat())
+}
+
+/// Allel ohne gemeinsames Ende und gemeinsamen Anfang (eine Base bleibt), eigener Code.
+fn kuerzen(pos: u64, r: &str, a: &str) -> (u64, String, String) {
+    let ende = r.bytes().rev().zip(a.bytes().rev()).take_while(|(x, y)| x.eq_ignore_ascii_case(y)).count().min(r.len().min(a.len()) - 1);
+    let (r, a) = (&r[..r.len() - ende], &a[..a.len() - ende]);
+    let anfang = r.bytes().zip(a.bytes()).take_while(|(x, y)| x.eq_ignore_ascii_case(y)).count().min(r.len().min(a.len()) - 1);
+    (pos + anfang as u64, r[anfang..].to_ascii_uppercase(), a[anfang..].to_ascii_uppercase())
+}
+
+/// `bericht <PREFIX.variants.tsv> <probe.vcf.gz> <clinvar.vcf.gz> [abw.tsv]`: P/LP-Funde
+/// des Berichts gegen die direkte Verknüpfung der Eingabe-VCF mit der ClinVar-VCF:
+/// fehlende und überzählige Funde, Sterne, Gen gegen GENEINFO.
+fn run_bericht(a: &[String]) {
+    type Ort = (String, u64, String, String);
+    let chrom = |c: &str| match c.strip_prefix("chr").unwrap_or(c) {
+        "MT" => "M".to_string(),
+        c => c.to_string(),
+    };
+    // Probe: getragene Allele
+    let mut probe: HashSet<Ort> = HashSet::new();
+    let mut r = gc_io::vcf::Reader::open(&a[3], 3).expect("Proben-VCF");
+    let mut b = Vec::new();
+    while r.read_line(&mut b).expect("Proben-VCF") {
+        let l = String::from_utf8_lossy(&b);
+        let t: Vec<&str> = l.split('\t').collect();
+        let gt = t.get(9).and_then(|x| x.split(':').next()).unwrap_or("");
+        for (i, alt) in t[4].split(',').enumerate() {
+            if gt.split(['/', '|']).any(|g| g == (i + 1).to_string()) {
+                let (p, x, y) = kuerzen(t[1].parse().unwrap(), t[3], alt);
+                probe.insert((chrom(t[0]), p, x, y));
+            }
+        }
+    }
+    // Wahrheit: P/LP-Zeilen von ClinVar an diesen Allelen: Sterne und Gene
+    let mut soll: BTreeMap<Ort, (u8, Vec<String>)> = BTreeMap::new();
+    let mut r = gc_io::vcf::Reader::open(&a[4], 3).expect("ClinVar");
+    while r.read_line(&mut b).expect("ClinVar") {
+        let l = String::from_utf8_lossy(&b);
+        let t: Vec<&str> = l.split('\t').collect();
+        if t[4] == "." {
+            continue;
+        }
+        let feld = |k: &str| t[7].split(';').find_map(|x| x.strip_prefix(k)).unwrap_or("");
+        let sig = feld("CLNSIG=");
+        if sig.contains("Conflicting") || !sig.to_lowercase().contains("pathogenic") {
+            continue;
+        }
+        let (p, x, y) = kuerzen(t[1].parse().unwrap(), t[3], t[4]);
+        let ort = (chrom(t[0]), p, x, y);
+        if !probe.contains(&ort) {
+            continue;
+        }
+        let rev = feld("CLNREVSTAT=");
+        let sterne = if rev == "practice_guideline" { 4 } else if rev.contains("expert_panel") { 3 } else if rev.contains("multiple_submitters") { 2 } else if rev.starts_with("criteria_provided") { 1 } else { 0 };
+        let gene: Vec<String> = feld("GENEINFO=").split('|').filter_map(|g| g.split(':').next()).filter(|g| !g.is_empty()).map(String::from).collect();
+        let e = soll.entry(ort).or_insert((0, vec![]));
+        e.0 = e.0.max(sterne);
+        e.1.extend(gene);
+    }
+    let text = std::fs::read_to_string(&a[2]).expect("variants.tsv");
+    let mut abw: Vec<String> = vec![];
+    let (mut gefunden, mut zuviel, mut stern_falsch, mut gen_gleich, mut gen_anders, mut ohne_gen) = (HashSet::new(), 0, 0, 0, 0, 0);
+    for l in text.lines().skip(1).filter(|l| l.starts_with("clinvar_plp")) {
+        let t: Vec<&str> = l.split('\t').collect();
+        let (p, x, y) = kuerzen(t[2].parse().unwrap(), t[3], t[4]);
+        let ort = (chrom(t[1]), p, x, y);
+        match soll.get(&ort) {
+            None => {
+                zuviel += 1;
+                abw.push(format!("überzählig\t{l}"));
+            }
+            Some((s, gene)) => {
+                if t[25] != s.to_string() {
+                    stern_falsch += 1;
+                    abw.push(format!("Sterne {s}\t{l}"));
+                }
+                if gene.is_empty() {
+                    ohne_gen += 1;
+                } else if gene.iter().any(|g| g == t[6]) {
+                    gen_gleich += 1;
+                } else {
+                    gen_anders += 1;
+                    abw.push(format!("Gen {}\t{l}", gene.join("|")));
+                }
+                gefunden.insert(ort);
+            }
+        }
+    }
+    for o in soll.keys().filter(|o| !gefunden.contains(*o)) {
+        abw.push(format!("fehlt\t{}\t{}\t{}\t{}", o.0, o.1, o.2, o.3));
+    }
+    println!("ClinVar P/LP an getragenen Allelen: {}, im Bericht {}, fehlend {}, überzählig {zuviel}", soll.len(), gefunden.len(), soll.len() - gefunden.len());
+    println!("Sterne verschieden: {stern_falsch}");
+    println!("Gen wie GENEINFO: {gen_gleich}, anders {gen_anders}, ClinVar ohne Gen {ohne_gen}");
+    if let Some(p) = a.get(5) {
+        std::fs::write(p, abw.join("\n") + "\n").expect("Abweichungen");
+    }
 }

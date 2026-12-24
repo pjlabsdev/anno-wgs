@@ -352,6 +352,9 @@ pub fn schluss(ok: bool, ausgaben: Vec<String>) {
 /// Jeder Schalter, den das Programm liest, mit seiner Vorgabe. Ein Test prüft,
 /// dass jede Umgebungsvariable aus dem Quelltext hier steht.
 pub const SCHALTER: &[(&str, &str)] = &[
+    ("ANNO_LANG", "leer (erste Sprache der Ergebnisseite: de oder en, sonst nach LANG)"),
+    ("ANNO_PAKET_QUELLE", "leer (Quelle des Datenpakets aus dem Manifest)"),
+    ("ANNO_LADEN_PAUSE_MS", "1000 (Pause vor dem zweiten Ladeversuch, danach je doppelt)"),
     ("ANNO_BUILD_PRUEFEN", "1 (Build der VCF und FASTA an den Contig-Längen erkennen und prüfen)"),
     ("ANNO_LIFT_WIEDERHOLUNG", "1 (GRCh37: Wiederholungsbereich von Indels muss in einem Kettenblock liegen)"),
     ("ANNO_BREIT_EINMAL", "1 (ClinVar-Block einmal entpacken)"),
@@ -390,20 +393,20 @@ pub const SCHALTER: &[(&str, &str)] = &[
 /// `anno-wgs diag PREFIX`: PREFIX.diag.tar mit Protokoll und Programmversion,
 /// ohne Ergebnisse und ohne Genotypen, für eine Fehlermeldung.
 pub fn diag(args: &[String]) {
-    let Some(p) = args.first() else { crate::fehler::abbruch("AW-E001", "Aufruf: anno-wgs diag PREFIX") };
+    let Some(p) = args.first() else { crate::fehler::abbruch("NW-E001", "Aufruf: anno-wgs diag PREFIX") };
     let p = p.trim_end_matches(".log.jsonl").trim_end_matches(".log.txt");
     let mut dateien: Vec<(String, Vec<u8>)> = vec![];
     for e in ["log.jsonl", "log.txt"] {
         let d = format!("{p}.{e}");
         match std::fs::read(&d) {
             Ok(b) => dateien.push((format!("diag.{e}"), b)),
-            Err(err) => crate::fehler::abbruch("AW-E021", &format!("{d}: {err}")),
+            Err(err) => crate::fehler::abbruch("NW-E021", &format!("{d}: {err}")),
         }
     }
     let v = format!("anno-wgs {}\ncommit {}\nos {} {}\n", env!("CARGO_PKG_VERSION"), commit(), std::env::consts::OS, std::env::consts::ARCH);
     dateien.push(("version.txt".into(), v.into_bytes()));
     let aus = format!("{p}.diag.tar");
-    std::fs::write(&aus, tar(&dateien)).unwrap_or_else(|e| crate::fehler::abbruch("AW-E020", &format!("{aus}: {e}")));
+    std::fs::write(&aus, tar(&dateien)).unwrap_or_else(|e| crate::fehler::abbruch("NW-E020", &format!("{aus}: {e}")));
     println!("{aus}");
 }
 

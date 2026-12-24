@@ -14,6 +14,8 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 lzma-rust2 = { version = "=0.26.0", default-features = false, features = ["std", "encoder"] }
 # MCP-Server (`anno-wgs mcp`): JSON-RPC lesen und schreiben, reines Rust, feste Version.
 serde_json = { version = "=1.0.154", features = ["preserve_order"] }
+# SHA-256 der Paketdateien, reines Rust, feste Version.
+sha2 = "=0.11.3"
 gc-io = { git = "https://github.com/pjlabsdev/gc-io", rev = "8047c05cb67cea13f1e648be9e3762db337431c5" }
 
 [lib]

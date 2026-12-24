@@ -14,6 +14,7 @@
 //! anno-wgs-paket zweiteilen <ein.agp> <aus.agp> [schwelle] [threads]  (häufig/selten, AF-Schwelle 1e-4)
 //! anno-wgs-paket zweiteilen <ein.awt> <aus.awt> <gnomad-häufig.agp> [threads]  (rsIDs nach gnomAD)
 
+//! anno-wgs-paket manifest <liste.tsv> <version> <quelle-url> [teile-ordner]   (Manifest für `anno-wgs paket laden`)
 
 /// Blockgröße des seltenen Teils: 4.096 Einträge (30 gnomAD-Stichprobenblöcke,
 /// nur seltene Einträge: 5,59 B je Eintrag bei 65.536, 6,11 bei 4.096, 6,46 bei 2.048).
@@ -382,6 +383,50 @@ fn dbsnp_pruefen(tab: &str, inp: &str) -> std::io::Result<(u64, u64)> {
     Ok((n, falsch))
 }
 
+/// Größte Datei an einem GitHub-Release: 2 GiB. Stücke von 500 MB bleiben weit darunter:
+/// ein Abbruch im Browser beim Hochladen kostet dann höchstens ein kleines Stück.
+const STUECK: u64 = 500_000_000;
+
+/// Manifest auf stdout. Jede Zeile der Liste: Gruppe, Name, Datei, Stand, Lizenz und
+/// wahlweise eine feste Adresse, mit Tabulator getrennt. Mit `ordner` werden die
+/// Dateien und Stücke zum Hochladen dorthin geschrieben.
+fn manifest(liste: &str, version: &str, quelle: &str, ordner: Option<&str>) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut dateien = vec![];
+    for l in std::fs::read_to_string(liste)?.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')) {
+        let t: Vec<&str> = l.split('\t').collect();
+        if t.len() < 5 {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, format!("fünf Spalten erwartet: {l}")));
+        }
+        let (gruppe, name, pfad, stand, lizenz, url) = (t[0], t[1], t[2], t[3], t[4], t.get(5));
+        eprintln!("{name}");
+        let (bytes, sha, teile) = anno_wgs::laden::beschreiben(std::path::Path::new(pfad), name, STUECK)?;
+        let mut d = serde_json::json!({"name": name, "group": gruppe, "bytes": bytes, "sha256": sha, "release": stand, "license": lizenz});
+        if let Some(u) = url {
+            d["url"] = (*u).into();
+        }
+        if !teile.is_empty() {
+            d["parts"] = teile.iter().map(|t| serde_json::json!({"name": t.name, "bytes": t.bytes, "sha256": t.sha256})).collect();
+        }
+        if let (Some(o), None) = (ordner, url) {
+            let o = std::path::Path::new(o);
+            let mut f = std::fs::File::open(pfad)?;
+            let stuecke = if teile.is_empty() { vec![(name.to_string(), bytes)] } else { teile.iter().map(|t| (t.name.clone(), t.bytes)).collect() };
+            let mut ab = 0;
+            for (n, b) in stuecke {
+                f.seek(SeekFrom::Start(ab))?;
+                let mut z = std::fs::File::create(o.join(n))?;
+                std::io::copy(&mut (&mut f).take(b), &mut z)?;
+                z.sync_all()?;
+                ab += b;
+            }
+        }
+        dateien.push(d);
+    }
+    println!("{}", serde_json::to_string_pretty(&serde_json::json!({"schema": anno_wgs::laden::SCHEMA, "version": version, "source": quelle, "files": dateien})).unwrap());
+    Ok(())
+}
+
 fn memchr(c: u8, s: &[u8]) -> Option<usize> {
     s.iter().position(|&b| b == c)
 }
@@ -460,6 +505,12 @@ fn main() {
                 std::process::exit(1);
             }
         },
+        Some("manifest") if a.len() == 5 || a.len() == 6 => {
+            if let Err(e) = manifest(&a[2], &a[3], &a[4], a.get(5).map(String::as_str)) {
+                eprintln!("anno-wgs-paket: Fehler: {e}");
+                std::process::exit(1);
+            }
+        }
         Some("umpacken") if a.len() == 4 || a.len() == 5 => {
             let t = a.get(4).and_then(|x| x.parse().ok()).unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()));
             let r = if a[2].ends_with(".agp") { anno_wgs::paket::umpacken(&a[2], &a[3], t) } else { anno_wgs::tabelle::umpacken(&a[2], &a[3], t) };

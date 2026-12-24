@@ -119,7 +119,7 @@ fn jedes_werkzeug_antwortet() {
     assert!(uris.iter().any(|u| u == "anno-wgs://handbuch/befehle/mcp"));
     assert!(uris.iter().any(|u| u.ends_with("aus.log.jsonl")));
     let r = rufen("resources/read", json!({"uri": "anno-wgs://handbuch/fehler"}));
-    assert!(r["result"]["contents"][0]["text"].as_str().unwrap().contains("AW-E010"));
+    assert!(r["result"]["contents"][0]["text"].as_str().unwrap().contains("NW-E010"));
     let r = rufen("resources/read", json!({"uri": format!("file://{}", aus)}));
     assert!(r["error"].is_object(), "Ausgabe-VCF darf keine Ressource sein");
     drop(ein);

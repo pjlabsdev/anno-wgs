@@ -1,0 +1,134 @@
+//! `anno-wgs report`: Funde, ACMG-Regeln, Genotyp-Belege und Auswahl des Transkripts an
+//! einer kleinen, von Hand geschriebenen annotierten VCF.
+
+use serde_json::Value;
+use std::collections::HashMap;
+use std::process::Command;
+
+const CSQ: &str = "Allele|Consequence|IMPACT|SYMBOL|Gene|Feature_type|Feature|BIOTYPE|EXON|INTRON|HGVSc|HGVSp|cDNA_position|CDS_position|Protein_position|Amino_acids|Codons|ALLELE_NUM|DISTANCE|STRAND|FLAGS|VARIANT_CLASS|HGVSg|CANONICAL|MANE_SELECT|MANE_PLUS_CLINICAL|ENSP";
+
+/// Ein CSQ-Eintrag: Folge, Wirkung, Gen, Biotyp, c., p., Allelnummer, Abstand, MANE.
+#[allow(clippy::too_many_arguments)]
+fn csq(folge: &str, wirkung: &str, gen: &str, biotyp: &str, c: &str, p: &str, nr: u32, abstand: &str, mane: bool) -> String {
+    let t = format!("ENST_{gen}");
+    let voll = |x: &str| if x.is_empty() { String::new() } else { format!("{t}:{x}") };
+    format!("X|{folge}|{wirkung}|{gen}|ENSG_{gen}|Transcript|{t}|{biotyp}|||{}|{}||||||{nr}|{abstand}|1||SNV|NC_1:g.1A>G|{}|{}||", voll(c), voll(p), if mane { "YES" } else { "" }, if mane { &t } else { "" })
+}
+
+fn lauf(name: &str, kopf: &str, zeilen: &[String]) -> (Value, Vec<HashMap<String, String>>, String) {
+    let d = std::env::temp_dir().join(format!("anno-bericht-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let vcf = d.join("aus.vcf");
+    let info = |i: &str, n: &str| format!("##INFO=<ID={i},Number={n},Type=String,Description=\"x\">\n");
+    let mut t = format!("##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n##INFO=<ID=CSQ,Number=.,Type=String,Description=\"y. Format: {CSQ}\">\n");
+    for i in ["gnomAD_AF", "gnomAD_AF_afr", "ClinVar_ID", "ClinVar_CLNSIG", "ClinVar_CLNREVSTAT", "ClinVar_CLNDN"] {
+        t += &info(i, "A");
+    }
+    t += &format!("{kopf}\n{}\n", zeilen.join("\n"));
+    std::fs::write(&vcf, t).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_anno-wgs")).arg("report").arg(&vcf).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let teil: Value = serde_json::from_str(&std::fs::read_to_string(d.join("aus.report.json")).unwrap()).unwrap();
+    let tsv = std::fs::read_to_string(d.join("aus.variants.tsv")).unwrap();
+    let html = std::fs::read_to_string(d.join("aus.html")).unwrap();
+    let mut z = tsv.lines().map(|l| l.split('\t').map(String::from).collect::<Vec<_>>());
+    let k = z.next().unwrap();
+    let v = z.map(|w| k.iter().cloned().zip(w).collect()).collect();
+    std::fs::remove_dir_all(&d).unwrap();
+    (teil, v, html)
+}
+
+fn zeile(pos: u32, alt: &str, csq: &str, dazu: &str, gt: &str) -> String {
+    format!("chr1\t{pos}\t.\tA\t{alt}\t50\tPASS\tCSQ={csq}{dazu}\tGT:DP:GQ:AD\t{gt}")
+}
+
+const PROBE: &str = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tP1";
+const PATH2: &str = ";ClinVar_ID=1;ClinVar_CLNSIG=Pathogenic;ClinVar_CLNREVSTAT=criteria_provided%2C_multiple_submitters%2C_no_conflicts;ClinVar_CLNDN=Krankheit_A|not_provided";
+
+#[test]
+fn funde_und_acmg_regeln() {
+    let m = |gen: &str, p: &str| csq("missense_variant", "MODERATE", gen, "protein_coding", "c.1A>G", p, 1, "", true);
+    let stopp = |gen: &str| csq("stop_gained", "HIGH", gen, "protein_coding", "c.4C>T", "p.Gln2Ter", 1, "", true);
+    let het = "0/1:30:99:15,15";
+    let (t, v, html) = lauf(
+        "regeln",
+        PROBE,
+        &[
+            zeile(10, "G", &stopp("BRCA1"), PATH2, het),
+            zeile(20, "G", &m("MUTYH", "p.Tyr179Cys"), PATH2, het),
+            zeile(30, "G", &m("ATP7B", "p.His1069Gln"), PATH2, "1/1:30:99:0,30"),
+            zeile(40, "G", &m("HFE", "p.Cys282Tyr"), PATH2, het),
+            zeile(41, "G", &m("HFE", "p.His63Asp"), PATH2, "1/1:30:99:0,30"),
+            zeile(50, "G", &m("TTN", "p.Ala2Val"), PATH2, het),
+            zeile(51, "G", &stopp("APOB"), PATH2, het),
+            zeile(60, "G", &m("CASQ2", "p.Ala2Val"), PATH2, het),
+            zeile(61, "G", &m("CASQ2", "p.Ala9Val"), PATH2, het),
+            // schwach belegt, häufig, nicht getragen, nur widersprüchlich
+            zeile(70, "G", &stopp("GENA"), ";gnomAD_AF=0.001;gnomAD_AF_afr=0.002", "0/1:30:99:28,2"),
+            zeile(71, "G", &stopp("GENB"), ";gnomAD_AF=0.001;gnomAD_AF_afr=0.02", het),
+            zeile(72, "G", &stopp("GENC"), PATH2, "0/0:30:99:30,0"),
+            zeile(73, "G", &csq("intron_variant", "MODIFIER", "GEND", "protein_coding", "c.5+9A>G", "", 1, "", true), ";ClinVar_CLNSIG=Conflicting_classifications_of_pathogenicity", het),
+        ],
+    );
+    let acmg: Vec<(&str, &str)> = v.iter().filter(|z| z["category"].starts_with("clinvar_plp")).map(|z| (z["pos"].as_str(), z["acmg_sf"].as_str())).collect();
+    assert_eq!(
+        acmg,
+        [("10", "yes"), ("20", "carrier"), ("30", "yes"), ("40", "carrier"), ("41", "."), ("50", "."), ("51", "."), ("60", "two_variants_phase_unknown"), ("61", "two_variants_phase_unknown")]
+    );
+    assert_eq!(v[0]["clinvar_stars"], "2");
+    assert_eq!(v[0]["clinvar_conditions"], "Krankheit A");
+    let a = v.iter().find(|z| z["gene"] == "GENA").unwrap();
+    assert_eq!((a["category"].as_str(), a["well_supported"].as_str()), ("rare_high", "no"));
+    assert!(!v.iter().any(|z| ["GENB", "GENC", "GEND"].contains(&z["gene"].as_str())));
+
+    // Teil: Prüfsumme, jeder Schlüssel in beiden Sprachen, Tabellen
+    let mut koerper = t.clone();
+    let summe = koerper.as_object_mut().unwrap().remove("checksum").unwrap();
+    assert_eq!(summe["value"], anno_wgs::bericht::crc(serde_json::to_string(&koerper).unwrap().as_bytes()));
+    fn schluessel(v: &Value, aus: &mut Vec<Value>) {
+        match v {
+            Value::Object(m) if m.get("key").is_some_and(|k| k.is_string()) => aus.push(v.clone()),
+            Value::Object(m) => m.iter().filter(|(k, _)| *k != "messages").for_each(|(_, x)| schluessel(x, aus)),
+            Value::Array(a) => a.iter().for_each(|x| schluessel(x, aus)),
+            _ => {}
+        }
+    }
+    let mut s = vec![];
+    schluessel(&t, &mut s);
+    assert!(s.len() > 50);
+    for x in &s {
+        for l in ["de", "en"] {
+            let text = anno_wgs::bericht::aufloesen(t["messages"][l].as_str().unwrap(), x);
+            assert!(!text.contains("{ $") && !text.starts_with('['), "{text}");
+        }
+    }
+    let tabelle = |id: &str| t["results"].as_array().unwrap().iter().find(|r| r["id"] == id).unwrap().clone();
+    assert_eq!(tabelle("acmg")["total"], 6);
+    assert_eq!(tabelle("clinvar")["total"], 3);
+    assert_eq!(tabelle("high")["total"], 1);
+    assert_eq!(tabelle("acmg")["rows"][0][0], "ATP7B");
+    assert_eq!(t["head"]["sample"], "P1");
+    assert!(html.contains("p.Tyr179Cys") && html.contains("id=\"L-de\"") && !html.contains("{ $"));
+}
+
+/// Zwei Allele an einer Stelle, je eigene Folge; Promotor eines Gens im Intron eines
+/// unbenannten lncRNA; VCF ohne Probe.
+#[test]
+fn allele_transkript_und_ohne_probe() {
+    let zwei = [csq("missense_variant", "MODERATE", "GENA", "protein_coding", "c.1A>G", "p.Ala1Val", 1, "", true), csq("stop_gained", "HIGH", "GENA", "protein_coding", "c.1A>T", "p.Ala1Ter", 2, "", true)].join(",");
+    let promotor = [
+        csq("intron_variant&non_coding_transcript_variant", "MODIFIER", "ENSG00000298932", "lncRNA", "n.5+1A>G", "", 1, "", true),
+        csq("upstream_gene_variant", "MODIFIER", "HBD", "protein_coding", "", "", 1, "4000", true),
+        csq("upstream_gene_variant", "MODIFIER", "HBB", "protein_coding", "", "", 1, "30", true),
+    ]
+    .join(",");
+    let (_, v, _) = lauf("allele", PROBE, &[zeile(10, "G,T", &zwei, "", "0/2:30:99:15,0,15"), zeile(20, "G", &promotor, PATH2, "1:30:99:0,30")]);
+    assert_eq!(v.len(), 2);
+    assert_eq!((v[0]["alt"].as_str(), v[0]["hgvsp"].as_str(), v[0]["alt_reads"].as_str()), ("T", "p.Ala1Ter", "15"));
+    assert_eq!((v[1]["gene"].as_str(), v[1]["zygosity"].as_str()), ("HBB", "hemi"));
+    let ohne = format!("chr1\t10\t.\tA\tG,T\t.\t.\tCSQ={zwei}");
+    let (t, v, _) = lauf("ohne", "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO", &[ohne]);
+    assert_eq!(v.len(), 2);
+    assert!(v.iter().all(|z| z["zygosity"] == "unknown" && z["well_supported"] == "no"));
+    assert!(t["limits"].as_array().unwrap().iter().any(|l| l["text"]["key"] == "limit-nosample"));
+}
