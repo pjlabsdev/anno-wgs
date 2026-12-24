@@ -354,6 +354,7 @@ pub fn schluss(ok: bool, ausgaben: Vec<String>) {
 pub const SCHALTER: &[(&str, &str)] = &[
     ("ANNO_LANG", "from LANG (language of the messages and first language of the result page: de or en)"),
     ("ANNO_PAKET_QUELLE", "none (source of the data pack from the manifest)"),
+    ("ANNO_CLINVAR_DIREKT", "1 (pack ClinVar in one pass on all threads)"),
     ("ANNO_LADEN_RUST", "1 (download with the built-in HTTPS client; 0: curl or wget)"),
     ("ANNO_LADEN_PAUSE_MS", "1000 (pause before the second download attempt, doubled after that)"),
     ("ANNO_BUILD_PRUEFEN", "1 (recognise and check the build of VCF and FASTA by the contig lengths)"),

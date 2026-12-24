@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `pack clinvar` packt in einem Durchgang auf allen Threads, statt auf einem Thread zu packen
+  und dann alles noch einmal umzupacken. ClinVar 2026-12-21 (4.627.042 Zeilen), 4 Threads:
+  3:02 min statt rund 14 min (alt unter Last eines zweiten Laufs gemessen), Speicher 2,5 statt
+  4,0 GB, `clinvar.awt` byte-gleich. `ANNO_CLINVAR_DIREKT=0` nimmt den alten Weg.
 - Datenpaket und ClinVar werden jetzt in reinem Rust geladen (src/netz.rs: ureq mit rustls und
   graviola, keine C-Bibliothek), curl oder wget sind nicht mehr nötig. ClinVar 2026-12
   (202,5 MB) byte-gleich zu curl, 2,6 gegen 2,5 bis 3,0 s. Programmdatei 48,5 statt 32,4 MB

@@ -483,16 +483,20 @@ pub fn clinvar(quelle: &str, ordner: &Path) -> Result<(u64, String), Fehler> {
         return Err(Fehler("NW-E016", txt!("{name}: ClinVar for {build:?}, GRCh38 is needed", "{name}: ClinVar für {build:?}, gebraucht wird GRCh38")));
     }
     let ziel = ordner.join("clinvar.awt");
-    // packen und in Format 2 bringen (dort wird jeder Block zurückgelesen und verglichen)
+    // packen in Format 2; jeder Block wird zurückgelesen und verglichen
     let v1 = ordner.join("clinvar.v1.laden").to_string_lossy().into_owned();
     let v2 = ordner.join("clinvar.awt.laden").to_string_lossy().into_owned();
     let r = (|| {
-        let n = crate::tabelle::clinvar_packen(&name, &v1)?;
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let direkt = std::env::var("ANNO_CLINVAR_DIREKT").map_or(true, |v| v != "0");
+        let n = if direkt { crate::tabelle::clinvar_packen_direkt(&name, &v2, threads)? } else { crate::tabelle::clinvar_packen(&name, &v1)? };
         // eine abgeschnittene oder fremde Datei ergibt keine brauchbare Tabelle
         if n == 0 {
             return Err(io::Error::new(io::ErrorKind::InvalidData, txt!("no ClinVar lines", "keine ClinVar-Zeilen")));
         }
-        crate::tabelle::umpacken(&v1, &v2, std::thread::available_parallelism().map_or(1, |n| n.get()))?;
+        if !direkt {
+            crate::tabelle::umpacken(&v1, &v2, threads)?;
+        }
         Ok(n)
     })();
     std::fs::remove_file(&v1).ok();
@@ -501,6 +505,9 @@ pub fn clinvar(quelle: &str, ordner: &Path) -> Result<(u64, String), Fehler> {
     }
     let n = r.map_err(|e| {
         std::fs::remove_file(&v2).ok();
+        for p in [&v1, &v2] {
+            std::fs::remove_file(format!("{p}.tmp")).ok();
+        }
         kaputt(e)
     })?;
     std::fs::rename(&v2, &ziel)?;
