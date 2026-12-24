@@ -351,8 +351,10 @@ fn datei(quelle: &str, ordner: &Path, d: &Datei, an: &mut Anzeige) -> Result<(),
             stand += d.teile[ab].bytes;
             ab += 1;
         }
-        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&vorl)?;
+        // Kein append(true): Windows verweigert set_len darauf (Zugriff verweigert).
+        let mut f = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(&vorl)?;
         f.set_len(stand)?;
+        io::Seek::seek(&mut f, io::SeekFrom::End(0))?;
         an.fertig += stand;
         for t in &d.teile[ab..] {
             let tp = ordner.join(format!("{}.laden", t.name));
@@ -369,7 +371,7 @@ fn datei(quelle: &str, ordner: &Path, d: &Datei, an: &mut Anzeige) -> Result<(),
             return Err(Fehler("NW-E018", format!("{}: zusammengesetzte Datei passt nicht zum Manifest", d.name)));
         }
     }
-    std::fs::File::open(&vorl)?.sync_all().ok();
+    std::fs::OpenOptions::new().write(true).open(&vorl)?.sync_all()?;
     std::fs::rename(&vorl, &ziel)?;
     an.fertig += d.bytes;
     Ok(())
