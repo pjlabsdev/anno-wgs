@@ -96,6 +96,9 @@ pub struct Fund {
     pub ad_summe: Option<u32>,
     pub gq: Option<f64>,
     pub filter: String,
+    /// der Caller führt den Aufruf als unsicher (INFO/UNSURE von call-wgs), mit Gründen (DOUBT)
+    pub unsicher: bool,
+    pub zweifel: String,
     pub af: Option<f64>,
     pub af_max: Option<f64>,
     pub nhom: Option<u32>,
@@ -118,6 +121,11 @@ impl Fund {
     /// als Folge (Kriterium BA1 der ACMG/AMP-Regeln).
     pub fn haeufig(&self) -> bool {
         self.af_max.is_some_and(|x| x >= 0.05)
+    }
+
+    /// Weder nach den eigenen Grenzen noch nach dem Caller zweifelhaft.
+    pub fn sicher(&self) -> bool {
+        self.belegt() && !self.unsicher
     }
 
     /// Genotyp gut belegt: FILTER bestanden, Tiefe, Qualität und Anteil über den Grenzen.
@@ -192,6 +200,13 @@ pub struct Kopf {
     pub gnomad: bool,
     pub clinvar: bool,
     pub build37: bool,
+    /// Der Caller kennzeichnet unsichere Aufrufe mit INFO/UNSURE
+    pub unsure: bool,
+}
+
+/// Schalter ANNO_UNSICHER=0: INFO/UNSURE des Callers nicht auswerten.
+fn schalter_unsicher() -> bool {
+    std::env::var("ANNO_UNSICHER").map(|v| v != "0").unwrap_or(true)
 }
 
 impl Kopf {
@@ -214,7 +229,7 @@ impl Kopf {
         };
         let hat = |id: &str| text.contains(&format!("##INFO=<ID={id},"));
         let build37 = text.lines().any(|l| l.starts_with("##contig=<") && ["ID=1,", "ID=chr1,"].iter().any(|x| l.contains(x)) && l.contains("length=249250621"));
-        Ok(Kopf { csq, probe, gnomad: hat("gnomAD_AF"), clinvar: hat("ClinVar_CLNSIG"), build37 })
+        Ok(Kopf { csq, probe, gnomad: hat("gnomAD_AF"), clinvar: hat("ClinVar_CLNSIG"), build37, unsure: hat("UNSURE") && schalter_unsicher() })
     }
     pub fn probe(&self) -> Option<&str> {
         self.probe.as_ref().map(|p| p.1.as_str())
@@ -383,11 +398,16 @@ impl Leser<'_> {
         let (mut csq, mut hcsq, mut rs) = ("", "", "");
         let mut g = [""; 8]; // AF, nhomalt, afr, amr, eas, nfe, sas
         let mut c = [""; 4]; // ID, CLNSIG, CLNREVSTAT, CLNDN
+        let (mut unsicher, mut zweifel) = (false, "");
         for f in t[7].split(';') {
-            let Some((k, v)) = f.split_once('=') else { continue };
+            let Some((k, v)) = f.split_once('=') else {
+                unsicher |= f == "UNSURE" && self.k.unsure;
+                continue;
+            };
             match k {
                 "CSQ" => csq = v,
                 "HCSQ" => hcsq = v,
+                "DOUBT" => zweifel = v,
                 "dbSNP" => rs = v,
                 "gnomAD_AF" => g[0] = v,
                 "gnomAD_nhomalt" => g[1] = v,
@@ -542,6 +562,8 @@ impl Leser<'_> {
                 ad_summe,
                 gq,
                 filter: t[6].into(),
+                unsicher,
+                zweifel: if unsicher { zweifel.into() } else { String::new() },
                 af,
                 af_max,
                 nhom: an(g[1]).parse().ok(),
@@ -670,8 +692,9 @@ pub fn zyg(k: Kopien) -> &'static str {
 }
 
 /// PREFIX.variants.tsv: alle P/LP-Funde und alle seltenen proteinverändernden Varianten.
-pub fn tsv<W: Write>(w: &mut W, v: &[Fund]) -> io::Result<()> {
-    writeln!(w, "{TSV_KOPF}")?;
+/// `unsure`: zwei Spalten mehr, wenn der Caller unsichere Aufrufe kennzeichnet.
+pub fn tsv<W: Write>(w: &mut W, v: &[Fund], unsure: bool) -> io::Result<()> {
+    writeln!(w, "{TSV_KOPF}{}", if unsure { "\tcaller_unsure\tcaller_doubt" } else { "" })?;
     let o = |x: Option<String>| x.unwrap_or_else(|| ".".into());
     let l = |x: &str| if x.is_empty() { ".".to_string() } else { x.replace('\t', " ") };
     for f in v {
@@ -687,7 +710,7 @@ pub fn tsv<W: Write>(w: &mut W, v: &[Fund]) -> io::Result<()> {
             Acmg::ZweiPhase => "two_variants_phase_unknown",
             Acmg::Traeger => "carrier",
         };
-        writeln!(
+        write!(
             w,
             "{art}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{acmg}\t{}",
             f.chrom, f.pos, f.r#ref, f.alt, l(&f.rsid), l(&f.gen), l(&f.transkript), l(&f.hgvsc), l(&f.hgvsp), l(&f.hgvsg), l(&f.folge), l(&f.impact), l(&f.gt), zyg(f.kopien),
@@ -695,6 +718,10 @@ pub fn tsv<W: Write>(w: &mut W, v: &[Fund]) -> io::Result<()> {
             o(f.af.map(|x| x.to_string())), o(f.af_max.map(|x| x.to_string())), o(f.nhom.map(|x| x.to_string())),
             l(&f.clinvar_id), l(&f.clnsig), if f.clnsig.is_empty() { ".".into() } else { f.sterne.to_string() }, l(&f.revstat), l(&f.krankheit), l(&f.gemeinsam)
         )?;
+        if unsure {
+            write!(w, "\t{}\t{}", if f.unsicher { "yes" } else { "no" }, l(&f.zweifel))?;
+        }
+        writeln!(w)?;
     }
     Ok(())
 }

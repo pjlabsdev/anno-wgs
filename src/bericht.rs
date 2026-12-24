@@ -39,6 +39,14 @@ const TEXTE: &[(&str, &str, &str)] = &[
     ("high-count", "{ $n } weitere seltene Varianten (unter 1 % in gnomAD) mit hoher Wirkung auf ein Protein, davon { $hom } homozygot oder hemizygot", "{ $n } further rare variants (below 1 % in gnomAD) with a high impact on a protein, { $hom } of them homozygous or hemizygous"),
     ("high-count-nofreq", "{ $n } weitere Varianten mit hoher Wirkung auf ein Protein, davon { $hom } homozygot oder hemizygot; ohne gnomAD-Paket ist nicht bekannt, welche selten sind", "{ $n } further variants with a high impact on a protein, { $hom } of them homozygous or hemizygous; without the gnomAD pack it is not known which are rare"),
     ("weak", "{ $n } der Funde in den Tabellen sind schwach belegt (Filter, Tiefe, Genotypqualität oder Read-Anteil) und mit ? markiert", "{ $n } of the findings in the tables are weakly supported (filter, depth, genotype quality or share of reads) and marked with ?"),
+    ("unsure-of", "{ $text }. Als unsicher gemeldet vom Variantencaller: { $n }", "{ $text }. Reported as unsure by the variant caller: { $n }"),
+    ("unsure-one", "{ $text }. Der Variantencaller meldet diesen Aufruf als unsicher: { $why }", "{ $text }. The variant caller reports this call as unsure: { $why }"),
+    ("why-SHARE", "weniger Reads mit der Variante, als zu einer Kopie passt", "fewer reads with the variant than fits one copy"),
+    ("why-FEW", "zu wenige Reads, um eine zweite Kopie ohne die Variante auszuschließen", "too few reads to rule out a second copy without the variant"),
+    ("why-LENGTH", "viele Reads zeigen eine andere Länge", "many reads show another length"),
+    ("why-NEAR", "direkt neben einem unsicheren Indel", "next to an unsure indel"),
+    ("why-COPIES", "der Genotyp passt nicht zur Zahl der Kopien dieses Chromosoms", "the genotype does not fit the number of copies of this chromosome"),
+    ("why-other", "die Wahrscheinlichkeit für Variante oder Genotyp liegt unter der Grenze des Callers", "the probability of the variant or the genotype is below the limit of the caller"),
     ("total", "{ $n } Varianten annotiert ({ $snv } SNVs, { $indel } Indels und andere)", "{ $n } variants annotated ({ $snv } SNVs, { $indel } indels and others)"),
     ("table-acmg", "Funde in ACMG-SF-Genen", "Findings in ACMG SF genes"),
     ("table-plp", "ClinVar: pathogen oder wahrscheinlich pathogen (andere Gene)", "ClinVar: pathogenic or likely pathogenic (other genes)"),
@@ -67,6 +75,7 @@ const TEXTE: &[(&str, &str, &str)] = &[
     ("zyg-hemi", "hemizygot", "hemizygous"),
     ("zyg-unknown", "ohne Genotyp", "no genotype"),
     ("weakmark", "{ $zyg } ?", "{ $zyg } ?"),
+    ("unsuremark", "{ $zyg } (unsicher)", "{ $zyg } (unsure)"),
     ("st-yes", "erfüllt", "met"),
     ("st-two", "zwei Varianten, Phase offen", "two variants, phase open"),
     ("st-carrier", "Anlageträger", "carrier"),
@@ -196,6 +205,7 @@ fn haeufigkeit(f: &Fund) -> Value {
 /// Zeilen aller drei Tabellen beginnen gleich: Gen, Variante, Position, Genotyp.
 fn vorn(f: &Fund) -> Vec<Value> {
     let z = if f.belegt() { zyg(f) } else { tx("weakmark", json!({"zyg": zyg(f)})) };
+    let z = if f.unsicher { tx("unsuremark", json!({"zyg": z})) } else { z };
     vec![json!(f.gen), json!(kurz(&name(f), 60)), json!(format!("{}:{}", f.chrom, f.pos)), z]
 }
 
@@ -229,16 +239,25 @@ pub fn bauen(e: &Ergebnis, a: &Angaben, tsv: &[u8]) -> Value {
     let mut plp: Vec<&Fund> = e.funde.iter().filter(|f| f.plp && f.acmg == Acmg::Nein).collect();
     let mut hoch: Vec<&Fund> = e.funde.iter().filter(|f| f.hoch && !f.plp).collect();
     // Reihenfolge: gut belegt zuerst, mehr Sterne, mehr Kopien, seltener, dann Ort
-    let rang = |f: &Fund| (f.acmg == Acmg::Traeger, f.haeufig(), !f.belegt(), std::cmp::Reverse(f.sterne), !matches!(f.kopien, Kopien::Hom | Kopien::Hemi));
+    let rang = |f: &Fund| (f.acmg == Acmg::Traeger, f.haeufig(), !f.sicher(), std::cmp::Reverse(f.sterne), !matches!(f.kopien, Kopien::Hom | Kopien::Hemi));
     let nach_af = |x: &Fund, y: &Fund| x.af.unwrap_or(0.0).total_cmp(&y.af.unwrap_or(0.0));
     acmg.sort_by(|x, y| rang(x).cmp(&rang(y)).then(x.gen.cmp(&y.gen)));
     plp.sort_by(|x, y| rang(x).cmp(&rang(y)).then(nach_af(x, y)));
     // bei hoher Wirkung zählen Kopien mehr als Sterne; gutartig laut ClinVar ans Ende
     let gutartig = |f: &Fund| klasse(f)["key"] == "cl-b";
-    hoch.sort_by(|x, y| (gutartig(x), !x.belegt(), !doppelt(&x)).cmp(&(gutartig(y), !y.belegt(), !doppelt(&y))).then(nach_af(x, y)));
+    hoch.sort_by(|x, y| (gutartig(x), !x.sicher(), !doppelt(&x)).cmp(&(gutartig(y), !y.sicher(), !doppelt(&y))).then(nach_af(x, y)));
 
     let quelle = |p: &str| json!({"file": tsv_name, "path": p});
-    let stufe = |f: &Fund| if !f.belegt() { "none" } else if f.sterne >= 2 && !f.haeufig() { "certain" } else { "partial" };
+    // Zusatz zu einer Zählung: wie viele davon der Caller selbst als unsicher führt
+    let davon = |text: Value, v: &mut dyn Iterator<Item = &Fund>| match v.filter(|f| f.unsicher).count() {
+        0 => text,
+        n => tx("unsure-of", json!({"text": text, "n": n})),
+    };
+    let grund = |f: &Fund| match f.zweifel.split(',').next().unwrap_or("") {
+        g @ ("SHARE" | "FEW" | "LENGTH" | "NEAR" | "COPIES") => t0(&format!("why-{g}")),
+        _ => t0("why-other"),
+    };
+    let stufe = |f: &Fund| if !f.sicher() { "none" } else if f.sterne >= 2 && !f.haeufig() { "certain" } else { "partial" };
     let mut aussagen = vec![];
     if !e.kopf.clinvar {
         aussagen.push(json!({"id": "clinvar", "text": t0("no-clinvar"), "certainty": {"level": "none"}}));
@@ -249,20 +268,22 @@ pub fn bauen(e: &Ergebnis, a: &Angaben, tsv: &[u8]) -> Value {
         }
         for f in erfuellt.iter().take(8) {
             let k = if f.acmg == Acmg::ZweiPhase { "acmg-two" } else { "acmg-one" };
-            aussagen.push(json!({"id": format!("acmg_{}_{}", f.gen, f.pos), "text": tx(k, json!({"gene": f.gen, "change": kurz(&name(f), 60), "zyg": vorn(f)[3], "class": klasse(f), "stars": f.sterne})),
+            let text = tx(k, json!({"gene": f.gen, "change": kurz(&name(f), 60), "zyg": vorn(f)[3], "class": klasse(f), "stars": f.sterne}));
+            let text = if f.unsicher { tx("unsure-one", json!({"text": text, "why": grund(f)})) } else { text };
+            aussagen.push(json!({"id": format!("acmg_{}_{}", f.gen, f.pos), "text": text,
                 "certainty": {"level": stufe(f)}, "source": quelle(&format!("{}:{}", f.chrom, f.pos))}));
         }
         if erfuellt.len() > 8 {
-            aussagen.push(json!({"id": "acmg_more", "text": tx("acmg-more", json!({"n": erfuellt.len() - 8})), "certainty": {"level": "partial"}, "source": quelle("acmg_sf")}));
+            aussagen.push(json!({"id": "acmg_more", "text": davon(tx("acmg-more", json!({"n": erfuellt.len() - 8})), &mut erfuellt[8..].iter().map(|f| **f)), "certainty": {"level": "partial"}, "source": quelle("acmg_sf")}));
         }
         let traeger: std::collections::BTreeSet<&str> = acmg.iter().filter(|f| f.acmg == Acmg::Traeger).map(|f| f.gen.as_str()).collect();
         if !traeger.is_empty() {
-            aussagen.push(json!({"id": "acmg_carrier", "text": tx("acmg-carrier", json!({"n": traeger.len(), "list": traeger.iter().copied().collect::<Vec<_>>().join(", ")})), "certainty": {"level": "partial"}, "source": quelle("acmg_sf")}));
+            aussagen.push(json!({"id": "acmg_carrier", "text": davon(tx("acmg-carrier", json!({"n": traeger.len(), "list": traeger.iter().copied().collect::<Vec<_>>().join(", ")})), &mut acmg.iter().copied().filter(|f| f.acmg == Acmg::Traeger)), "certainty": {"level": "partial"}, "source": quelle("acmg_sf")}));
         }
         let alle: Vec<&Fund> = e.funde.iter().filter(|f| f.plp).collect();
-        aussagen.push(json!({"id": "clinvar", "text": tx("plp-count", json!({"n": alle.len(), "strong": alle.iter().filter(|f| f.sterne >= 2).count(), "hom": alle.iter().filter(doppelt).count(), "common": alle.iter().filter(|f| f.haeufig()).count()})), "certainty": {"level": "partial"}, "source": quelle("category=clinvar_plp")}));
+        aussagen.push(json!({"id": "clinvar", "text": davon(tx("plp-count", json!({"n": alle.len(), "strong": alle.iter().filter(|f| f.sterne >= 2).count(), "hom": alle.iter().filter(doppelt).count(), "common": alle.iter().filter(|f| f.haeufig()).count()})), &mut alle.iter().copied()), "certainty": {"level": "partial"}, "source": quelle("category=clinvar_plp")}));
     }
-    aussagen.push(json!({"id": "high", "text": tx(if e.kopf.gnomad { "high-count" } else { "high-count-nofreq" }, json!({"n": hoch.len(), "hom": hoch.iter().filter(|f| doppelt(f)).count()})), "certainty": {"level": "partial"}, "source": quelle("category=rare_high")}));
+    aussagen.push(json!({"id": "high", "text": davon(tx(if e.kopf.gnomad { "high-count" } else { "high-count-nofreq" }, json!({"n": hoch.len(), "hom": hoch.iter().filter(|f| doppelt(f)).count()})), &mut hoch.iter().copied()), "certainty": {"level": "partial"}, "source": quelle("category=rare_high")}));
     let gezeigt: Vec<&&Fund> = acmg.iter().chain(&plp).chain(&hoch).collect();
     let schwach = gezeigt.iter().filter(|f| !f.belegt()).count();
     if schwach > 0 {
@@ -385,7 +406,7 @@ pub fn protokoll(praefix: &str) -> Vec<Value> {
 pub fn schreiben(vcf: &str, praefix: &str, probe: Option<&str>, threads: usize, laufzeit: Option<f64>) -> std::io::Result<Vec<String>> {
     let e = funde::sammeln(vcf, probe, threads)?;
     let mut tsv = vec![];
-    funde::tsv(&mut tsv, &e.funde)?;
+    funde::tsv(&mut tsv, &e.funde, e.kopf.unsure)?;
     let log = protokoll(praefix);
     let kopf = log.iter().find(|x| x["kind"] == "header").cloned();
     let laufzeit = laufzeit.or_else(|| log.iter().rev().find_map(|x| x["t"].as_f64()));

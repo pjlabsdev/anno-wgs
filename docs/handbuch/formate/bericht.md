@@ -39,6 +39,10 @@ Special rules: HFE only p.Cys282Tyr homozygous; TTN only truncating; APOB and PC
 
 `well_supported = yes`: FILTER is PASS or empty, depth from 10, GQ from 20 and share of the variant in the reads from 20 %. If DP or GQ is missing in the VCF, the genotype does not count as supported. Weakly supported findings stay in the list and carry a `?`.
 
+## Unsure according to the caller
+
+call-wgs marks calls with `INFO/UNSURE` whose variant or genotype is not certain, and gives the reason in `INFO/DOUBT`. The report shows such findings with “(unsure)” in every table, sorts them behind the certain ones and counts them in the key findings. A single ACMG SF finding also gets the reason, and its certainty is `none`. `variants.tsv` then has two more columns at the end: `caller_unsure` (`yes`, `no`) and `caller_doubt` (reasons as in the VCF, `.` if only the probability is too low). For a VCF whose header does not declare `UNSURE`, `variants.tsv` is unchanged. `ANNO_UNSICHER=0` ignores the flag.
+
 ## Checked
 
 `anno-wgs-validate bericht` joins the input VCF with the ClinVar VCF itself. All 306,115 pathogenic or likely pathogenic entries from ClinVar 2025-05-04 as an artificial sample: 306,115 found, 0 too many, all stars equal, gene as in ClinVar in 305,998 of 306,080 cases. HG002: 4 of 4.

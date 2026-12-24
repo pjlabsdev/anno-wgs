@@ -23,6 +23,7 @@ Every change made for speed has a switch that restores the old way; the output i
 | `ANNO_HGVSP_PROTEIN` | HGVSp of indels and MNVs from the affected codons as in VEP, not from comparing both proteins |
 | `ANNO_FOLGE` | consequence of indels and MNVs at start and stop as in VEP, not following the effect on the protein |
 | `ANNO_HGVSC_ENDE` | HGVSc at the transcript end as in VEP: missing if the 3' shift goes beyond it, cut off if the variant does |
+| `ANNO_UNSICHER` | the report ignores the flag `UNSURE` of the variant caller |
 | `ANNO_REF_PRUEFEN` | REF is not compared with the reference; lines with a wrong REF get a CSQ as in VEP |
 | `ANNO_HCSQ_RASTER` | HCSQ joins frameshifts only in the same codon, not those that restore the reading frame further on |
 | `ANNO_HGVSG_REPEAT` | HGVSg without repeat notation |

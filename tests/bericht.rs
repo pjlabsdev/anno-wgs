@@ -161,3 +161,40 @@ fn allele_transkript_und_ohne_probe() {
     assert!(v.iter().all(|z| z["zygosity"] == "unknown" && z["well_supported"] == "no"));
     assert!(t["limits"].as_array().unwrap().iter().any(|l| l["text"]["key"] == "limit-nosample"));
 }
+
+/// Unsicher laut Caller (INFO/UNSURE): markiert, gezählt, nie als sicher; ohne die Angabe im
+/// Kopf der VCF bleibt alles wie zuvor.
+#[test]
+fn unsicher_laut_caller() {
+    let stopp = |gen: &str| csq("stop_gained", "HIGH", gen, "protein_coding", "c.4C>T", "p.Gln2Ter", 1, "", true);
+    let het = "0/1:30:99:15,15";
+    let zeilen = [
+        zeile(10, "G", &stopp("BRCA1"), &format!("{PATH2};UNSURE;DOUBT=SHARE"), het),
+        zeile(20, "G", &stopp("BRCA2"), PATH2, het),
+        zeile(30, "G", &stopp("GENA"), ";UNSURE", het),
+        zeile(40, "G", &stopp("GENB"), "", het),
+    ];
+    let kopf = format!("##INFO=<ID=UNSURE,Number=0,Type=Flag,Description=\"x\">\n##INFO=<ID=DOUBT,Number=1,Type=String,Description=\"x\">\n{PROBE}");
+    let (t, v, html) = lauf("unsicher", &kopf, &zeilen);
+    let sp = |k: &str| v.iter().map(|z| z[k].clone()).collect::<Vec<_>>();
+    assert_eq!(sp("caller_unsure"), ["yes", "no", "yes", "no"]);
+    assert_eq!(sp("caller_doubt"), ["SHARE", ".", ".", "."]);
+    let aussage = |t: &Value, id: &str| {
+        let a = t["findings"].as_array().unwrap().iter().find(|a| a["id"] == id).unwrap().clone();
+        (anno_wgs::bericht::aufloesen(t["messages"]["de"].as_str().unwrap(), &a["text"]), a["certainty"]["level"].as_str().unwrap().to_string())
+    };
+    let (s, stufe) = aussage(&t, "acmg_BRCA1_10");
+    assert!(s.contains("(unsicher)") && s.ends_with("weniger Reads mit der Variante, als zu einer Kopie passt"), "{s}");
+    assert_eq!(stufe, "none");
+    let (s, stufe) = aussage(&t, "acmg_BRCA2_20");
+    assert!(!s.contains("unsicher"), "{s}");
+    assert_eq!(stufe, "certain");
+    for id in ["clinvar", "high"] {
+        assert!(aussage(&t, id).0.ends_with("Als unsicher gemeldet vom Variantencaller: 1"), "{id}");
+    }
+    assert!(html.contains("(unsure)"));
+
+    let (t, v, _) = lauf("ohne-unsicher", PROBE, &zeilen);
+    assert!(v.iter().all(|z| !z.contains_key("caller_unsure")));
+    assert_eq!(aussage(&t, "acmg_BRCA1_10").1, "certain");
+}

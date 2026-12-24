@@ -88,6 +88,10 @@ development history with every single measurement is in German:
   its own: 306,115 of 306,115 found, 0 extra.
 - `rare_high` follows the joint consequence (HCSQ) where there is one on every copy.
   HG002: 15 instead of 16 rare high-impact variants.
+- Findings that the variant caller flags as unsure (`INFO/UNSURE` of call-wgs) are marked in the
+  tables, sorted behind the certain ones, counted in the key findings and never called certain.
+  `variants.tsv` then has the columns `caller_unsure` and `caller_doubt`. `ANNO_UNSICHER=0`
+  turns it off; without the flag in the VCF header the list is unchanged.
 - Fixed: the report compared the sample number in HCSQ with the sample name and therefore never
   showed joint consequences.
 - Run log `genome.log.v1`, `--trace`, `anno-wgs diag`, fixed error codes `NW-E…`, MCP server
