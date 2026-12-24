@@ -27,7 +27,7 @@ Reading or writing failed: drive disconnected, network drive gone or disk full. 
 Genome build not supported: VCF or FASTA are on neither GRCh38 nor GRCh37 (recognised by the lengths of the main chromosomes), mix contigs of two builds, or VCF and reference are on different builds. Give VCF and reference of the same build; convert other builds first. `ANNO_BUILD_PRUEFEN=0` turns the check off (GRCh38 is then assumed).
 
 ## NW-E017
-Data pack cannot be loaded: no connection, the source does not have the file, or neither curl nor wget is present. Check the connection and run the same command again; it resumes. `--source` also takes a local folder ([pack](befehle/paketladen.md)).
+Data pack cannot be loaded: no connection, a proxy or firewall blocks the address, or the source does not have the file. Check the connection and run the same command again; it resumes. `--source` also takes a local folder ([pack](befehle/paketladen.md)).
 
 ## NW-E018
 A pack file does not match the manifest: damaged transfer, outdated or changed file. `anno-wgs pack load FOLDER --replace` loads it again.

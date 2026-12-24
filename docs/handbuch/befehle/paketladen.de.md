@@ -24,7 +24,7 @@ Die englischen Namen gelten ebenso: `pack load`, `check`, `list`, `--replace`, `
 - Nach einem Abbruch setzt derselbe Befehl am letzten Byte fort. Während eines Laufs gibt es bis zu fünf Versuche je Stück.
 - Eine Datei mit falschem Inhalt wird nicht ungefragt überschrieben (NW-E018), nur mit `--ersetzen`. Eine eigene ClinVar-Fassung bleibt.
 - `--quelle` nimmt eine andere Adresse oder einen Ordner mit denselben Dateien (auch `ANNO_PAKET_QUELLE`).
-- Das Laden übernimmt `curl` (auf macOS, Windows 10 und neuer und den meisten Linux-Systemen vorhanden), sonst `wget`. Übertragen wird nur die Anfrage nach den Paketdateien, nie Daten des Nutzers.
+- Das Programm lädt selbst über HTTPS, mit den Zertifikaten des Systems und dem Proxy aus `HTTPS_PROXY`. `ANNO_LADEN_RUST=0` nimmt stattdessen `curl` oder `wget`; ebenso Prozessoren ohne AES und AVX2. Übertragen wird nur die Anfrage nach den Paketdateien, nie Daten des Nutzers.
 - Fortschritt mit Bytes und Restzeit steht im [Protokoll](../formate/protokoll.de.md) (`<ordner>/paket.log.jsonl` oder `--log`), Schritt `pack_download`.
 - Rückgabe 0: vollständig und geprüft; 1: Fehler ([NW-E017, NW-E018](../fehler.de.md)).
 

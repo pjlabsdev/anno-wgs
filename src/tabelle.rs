@@ -376,9 +376,15 @@ pub struct Schreiber<W: Write> {
     warte: Vec<(String, Vec<Zeile>)>,
     threads: usize,
     v2: bool,
+    /// jeden gepackten Block zurücklesen und vergleichen
+    pruefen: bool,
 }
 
 impl<W: Write> Schreiber<W> {
+    pub fn mit_pruefung(mut self) -> Self {
+        self.pruefen = true;
+        self
+    }
     /// Blöcke auf so vielen Threads packen (LZMA2 Stufe 9 ist der teure Schritt).
     pub fn mit_threads(mut self, t: usize) -> Self {
         self.threads = t.max(1);
@@ -390,7 +396,7 @@ impl<W: Write> Schreiber<W> {
     }
     pub fn mit_format(mut w: W, felder: &[&str], v2: bool) -> io::Result<Self> {
         w.write_all(if v2 { MAGIC2 } else { MAGIC })?;
-        Ok(Schreiber { w, pos: 8, felder: felder.iter().map(|s| s.to_string()).collect(), bloecke: Vec::new(), chrom: String::new(), puffer: Vec::new(), warte: Vec::new(), threads: 1, v2 })
+        Ok(Schreiber { w, pos: 8, felder: felder.iter().map(|s| s.to_string()).collect(), bloecke: Vec::new(), chrom: String::new(), puffer: Vec::new(), warte: Vec::new(), threads: 1, v2, pruefen: false })
     }
     pub fn add(&mut self, chrom: &str, z: Zeile) -> io::Result<()> {
         if chrom != self.chrom {
@@ -430,9 +436,16 @@ impl<W: Write> Schreiber<W> {
     fn schreiben(&mut self) -> io::Result<()> {
         let nf = self.felder.len();
         let warte = std::mem::take(&mut self.warte);
-        let v2 = self.v2;
+        let (v2, pruefen) = (self.v2, self.pruefen);
+        let packen = move |zs: &[Zeile]| {
+            let b = if v2 { block_kodieren2(zs, nf)? } else { block_kodieren(zs, nf)? };
+            if pruefen && block_auszug(&b, v2, zs.len(), nf, None)? != zs {
+                return Err(fehler("table: packed block differs"));
+            }
+            Ok(b)
+        };
         let gepackt: Vec<io::Result<Vec<u8>>> = std::thread::scope(|sc| {
-            let h: Vec<_> = warte.iter().map(|(_, zs)| sc.spawn(move || if v2 { block_kodieren2(zs, nf) } else { block_kodieren(zs, nf) })).collect();
+            let h: Vec<_> = warte.iter().map(|(_, zs)| sc.spawn(move || packen(zs))).collect();
             h.into_iter().map(|x| x.join().unwrap()).collect()
         });
         for ((chrom, zs), b) in warte.into_iter().zip(gepackt) {
@@ -1047,27 +1060,49 @@ pub fn clinvar_zeile(l: &[u8]) -> Option<(String, Zeile)> {
 }
 
 pub fn clinvar_packen(inp: &str, out: &str) -> io::Result<u64> {
+    clinvar_schreiben(inp, out, None)
+}
+
+/// ClinVar gleich in Format 2 packen, auf `threads` Threads, jeder Block zurückgelesen und
+/// verglichen: dieselbe Datei wie `clinvar_packen` und danach `umpacken`, das jeden Block
+/// zweimal packt. Im Speicher liegt immer nur ein Chromosom.
+pub fn clinvar_packen_direkt(inp: &str, out: &str, threads: usize) -> io::Result<u64> {
+    clinvar_schreiben(inp, out, Some(threads))
+}
+
+fn clinvar_schreiben(inp: &str, out: &str, direkt: Option<usize>) -> io::Result<u64> {
     let mut r = gc_io::vcf::Reader::open(inp, 3)?;
+    let tmp = format!("{out}.tmp");
+    let w = std::io::BufWriter::with_capacity(1 << 22, std::fs::File::create(&tmp)?);
+    let mut s = match direkt {
+        Some(t) => Schreiber::mit_format(w, &["ID", "INFO"], true)?.mit_threads(t).mit_pruefung(),
+        None => Schreiber::new(w, &["ID", "INFO"])?,
+    };
+    let mut n = 0u64;
+    let mut ablegen = |je: &mut Vec<(String, Vec<Zeile>)>| -> io::Result<()> {
+        for (c, mut zs) in je.drain(..) {
+            // Kürzen auf die minimale Form kann die Position nach hinten schieben.
+            zs.sort_by_key(|z| z.pos);
+            for z in zs {
+                s.add(&c, z)?;
+                n += 1;
+            }
+        }
+        Ok(())
+    };
     let mut je: Vec<(String, Vec<Zeile>)> = Vec::new();
     let mut line = Vec::new();
     while r.read_line(&mut line)? {
         let Some((c, z)) = clinvar_zeile(&line) else { continue };
         if je.last().map(|x| &x.0) != Some(&c) {
+            if direkt.is_some() {
+                ablegen(&mut je)?;
+            }
             je.push((c, Vec::new()));
         }
         je.last_mut().unwrap().1.push(z);
     }
-    let tmp = format!("{out}.tmp");
-    let mut s = Schreiber::new(std::io::BufWriter::with_capacity(1 << 22, std::fs::File::create(&tmp)?), &["ID", "INFO"])?;
-    let mut n = 0u64;
-    for (c, mut zs) in je {
-        // Kürzen auf die minimale Form kann die Position nach hinten schieben.
-        zs.sort_by_key(|z| z.pos);
-        for z in zs {
-            s.add(&c, z)?;
-            n += 1;
-        }
-    }
+    ablegen(&mut je)?;
     s.finish()?;
     std::fs::rename(&tmp, out)?;
     Ok(n)

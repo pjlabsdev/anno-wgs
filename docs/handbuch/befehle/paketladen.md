@@ -24,7 +24,7 @@ The German names work too: `paket laden`, `pruefen`, `liste`, `--ersetzen`, `--q
 - After an interruption the same command resumes at the last byte. During a run there are up to five attempts per part.
 - A file with the wrong content is not overwritten unasked (NW-E018), only with `--replace`. Your own ClinVar version stays.
 - `--source` takes another address or a folder with the same files (also `ANNO_PAKET_QUELLE`).
-- The download is done by `curl` (present on macOS, Windows 10 and later and most Linux systems), otherwise by `wget`. Only the request for the pack files is sent, never data of the user.
+- The program loads by itself over HTTPS, with the certificates of the system and the proxy from `HTTPS_PROXY`. `ANNO_LADEN_RUST=0` uses `curl` or `wget` instead; so do processors without AES and AVX2. Only the request for the pack files is sent, never data of the user.
 - Progress with bytes and time left is in the [run log](../formate/protokoll.md) (`<folder>/paket.log.jsonl` or `--log`), step `pack_download`.
 - Exit status 0: complete and checked; 1: error ([NW-E017, NW-E018](../fehler.md)).
 

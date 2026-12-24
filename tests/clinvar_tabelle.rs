@@ -3,7 +3,7 @@
 
 use anno_wgs::annotate::{run, Optionen};
 use anno_wgs::csq::Regeln;
-use anno_wgs::tabelle::{clinvar_packen, clinvar_zeile, Tabelle};
+use anno_wgs::tabelle::{clinvar_packen, clinvar_packen_direkt, umpacken, clinvar_zeile, Tabelle};
 use flate2::read::MultiGzDecoder;
 use std::collections::HashMap;
 use std::fs::File;
@@ -41,6 +41,21 @@ fn info(l: &str) -> HashMap<String, String> {
 
 fn wert<'a>(info: &'a str, k: &str) -> &'a str {
     info.split(';').find_map(|kv| kv.strip_prefix(k).and_then(|x| x.strip_prefix('='))).unwrap_or(".")
+}
+
+/// In einem Durchgang gepackt: dieselbe Datei wie gepackt und umgepackt, bei jeder Thread-Zahl.
+#[test]
+fn clinvar_direkt_gleich() {
+    let dir = std::env::temp_dir().join(format!("anno-wgs-clinvar-direkt-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = |n: &str| dir.join(n).to_string_lossy().into_owned();
+    let n = clinvar_packen(CV, &p("a1")).unwrap();
+    umpacken(&p("a1"), &p("a2"), 2).unwrap();
+    for t in [1, 3] {
+        assert_eq!(clinvar_packen_direkt(CV, &p("b"), t).unwrap(), n);
+        assert!(std::fs::read(p("a2")).unwrap() == std::fs::read(p("b")).unwrap(), "{t} Threads");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

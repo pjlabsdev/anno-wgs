@@ -25,6 +25,8 @@ Every change made for speed has a switch that restores the old way; the output i
 | `ANNO_BUILD_PRUEFEN` | do not check the build of VCF and FASTA (GRCh38 is then assumed) |
 | `ANNO_LANG=de` | language of the messages on the console and first language of the [result page](formate/bericht.md) (`de` or `en`; otherwise from `LANG`, default English). The [run log](formate/protokoll.md) is always English, only the message of an error is in the chosen language |
 | `ANNO_PAKET_QUELLE=<url>` | another source for [`pack load`](befehle/paketladen.md) |
+| `ANNO_CLINVAR_DIREKT=0` | `pack clinvar` packs on one thread and then repacks (same file, slower) |
+| `ANNO_LADEN_RUST=0` | download the data pack with curl or wget instead of the built-in HTTPS client |
 | `ANNO_LADEN_PAUSE_MS=<n>` | pause before the second download attempt in milliseconds (default 1000, doubled after that) |
 | `ANNO_LIFT_WIEDERHOLUNG` | GRCh37: do not check the repeat around indels in the transfer to GRCh38 ([GRCh37](verfahren/grch37.md)) |
 | `ANNO_GCIO` | input and output only as VCF text/gzip |

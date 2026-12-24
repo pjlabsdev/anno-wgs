@@ -27,7 +27,7 @@ Lesen oder Schreiben fehlgeschlagen: Datenträger getrennt, Netzlaufwerk weg ode
 Genome-Build nicht unterstützt: VCF oder FASTA liegen weder auf GRCh38 noch auf GRCh37 (erkannt an den Längen der Hauptchromosomen), mischen Contigs zweier Builds, oder VCF und Referenz gehören zu verschiedenen Builds. VCF und Referenz desselben Builds angeben; andere Builds zuerst umrechnen. `ANNO_BUILD_PRUEFEN=0` schaltet die Prüfung ab (dann gilt GRCh38).
 
 ## NW-E017
-Datenpaket lässt sich nicht laden: keine Verbindung, die Quelle hat die Datei nicht, oder weder curl noch wget ist vorhanden. Verbindung prüfen und denselben Befehl noch einmal starten, er setzt fort. Mit `--quelle` geht auch ein lokaler Ordner ([paket](befehle/paketladen.de.md)).
+Datenpaket lässt sich nicht laden: keine Verbindung, ein Proxy oder eine Firewall sperrt die Adresse, oder die Quelle hat die Datei nicht. Verbindung prüfen und denselben Befehl noch einmal starten, er setzt fort. Mit `--quelle` geht auch ein lokaler Ordner ([paket](befehle/paketladen.de.md)).
 
 ## NW-E018
 Eine Paketdatei passt nicht zum Manifest: beschädigte Übertragung, veraltete oder veränderte Datei. `anno-wgs paket laden ORDNER --ersetzen` lädt sie neu.
