@@ -29,6 +29,9 @@ Every change made for speed has a switch that restores the old way; the output i
 | `ANNO_ALLEL_LINKS` | alleles are trimmed from the left first, as `--minimal` in VEP, and not left-aligned |
 | `ANNO_SPLEISS_LAGE` | the consequence of an indel in a repeat follows its position in the VCF, as in VEP, without the hint `splice_shifted` |
 | `ANNO_STOPP_GLEICH` | consequence of insertions at the stop codon as in VEP, which differs by strand |
+| `ANNO_HGVS_WEIT` | the 3' shift for HGVSc and HGVSg ends after 1000 bases as in VEP; longer duplications are then named as insertions |
+| `ANNO_FOLGE_RAND` | `start_lost` and `stop_lost` as in VEP if the variant reaches beyond the exon or the transcript, and `inframe_deletion` for a shifted reading frame right at the stop codon |
+| `ANNO_STOPP_ERGAENZEN` | if the GTF has no `stop_codon` line, the CDS ends before the stop codon, as in the GTF |
 | `ANNO_UNSICHER` | the report ignores the flag `UNSURE` of the variant caller |
 | `ANNO_REF_PRUEFEN` | REF is not compared with the reference; lines with a wrong REF get a CSQ as in VEP |
 | `ANNO_HCSQ_RASTER` | HCSQ joins frameshifts only in the same codon, not those that restore the reading frame further on |

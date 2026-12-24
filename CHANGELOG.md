@@ -60,6 +60,21 @@ development history with every single measurement is in German:
     result as in a line of its own (`ANNO_ALLEL_LINKS=0`: as VEP `--minimal`).
   - An insertion at the stop codon that leaves the protein unchanged is `stop_retained_variant`
     alone, on both strands (`ANNO_STOPP_GLEICH=0`: as VEP).
+  - A deletion that takes the stop codon and reaches into the intron or beyond the transcript is
+    `stop_lost`, with the start codon `start_lost` (`ANNO_FOLGE_RAND=0`: as VEP, which says
+    `stop_retained_variant` or `coding_sequence_variant`). Around the exon borders at the start and
+    stop codon of all coding transcripts @FALSCH@ of @GEPRUEFT@ consequences were wrong, now 0. Of the
+    ClinVar indels 6 pathogenic and 4 unclear ones gain IMPACT HIGH, none loses it. A shifted
+    reading frame right at the stop codon is no longer called `inframe_deletion`.
+  - GENCODE leaves out the `stop_codon` line for 12 transcripts of version 49, among them KCNIP2,
+    BMPR1B and TRPM1. A stop codon right after the CDS now belongs to it, as in the Ensembl cache
+    and gnomAD; a lost stop there was a `3_prime_UTR_variant` (`ANNO_STOPP_ERGAENZEN=0`: as the GTF).
+  - Duplications of more than 1,000 bases are named `dup`. VEP looks only 1,000 bases ahead for the
+    3' shift and calls them insertions (`ANNO_HGVS_WEIT=0`: as VEP).
+  - All ClinVar names on the MANE transcripts (`anno-wgs-validate clinvar-lesen`, December 2026):
+    each name that differs is put into the sequence to decide which one describes the variant. Of
+    4,691,282 HGVSc names of anno-wgs 0 are wrong; 1,356 ClinVar names describe another change than the
+    ClinVar VCF ([results](validation/results/clinvar_namen/README.md)).
   - Two new checks without VEP over all chromosomes: `anno-wgs-validate hgvs` reads every name,
     position and splice consequence back on the genome, `spiegel` turns everything to the opposite
     strand ([results](validation/results/lage_unabhaengig/README.md)). With all switches at 0 the

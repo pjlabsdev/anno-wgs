@@ -29,7 +29,7 @@ fn schalter_lage() -> bool {
 
 /// Alle Lagen einer Deletion oder Einfügung: wie viele Basen nach links und nach rechts
 /// verschoben die Sequenz gleich bleibt.
-fn spielraum(chrom: &[u8], v: &Var) -> (i64, i64) {
+pub(crate) fn spielraum(chrom: &[u8], v: &Var) -> (i64, i64) {
     let s = if v.r.is_empty() { &v.a } else { &v.r };
     let l = s.len();
     let basis = |i: i64| usize::try_from(i - 1).ok().and_then(|i| chrom.get(i)).copied();
@@ -40,7 +40,7 @@ fn spielraum(chrom: &[u8], v: &Var) -> (i64, i64) {
 }
 
 /// Variante um `k` Basen nach rechts verschoben (negativ: nach links).
-fn verschoben(v: &Var, k: i64) -> Var {
+pub(crate) fn verschoben(v: &Var, k: i64) -> Var {
     let dreh = |s: &[u8]| {
         let mut s = s.to_vec();
         if !s.is_empty() {
@@ -110,7 +110,9 @@ fn massgeblich(tx: &Tx, v: &Var, chrom: &[u8]) -> Wahl {
         return Wahl::default();
     }
     let (mut l, mut r) = spielraum(chrom, v);
-    if tx.has_frameshift_intron {
+    // Eine lange Verdopplung reicht über den Sprung hinweg; da zählt wieder das Genom.
+    let sprung = tx.has_frameshift_intron && !(v.a.len() >= 30 && l + r >= v.a.len() as i64 && crate::hgvs::schalter_hgvs_weit());
+    if sprung {
         let (von, bis) = (v.start.min(v.end), v.start.max(v.end));
         for &(s, e) in tx.introns.iter().filter(|i| i.1 - i.0 < 13) {
             if bis < s {
@@ -142,7 +144,7 @@ fn massgeblich(tx: &Tx, v: &Var, chrom: &[u8]) -> Wahl {
     } else {
         lagen.clone().find(|&k| matches!(bei(k), Ort::Intron(_))).or_else(|| lagen.find(|&k| bei(k) == Ort::Spleiss)).unwrap_or(letzte)
     };
-    if !tx.has_frameshift_intron && matches!(bei(k), Ort::Exon(_) | Ort::Intron(_)) && geschwaecht(tx, v, chrom, (l, r), k) {
+    if !sprung && matches!(bei(k), Ort::Exon(_) | Ort::Intron(_)) && geschwaecht(tx, v, chrom, (l, r), k) {
         if let Some(j) = alle.clone().find(|&k| bei(k) == Ort::Spleiss) {
             return match bei(k) {
                 Ort::Exon(_) => Wahl { lage: hin(k), dazu: Some(verschoben(v, j)), spleiss: true },
@@ -151,7 +153,7 @@ fn massgeblich(tx: &Tx, v: &Var, chrom: &[u8]) -> Wahl {
         }
     }
     // Meist liegen alle Lagen im selben Exon oder Intron; dann ist nichts abzusuchen.
-    let spleiss = !tx.has_frameshift_intron && !matches!(ort(tx, v.start - l, v.end + r), Ort::Exon(_) | Ort::Intron(_)) && alle.clone().any(|k| bei(k) == Ort::Spleiss);
+    let spleiss = !sprung && !matches!(ort(tx, v.start - l, v.end + r), Ort::Exon(_) | Ort::Intron(_)) && alle.clone().any(|k| bei(k) == Ort::Spleiss);
     Wahl { lage: hin(k), dazu: None, spleiss }
 }
 

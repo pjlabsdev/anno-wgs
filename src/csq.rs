@@ -1372,7 +1372,15 @@ impl<'a> Ctx<'a> {
             self.wirkung_in_vcf_lage();
             if let Some(w) = self.wirkung.filter(|_| self.v.r.len() != 1 || self.v.a.len() != 1) {
                 let neuer_stopp = self.pep_alleles().is_some_and(|(r, a)| has_star(&a) && !has_star(&r));
-                crate::hgvs::folge_anpassen(&mut o.consequences, w, neuer_stopp, self.v.r.is_empty() && !self.v.a.len().is_multiple_of(3));
+                let raster = |x: usize| !x.is_multiple_of(3);
+                crate::hgvs::folge_anpassen(&mut o.consequences, w, neuer_stopp, self.v.r.is_empty() && raster(self.v.a.len()), self.v.a.is_empty() && raster(self.v.r.len()));
+            }
+        }
+        if let (true, Some(c)) = (self.v116() && self.pre.within_feature, chrom) {
+            crate::hgvs::codon_verloren(self.tx, self.v, c, &mut o.consequences);
+            // Endet das CDS mitten im Codon (MT-CO3), nennt VEP die Rasterverschiebung nur auf dem Plusstrang.
+            if o.consequences == ["stop_gained"] && self.v.r.is_empty() && !self.v.a.len().is_multiple_of(3) && crate::hgvs::schalter_folge_rand() {
+                o.consequences.push("frameshift_variant");
             }
         }
         let p = self.pre;

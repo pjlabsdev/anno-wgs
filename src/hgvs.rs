@@ -1,7 +1,7 @@
 //! HGVS-Schreibweise auf Transkript (c./n.) und Protein (p.) wie Ensembl VEP
 //! (`TranscriptVariationAllele::hgvs_transcript` und `hgvs_protein`). Indels
 //! werden vorher im Genom in 3'-Richtung des Transkripts verschoben
-//! (`_genomic_shift`, Fenster 1000 Basen).
+//! (`_genomic_shift`; VEP sieht nur 1000 Basen weit, hier endet die Suche erst mit der Wiederholung).
 
 use crate::csq::{alternate_cds, codon_pep, is_unambiguous, mt_start, perl_substr, protein, Ctx, Var};
 use crate::seq::{revcomp, seq3, CodonTable};
@@ -17,12 +17,38 @@ pub struct Shift {
     pub hgvs_allele: Vec<u8>,
 }
 
-/// `_genomic_shift` + `perform_shift`. `strand` ist der Strang des Transkripts.
-pub fn genomic_shift(chrom: &[u8], start: i64, end: i64, r: &[u8], a: &[u8], strand: i8) -> Option<Shift> {
+/// Schalter `ANNO_HGVS_WEIT=0`: höchstens 1000 Basen nach 3' schieben wie VEP. Eine Verdopplung von
+/// mehr als 1000 Basen heißt dann Einfügung an einer Stelle mitten in der zweiten Kopie.
+pub(crate) fn schalter_hgvs_weit() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_HGVS_WEIT").map(|x| x != "0").unwrap_or(true))
+}
+
+/// `_genomic_shift` + `perform_shift`. `strand` ist der Strang des Transkripts. `weit`: ohne die
+/// Grenze von VEP bei 1000 Basen.
+pub fn genomic_shift(chrom: &[u8], start: i64, end: i64, r: &[u8], a: &[u8], strand: i8, weit: bool) -> Option<Shift> {
     let ins = r.is_empty() && !a.is_empty();
     let del = a.is_empty() && !r.is_empty();
     if !ins && !del {
         return None;
+    }
+    if weit && schalter_hgvs_weit() {
+        let mut seq = if del { r.to_vec() } else { a.to_vec() };
+        let l = seq.len();
+        // Hinter 1000 Basen endet die Suche auch an einer Lücke (N) der Referenz.
+        let gleich = |i: usize, x: u8, y: u8| x == y && (i < 1000 || x != b'N');
+        let k = if strand > 0 {
+            chrom.get(end.max(0) as usize..).unwrap_or(&[]).iter().enumerate().take_while(|&(i, &c)| gleich(i, seq[i % l], c)).count()
+        } else {
+            chrom.get(..(start - 1).max(0) as usize).unwrap_or(&[]).iter().rev().enumerate().take_while(|&(i, &c)| gleich(i, seq[l - 1 - i % l], c)).count()
+        };
+        if strand > 0 {
+            seq.rotate_left(k % l);
+        } else {
+            seq.rotate_right(k % l);
+        }
+        let hgvs_allele = if del { b"-".to_vec() } else { seq.clone() };
+        return Some(Shift { len: k as i64, seq, hgvs_allele });
     }
     let n = chrom.len() as i64;
     let get = |s: i64, e: i64| -> Vec<u8> {
@@ -222,12 +248,12 @@ fn schalter_folge() -> bool {
 /// Folge an die Wirkung auf das Protein anpassen. VEP entscheidet an Start und Stopp nach
 /// den betroffenen Codons der unverschobenen Lage und liegt bei Indels manchmal daneben:
 /// start_lost bei c.1dup, kein stop_lost bei TAG>ACC, stop_retained trotz Verkürzung.
-pub(crate) fn folge_anpassen(f: &mut Vec<&'static str>, w: Wirkung, neuer_stopp: bool, raster: bool) {
+pub(crate) fn folge_anpassen(f: &mut Vec<&'static str>, w: Wirkung, neuer_stopp: bool, raster: bool, raster_weg: bool) {
     if !schalter_folge() {
         return;
     }
     if schalter_stopp_gleich() {
-        stopp_gleich(f, w, neuer_stopp, raster);
+        stopp_gleich(f, w, neuer_stopp, raster, raster_weg);
     }
     // VEP findet für manche MNV am Stopp gar keine Folge und nennt sie dann intergenic_variant.
     if f[..] == ["intergenic_variant"] {
@@ -279,6 +305,76 @@ pub(crate) fn folge_anpassen(f: &mut Vec<&'static str>, w: Wirkung, neuer_stopp:
     f.sort_by_key(|t| crate::csq::rank(t));
 }
 
+/// Schalter `ANNO_FOLGE_RAND=0`: Reicht die Variante über ein Transkriptende oder in ein Intron,
+/// bleibt die Folge am Start- und Stoppcodon wie in VEP.
+pub(crate) fn schalter_folge_rand() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_FOLGE_RAND").map(|x| x != "0").unwrap_or(true))
+}
+
+/// Start- oder Stoppcodon durch eine Variante verloren, die nicht ganz in einem Exon liegt. Dafür
+/// kennt VEP keine Lage im CDS: Eine Deletion über das Transkriptende hinaus, die das Stoppcodon
+/// mitnimmt, heißt dort `stop_retained_variant`, mit dem Startcodon nur `coding_sequence_variant`.
+/// Lässt eine gleichwertige Lage das Codon ganz, ist es nach der Änderung noch da.
+pub(crate) fn codon_verloren(tx: &crate::tx::Tx, v: &Var, chrom: &[u8], f: &mut Vec<&'static str>) {
+    let Some((c0, c1)) = tx.coding.filter(|c| v.end >= v.start && v.start <= c.1 && v.end >= c.0) else { return };
+    // In einem Exon entscheidet das Protein. Ist dort der Start verloren, bleibt nur der Stopp zu klären.
+    let im_exon = tx.exons.iter().any(|e| e.0 <= v.start && v.end <= e.1);
+    if (im_exon && !(f.contains(&"start_lost") && f.contains(&"stop_retained_variant"))) || f.contains(&"transcript_ablation") || !schalter_folge_rand() {
+        return;
+    }
+    let plus = tx.strand > 0;
+    // Die ersten oder letzten drei Basen des CDS am Genom, vom Rand nach innen.
+    let codon = |anfang: bool| -> Vec<i64> {
+        let mut e: Vec<(i64, i64)> = tx.exons.iter().map(|e| (e.0.max(c0), e.1.min(c1))).filter(|e| e.0 <= e.1).collect();
+        if !anfang {
+            e.reverse();
+        }
+        e.iter().flat_map(|&(a, b)| (0..(b - a + 1).min(3)).map(move |k| if plus == anfang { a + k } else { b - k })).take(3).collect()
+    };
+    let start = codon(true);
+    let mut stopp = codon(false);
+    stopp.reverse();
+    // Neues Codon; None: Basen fehlen. Bei gleicher Länge zählt jede Base für sich.
+    let neu = |v: &Var, c: &[i64], alt: &[u8]| -> Option<Vec<u8>> {
+        c.iter().zip(alt).map(|(&g, &b)| {
+            if g < v.start || g > v.end {
+                return Some(b);
+            }
+            let x = if v.a.len() == v.r.len() { v.a[(g - v.start) as usize] } else { return None };
+            Some(if plus { x } else { revcomp(&[x])[0] })
+        }).collect()
+    };
+    let tr = &tx.translateable[..];
+    let code = crate::seq::CodonTable(tx.table);
+    let (l, r) = if v.a.is_empty() { crate::lage::spielraum(chrom, v) } else { (0, 0) };
+    let da = |c: &[i64], alt: &[u8], gut: &dyn Fn(&[u8]) -> bool| (-l..=r).any(|k| neu(&crate::lage::verschoben(v, k), c, alt).is_some_and(|x| gut(&x)));
+    let hat_start = !tx.cds_start_nf && tx.start_phase <= 0 && start.len() == 3 && tr.len() >= 3;
+    let start_weg = hat_start && !da(&start, &tr[..3], &|c| *c == tr[..3] || (mt_start(tx, tr) && mt_start(tx, c)));
+    let stopp_weg = tr.len().is_multiple_of(3) && tr.len() >= 6 && stopp.len() == 3 && code.is_stop(&tr[tr.len() - 3..]) && !da(&stopp, &tr[tr.len() - 3..], &|c| code.is_stop(c));
+    if !im_exon {
+        // Zwei Exons mit einer Lücke von wenigen Basen: VEP rechnet darüber hinweg und trifft das Codon daneben.
+        let n = f.len();
+        f.retain(|x| !(*x == "start_lost" && hat_start && !start_weg || *x == "stop_lost" && !stopp_weg));
+        if f.len() < n && f.iter().all(|x| x.contains("UTR") || x.contains("intron") || x.contains("splice")) {
+            f.push("coding_sequence_variant");
+        }
+    }
+    let mut setze = |weg: &str, dazu: &'static str| {
+        f.retain(|x| *x != weg);
+        if !f.contains(&dazu) {
+            f.push(dazu);
+        }
+    };
+    if start_weg && !im_exon {
+        setze("start_retained_variant", "start_lost");
+    }
+    if stopp_weg {
+        setze("stop_retained_variant", "stop_lost");
+    }
+    f.sort_by_key(|t| crate::csq::rank(t));
+}
+
 /// Schalter `ANNO_STOPP_GLEICH=0`: Folge von Einfügungen am Stoppcodon wie bisher.
 fn schalter_stopp_gleich() -> bool {
     static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -289,7 +385,7 @@ fn schalter_stopp_gleich() -> bool {
 /// nennt deshalb für dieselbe Änderung einmal stop_retained_variant und einmal nicht.
 /// Hier entscheidet das Protein: Ist es gleich, bleibt nur der Stopp erhalten (taa>taGCTAa ist
 /// keine inframe_insertion); ist das Raster verschoben, kann er nicht erhalten sein.
-fn stopp_gleich(f: &mut Vec<&'static str>, w: Wirkung, neuer_stopp: bool, raster: bool) {
+fn stopp_gleich(f: &mut Vec<&'static str>, w: Wirkung, neuer_stopp: bool, raster: bool, raster_weg: bool) {
     const LAENGE: &[&str] = &["frameshift_variant", "inframe_insertion", "inframe_deletion", "protein_altering_variant", "coding_sequence_variant"];
     let hat = |f: &Vec<&'static str>, x: &str| f.contains(&x);
     let dazu = match w {
@@ -301,6 +397,8 @@ fn stopp_gleich(f: &mut Vec<&'static str>, w: Wirkung, neuer_stopp: bool, raster
             }
             "frameshift_variant"
         }
+        // Die Länge ist kein Vielfaches von drei, "inframe" also falsch, auch wenn gleich ein Stopp folgt.
+        Wirkung::StoppWeg | Wirkung::StoppNeu if schalter_folge_rand() && ((raster && hat(f, "inframe_insertion")) || (raster_weg && hat(f, "inframe_deletion"))) => "frameshift_variant",
         Wirkung::StoppWeg if raster && hat(f, "inframe_insertion") => "frameshift_variant",
         Wirkung::StoppNeu if raster && f[..] == ["stop_gained"] => "frameshift_variant",
         _ => return,
@@ -436,7 +534,7 @@ impl<'a> Ctx<'a> {
         if !self.var_class_indel() {
             return None;
         }
-        genomic_shift(chrom, self.v.start, self.v.end, &self.v.r, &self.v.a, self.tx.strand)
+        genomic_shift(chrom, self.v.start, self.v.end, &self.v.r, &self.v.a, self.tx.strand, self.v116())
     }
 
     /// `_get_cDNA_position` für eine Position im Transkriptausschnitt (1-basiert).
@@ -1483,7 +1581,7 @@ pub fn hgvsg(chrom: &[u8], acc: &str, v: &Var) -> Option<String> {
     if r.len() == 1 && a.len() == 1 {
         return Some(format!("{acc}:g.{}{}>{}", v.start, r[0] as char, a[0] as char));
     }
-    let sh = genomic_shift(chrom, v.start, v.end, r, a, 1);
+    let sh = genomic_shift(chrom, v.start, v.end, r, a, 1, true);
     // Wiederholungsschreibweise (HGVS, wie ClinVar): Einheit ab 2 Basen, Trakt
     // aus vollständigen Kopien, der am 3'-verschobenen Ende des Ereignisses endet.
     let repeat = |seqx: &[u8], last: i64| -> Option<(Vec<u8>, i64, i64)> {

@@ -118,7 +118,7 @@ impl<'a> Pruefer<'a> {
         let mut o = Vec::new();
         for (i, c) in s.as_chunks::<3>().0.iter().enumerate() {
             let a = match self.aa(c) {
-                b'*' if sec.contains(&i) => b'U',
+                b'*' if sec.contains(&i) && (*c == *b"TGA" || self.tx.table == 2) => b'U',
                 _ if i == 0 => b'M',
                 a => a,
             };
@@ -192,6 +192,63 @@ impl<'a> Pruefer<'a> {
         Some(Befund { art: "HGVSc über ein Transkriptende", fehler })
     }
 
+    /// Variante, die über ein Transkriptende oder eine Exongrenze reicht: Start- und Stoppcodon sind
+    /// verloren, wenn jede gleichwertige Lage sie verändert. Liegt eine der Lagen ganz in einem Exon,
+    /// entscheidet dort das Protein.
+    pub fn pruefe_codons(&self, chrom: &[u8], v: &Var, o: &TxOut) -> Vec<Befund> {
+        let tx = self.tx;
+        let innen = |v: &Var| tx.exons.iter().any(|e| e.0 <= v.start && v.end <= e.1);
+        if v.r.is_empty() || v.end < tx.start || v.start > tx.end || innen(v) {
+            return Vec::new();
+        }
+        // Bei gleicher Länge zählen die Basen einzeln, sonst ist jedes berührte Codon verändert.
+        let codon = |von: usize, v: &Var| -> Option<Vec<u8>> {
+            (von..von + 3).map(|i| {
+                let mut vor = 0;
+                let &(s, e) = tx.exons.iter().find(|&&(s, e)| { vor += (e - s + 1) as usize; i < vor })?;
+                let k = (vor - 1 - i) as i64;
+                let g = if tx.strand > 0 { e - k } else { s + k };
+                if g < v.start || g > v.end {
+                    return Some(tx.spliced[i]);
+                }
+                let b = v.a.get((g - v.start) as usize).filter(|_| v.a.len() == v.r.len())?;
+                Some(if tx.strand > 0 { *b } else { gegenstrang(&[*b])[0] })
+            }).collect()
+        };
+        let mut lagen = vec![v.clone()];
+        if v.a.is_empty() {
+            for d in [1, -1] {
+                let mut w = v.clone();
+                loop {
+                    let (raus, rein) = if d > 0 { (w.start, w.end + 1) } else { (w.end, w.start - 1) };
+                    if chrom.get(raus as usize - 1) != chrom.get(rein as usize - 1) {
+                        break;
+                    }
+                    (w.start, w.end) = (w.start + d, w.end + d);
+                    lagen.push(w.clone());
+                }
+            }
+        }
+        // Nimmt eine der Lagen das ganze Transkript mit, ist transcript_ablation die Folge.
+        if lagen.iter().any(|w| w.start <= tx.start && w.end >= tx.end) {
+            return Vec::new();
+        }
+        if let Some(w) = lagen.iter().find(|w| innen(w)) {
+            return self.pruefe(w, o);
+        }
+        let start_weg = lagen.iter().all(|w| codon(self.cs, w).is_none_or(|c| c != tx.spliced[self.cs..self.cs + 3] && !(tx.table == 2 && c.starts_with(b"AT") && tx.spliced[self.cs..].starts_with(b"AT"))));
+        let stopp_weg = self.stopp && lagen.iter().all(|w| codon(self.ce - 3, w).is_none_or(|c| self.aa(&c) != b'*'));
+        let hat = |x: &str| o.consequences.contains(&x);
+        let mut falsch = Vec::new();
+        if start_weg != hat("start_lost") || (start_weg && hat("start_retained_variant")) {
+            falsch.push(format!("Start {}", if start_weg { "verloren" } else { "erhalten" }));
+        }
+        if stopp_weg != hat("stop_lost") || (stopp_weg && hat("stop_retained_variant")) {
+            falsch.push(format!("Stopp {}", if stopp_weg { "verloren" } else { "erhalten" }));
+        }
+        vec![Befund { art: "Start und Stopp über eine Exongrenze", fehler: (!falsch.is_empty()).then(|| falsch.join(", ")) }]
+    }
+
     /// Alle Prüfungen für eine Variante, die ganz in einem Exon liegt.
     pub fn pruefe(&self, v: &Var, o: &TxOut) -> Vec<Befund> {
         let Some((mt, os)) = self.einsetzen(v) else { return Vec::new() };
@@ -232,6 +289,12 @@ impl<'a> Pruefer<'a> {
         let start_da = vor_gleich && (mt.get(cs..cs + 3) == ref_cds.get(..3) || (self.tx.table == 2 && ref_cds.starts_with(b"AT") && mt[cs..].starts_with(b"AT") && mt.len() > cs + 2));
         let nur_utr = !start_da && os < cs + 3 && mt.len() >= ref_cds.len() && mt.ends_with(ref_cds);
         let start_da = nur_utr || start_da;
+        // Löscht auch die Lage am weitesten 3' das Startcodon und setzt erst das nächste Exon wieder ein
+        // ATG dahin (c.-1_3del am Exonende), gilt der Start am Genom als verloren.
+        let ueber_start = |h: &str| h.starts_with('-') && h.contains("del") && h.split_once('_').is_some_and(|x| x.1.starts_with(|c: char| c.is_ascii_digit()));
+        if start_da && hat("start_lost") && name(&o.hgvsc).is_some_and(|h| ueber_start(&h)) {
+            return aus;
+        }
         if nur_utr || !start_da {
             let soll = if nur_utr { "Met1=" } else { "Met1?" };
             let andere = self.tx.table == 2 || self.tx.non_atg_start;
@@ -309,6 +372,15 @@ impl<'a> Pruefer<'a> {
         }
         melde("Folge am Protein", falsch.is_empty(), &|| falsch.join(", "));
         aus
+    }
+
+    /// Passt ein fremder Proteinname (ohne `p.`) zur Variante? None: nicht prüfbar.
+    pub fn passt_p(&self, v: &Var, h: &str) -> Option<bool> {
+        let (mt, os) = self.einsetzen(v)?;
+        if os < self.cs + 3 || os >= self.ce || !self.normal() || (!self.sec.is_empty() && v.r.len() != v.a.len()) {
+            return None;
+        }
+        self.lies_p(h, &self.uebersetze(&mt[self.cs..], &self.sec))
     }
 
     /// Protein mit genau einem Stopp, am Ende des CDS.
@@ -476,7 +548,7 @@ pub struct Aenderung {
 
 impl Aenderung {
     /// Ohne gemeinsamen Anfang und gemeinsames Ende. None: ändert nichts.
-    fn knapp(&self, chrom: &[u8]) -> Option<Aenderung> {
+    pub fn knapp(&self, chrom: &[u8]) -> Option<Aenderung> {
         let alt = chrom.get(self.von as usize - 1..self.bis as usize)?;
         let n = gemeinsam(alt, &self.neu);
         let (a, b) = (&alt[n..], &self.neu[n..]);
@@ -486,7 +558,7 @@ impl Aenderung {
     }
 
     /// Dieselbe Sequenz? Verglichen wird im Bereich, den beide zusammen berühren.
-    fn gleich(&self, andere: &Aenderung, chrom: &[u8]) -> bool {
+    pub fn gleich(&self, andere: &Aenderung, chrom: &[u8]) -> bool {
         let (lo, hi) = (self.von.min(andere.von), self.bis.max(andere.bis).max(self.von.max(andere.von) - 1));
         let ganz = |x: &Aenderung| Some([chrom.get(lo as usize - 1..x.von as usize - 1)?, &x.neu, chrom.get(x.bis as usize..hi as usize)?].concat());
         ganz(self).is_some_and(|x| ganz(andere) == Some(x))
@@ -1035,6 +1107,47 @@ pub fn an_den_enden(seq: &[u8], t: &Tx) -> Vec<(i64, Vec<u8>, Vec<u8>)> {
     aus
 }
 
+/// Deletionen und Ersetzungen vom Start- oder Stoppcodon über die nächste Grenze seines Exons
+/// hinaus, auch knapp daneben, sodass das Codon ganz bleibt.
+pub fn ueber_die_grenzen(seq: &[u8], t: &Tx) -> Vec<(i64, Vec<u8>, Vec<u8>)> {
+    let mut aus = Vec::new();
+    let Some((c0, c1)) = t.coding else { return aus };
+    for c in [c0, c1] {
+        let Some(&(s, e)) = t.exons.iter().find(|e| e.0 <= c && c <= e.1) else { continue };
+        for (rand, richtung) in [(s, -1i64), (e, 1)] {
+            for weit in [1, 7, 30] {
+                for innen in -4..=4i64 {
+                    let (a, b) = if richtung < 0 { (rand - weit, c + innen) } else { (c + innen, rand + weit) };
+                    if a < 3 || b < a || b - a > 5000 || b as usize >= seq.len() {
+                        continue;
+                    }
+                    let r = seq[a as usize - 2..b as usize].to_vec();
+                    aus.push((a - 1, r.clone(), r[..1].to_vec()));
+                    aus.push((a - 1, r.clone(), [&r[..1], b"CT"].concat()));
+                    if b - a < 60 {
+                        aus.push((a - 1, r.clone(), [&r[..1], &gegenstrang(&r[1..])[..]].concat()));
+                    }
+                }
+            }
+        }
+    }
+    // Rund um Start- und Stoppcodon Deletionen und Verdopplungen von 1 bis 5 und 8 Basen.
+    for c in [c0, c1] {
+        for von in c - 6..=c + 6 {
+            for l in [1, 2, 3, 4, 5, 8] {
+                if von < 2 || (von + l) as usize > seq.len() {
+                    continue;
+                }
+                let r = seq[von as usize - 2..(von - 1 + l) as usize].to_vec();
+                aus.push((von - 1, r.clone(), r[..1].to_vec()));
+                aus.push((von - 1, r[..1].to_vec(), r));
+            }
+        }
+    }
+    aus.retain(|x| x.1 != x.2 && !x.1.contains(&b'N') && !x.2.contains(&b'N'));
+    aus
+}
+
 /// Spiegelprobe: Chromosom, Transkripte und Varianten auf den Gegenstrang gedreht müssen dieselben
 /// Folgen und Namen ergeben. In der VCF liegt ein Indel immer links, also auf dem einen Strang am
 /// Anfang und auf dem anderen am Ende einer Wiederholung; das Ergebnis darf daran nicht hängen.
@@ -1176,6 +1289,15 @@ pub fn simuliere_breit(seq: &[u8], txs: &[Tx], n: usize, saat: u64) -> Vec<(i64,
         if r != al && !r.contains(&b'N') && !al.contains(&b'N') {
             aus.insert((p, r, al));
         }
+    }
+    // Lange Deletionen und Verdopplungen, auch über ganze Exons: VEP schiebt nur 1000 Basen weit.
+    for _ in 0..n / 200 {
+        let t = &txs[z.bis(txs.len())];
+        let e = t.exons[z.bis(t.exons.len())];
+        let lang = 900 + z.bis(5000);
+        let p = (e.1 - z.bis(lang) as i64).max(2);
+        let Some(r) = seq.get(p as usize - 1..p as usize + lang).filter(|r| !r.contains(&b'N')) else { continue };
+        aus.insert(if z.bis(2) == 0 { (p, r.to_vec(), r[..1].to_vec()) } else { (p, r[..1].to_vec(), r.to_vec()) });
     }
     aus.into_iter().collect()
 }

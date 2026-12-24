@@ -13,6 +13,7 @@ Measures against independent truths and against VEP. The numbers in pull request
 | `clinvar ...` | HGVSg against ClinVar |
 | `hgvsg-vep ...` | HGVSg of VEP against ClinVar |
 | `namen ...` | HGVSc/HGVSp against ClinVar names on the MANE transcript |
+| `clinvar-lesen <hgvs4variation.txt.gz> <MANE.summary.txt.gz> <mane.gtf> <fasta> <annotated.vcf> [cases.tsv]` | all ClinVar names on the MANE transcript: put the name of ClinVar and that of anno-wgs into the sequence and decide which one describes the variant |
 | `haplotyp <samples.vcf.gz> <gtf> <fasta> <anno-wgs.vcf.gz> [vep.vcf] [cases.tsv]` | [HCSQ](../verfahren/hcsq.md) from SNVs against phased haplotypes; codons that also hold an indel or MNV are checked by `haplotyp-indel` |
 | `haplotyp-indel <samples.vcf.gz> <gtf> <fasta> <anno-wgs.vcf.gz> [cases.tsv]` | [HCSQ](../verfahren/hcsq.md) with indels and MNVs: put the variants into the mRNA, translate the protein and compare it with the HGVSp |
 | `bericht <PREFIX.variants.tsv> <sample.vcf.gz> <clinvar.vcf.gz> [diff.tsv]` | ClinVar findings of the [report](../formate/bericht.md) against a direct join of the input with the ClinVar VCF |
