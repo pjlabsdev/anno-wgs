@@ -1119,7 +1119,7 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
     let mut w = if o.output == "-" {
         gc_io::vcf::Writer::new(Box::new(BufWriter::with_capacity(1 << 20, std::io::stdout())), header, gc_io::vcf::OutFmt::V, 1, 6)?
     } else {
-        // Stufe der BGZF-Ausgabe (ANNO_GZ_STUFE, Messung im CHANGELOG).
+        // Stufe der BGZF-Ausgabe (ANNO_GZ_STUFE, Messung in docs/entwicklung.de.md).
         let stufe = std::env::var("ANNO_GZ_STUFE").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
         if matches!(out_fmt(&o.output), gc_io::vcf::OutFmt::Z) {
             pr::entscheidung("write", "compression", &format!("BGZF level {stufe}"), "level 6 is the default (ANNO_GZ_STUFE)", J::o(vec![("level", J::U(stufe as u64))]));
