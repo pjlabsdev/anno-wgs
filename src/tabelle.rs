@@ -1071,7 +1071,7 @@ pub fn clinvar_packen_direkt(inp: &str, out: &str, threads: usize) -> io::Result
 }
 
 fn clinvar_schreiben(inp: &str, out: &str, direkt: Option<usize>) -> io::Result<u64> {
-    let mut r = gc_io::vcf::Reader::open(inp, 3)?;
+    let mut r = crate::annotate::vcf_oeffnen(std::path::Path::new(inp), 3)?;
     let tmp = format!("{out}.tmp");
     let w = std::io::BufWriter::with_capacity(1 << 22, std::fs::File::create(&tmp)?);
     let mut s = match direkt {

@@ -14,3 +14,6 @@ HGVSc, HGVSp) sind auf beiden Chromosomen zu 100 % gleich. Die reifen miRNA
 stehen im VEP-Cache (aus miRBase), nicht im GENCODE-GTF.
 
 chr13 und chr17 sind damit verbraucht und gelten ab jetzt als Prüfdaten.
+
+Nachtrag 24.12.2026: Mit der eingebauten Tabelle der reifen miRNA sind es 0 und 52
+([mirna_2026_12](../mirna_2026_12/README.md)).

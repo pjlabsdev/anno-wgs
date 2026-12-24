@@ -551,6 +551,8 @@ pub fn anhaengen_mit(idx: &Index, seq: Option<(&[u8], Regeln)>, zeilen: &mut [St
             let (ra, aa) = (tab.codon(rc), tab.codon(&ac));
             let nr = k + 1;
             let erstes = k == 0 && !tx.cds_start_nf;
+            // Ein erhaltener Start bleibt Met, auch wenn er nicht ATG ist.
+            let (ra, aa) = if erstes && tab.is_start(rc) && tab.is_start(&ac) { (b'M', b'M') } else { (ra, aa) };
             let folge = if erstes && tab.is_start(rc) && !tab.is_start(&ac) {
                 "start_lost"
             } else if erstes && tab.is_start(rc) {

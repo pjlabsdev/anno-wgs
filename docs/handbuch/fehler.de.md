@@ -38,5 +38,8 @@ Ergebnis oder Protokoll lässt sich nicht schreiben: Ausgabeordner fehlt oder is
 ## NW-E021
 `anno-wgs diag` findet `PREFIX.log.jsonl` oder `PREFIX.log.txt` nicht. Das Präfix der Ausgabe angeben (`aus.vcf.gz` → `aus`).
 
+## NW-E022
+Ausgabe ist die Eingabe: `-i` und `-o` zeigen auf dieselbe Datei, die Eingabe würde überschrieben. Für `-o` einen anderen Namen wählen.
+
 ## NW-E099
 Interner Fehler (Programmfehler). Das Diagnosepaket (`anno-wgs diag PREFIX`) mit einer Beschreibung an den Issue-Tracker schicken.

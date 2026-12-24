@@ -34,7 +34,7 @@ fn vorbereiten(dir: &std::path::Path) -> (String, String) {
     let mut f = File::create(&vcf).unwrap();
     writeln!(f, "##fileformat=VCFv4.2\n##contig=<ID=chr21,length={CHR21_LEN}>\n##contig=<ID=chrUn_x,length=1000>").unwrap();
     writeln!(f, "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tP1").unwrap();
-    writeln!(f, "chr21\t44300010\trs1\tA\tG,<DEL>\t.\tPASS\t.\tGT:GQ\t0/1:4711").unwrap();
+    writeln!(f, "chr21\t44300010\trs1\tG\tA,<DEL>\t.\tPASS\t.\tGT:GQ\t0/1:4711").unwrap();
     writeln!(f, "chr21\t44300500\t.\tC\tT\t.\tPASS\t.\tGT:GQ\t1|1:4712").unwrap();
     writeln!(f, "chrUn_x\t10\t.\tA\tC\t.\tPASS\t.\tGT\t0/1").unwrap();
     (fa.to_string_lossy().into_owned(), vcf.to_string_lossy().into_owned())

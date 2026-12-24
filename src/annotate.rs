@@ -12,11 +12,12 @@ use crate::tx::{read_gtf, RawTxPub};
 use flate2::read::MultiGzDecoder;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufRead, BufReader, BufWriter, Read, Seek, Write};
 use std::path::Path;
 
 pub const CSQ_FIELDS: &str = "Allele|Consequence|IMPACT|SYMBOL|Gene|Feature_type|Feature|BIOTYPE|EXON|INTRON|HGVSc|HGVSp|cDNA_position|CDS_position|Protein_position|Amino_acids|Codons|ALLELE_NUM|DISTANCE|STRAND|FLAGS|VARIANT_CLASS|HGVSg|CANONICAL|MANE_SELECT|MANE_PLUS_CLINICAL|ENSP";
 
+#[derive(Clone)]
 pub struct Optionen {
     pub gtf: String,
     pub fasta: String,
@@ -52,6 +53,10 @@ pub struct Zaehler {
     pub zeilen_aus: u64,
     /// Zeilen auf Chromosomen ohne Referenzsequenz (ohne CSQ weitergegeben).
     pub ohne_referenz: u64,
+    /// Zeilen, deren REF nicht zur Referenzsequenz passt (ohne CSQ weitergegeben).
+    pub ref_falsch: u64,
+    /// Zeilen mit weniger als 8 Spalten oder ohne Zahl in POS (unverändert weitergegeben).
+    pub unlesbar: u64,
     /// GRCh37: Allele nach GRCh38 übertragen / ohne Kette / über Blockgrenze oder
     /// Wiederholung mit Lücke / nur auf ALT-Contigs (dann ohne gnomAD, ClinVar, rsID).
     pub lift: [u64; 4],
@@ -80,7 +85,40 @@ impl Zaehler {
             v.push(("lift_block_boundary", J::U(self.lift[2])));
             v.push(("lift_alt_only", J::U(self.lift[3])));
         }
+        // nur wenn es welche gibt
+        for (n, x) in [("lines_ref_mismatch", self.ref_falsch), ("lines_unreadable", self.unlesbar)] {
+            if x > 0 {
+                v.push((n, J::U(x)));
+            }
+        }
         J::o(v)
+    }
+
+    /// Hinweise am Ende eines Laufs: Zeilen, die keine Annotation bekommen haben.
+    pub fn hinweise(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        if self.ref_falsch > 0 {
+            v.push(crate::txt!(
+                "{} lines without CSQ: REF does not match the reference (other build, or damaged line)",
+                "{} Zeilen ohne CSQ: REF passt nicht zur Referenz (anderes Build oder beschädigte Zeile)",
+                self.ref_falsch
+            ));
+        }
+        if self.unlesbar > 0 {
+            v.push(crate::txt!(
+                "{} lines unchanged: fewer than 8 tab-separated columns, or POS is not a number",
+                "{} Zeilen unverändert: weniger als 8 Spalten mit Tabulator oder POS ist keine Zahl",
+                self.unlesbar
+            ));
+        }
+        if self.ohne_referenz > 0 {
+            v.push(crate::txt!(
+                "{} lines without CSQ: their chromosome is missing in the reference",
+                "{} Zeilen ohne CSQ: ihr Chromosom fehlt in der Referenz",
+                self.ohne_referenz
+            ));
+        }
+        v
     }
 }
 
@@ -451,25 +489,56 @@ fn schalter_zeile_direkt() -> bool {
     *S.get_or_init(|| std::env::var("ANNO_ZEILE_DIREKT").map(|v| v != "0").unwrap_or(true))
 }
 
+/// Schalter ANNO_REF_PRUEFEN=0: REF nicht mit der Referenz vergleichen (wie VEP ohne
+/// `--check_ref`): Eine Variante aus einem anderen Build bekäme sonst eine Folge, die
+/// richtig aussieht und falsch ist.
+fn schalter_ref_pruefen() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_REF_PRUEFEN").map(|v| v != "0").unwrap_or(true))
+}
+
+/// Steht `r` ab `pos` in der Referenz? Nur A, C, G und T auf beiden Seiten zählen; in der
+/// Referenz kommen auch N und Mehrdeutige (M, R) vor. Symbolische REF gelten als passend.
+fn ref_passt(seq: &[u8], pos: i64, r: &[u8]) -> bool {
+    let klar = |b: &u8| matches!(b, b'A' | b'C' | b'G' | b'T');
+    if r.is_empty() || !r.iter().all(|b| klar(b) || *b == b'N') {
+        return true;
+    }
+    // POS 0 und Länge + 1 stehen in VCF für die Telomere.
+    if pos < 1 || pos as usize > seq.len() {
+        return (pos == 0 || pos == seq.len() as i64 + 1) && r == b"N";
+    }
+    seq.get(pos as usize - 1..pos as usize - 1 + r.len()).is_some_and(|s| s.iter().zip(r).all(|(x, y)| x == y || !klar(x) || !klar(y)))
+}
+
 /// Eine VCF-Datenzeile annotieren; liefert die Zeile mit CSQ im INFO-Feld.
 fn annotate_line(ch: &Chrom, line: &str, regeln: Regeln, z: &mut Zaehler) -> String {
     let t: Vec<&str> = line.splitn(9, '\t').collect();
     if t.len() < 8 {
+        z.unlesbar += 1;
         return line.to_string();
     }
     let pos: i64 = match t[1].parse() {
         Ok(p) => p,
-        Err(_) => return ohne_csq(line),
+        Err(_) => {
+            z.unlesbar += 1;
+            return ohne_csq(line);
+        }
     };
     let r = t[3].to_ascii_uppercase();
+    if schalter_ref_pruefen() && !ref_passt(&ch.seq, pos, r.as_bytes()) {
+        z.ref_falsch += 1;
+        return ohne_csq(line);
+    }
     let mut csq = Vec::new();
     let direkt = schalter_csq_direkt();
     let mut cs = if schalter_zeile_direkt() { String::with_capacity(4096) } else { String::new() };
     let mut ncs = 0usize;
     for (i, alt) in t[4].split(',').enumerate() {
         let a = alt.to_ascii_uppercase();
-        if !r.bytes().all(|c| b"ACGTN".contains(&c)) || !a.bytes().all(|c| b"ACGTN".contains(&c)) || a.is_empty() {
-            // Symbolische Allele (<DEL>, *, .) sind (noch) nicht Teil der Annotation.
+        if !r.bytes().all(|c| b"ACGTN".contains(&c)) || !a.bytes().all(|c| b"ACGTN".contains(&c)) || a.is_empty() || (schalter_ref_pruefen() && (r.is_empty() || a == r)) {
+            // Symbolische Allele (<DEL>, *, .) sind (noch) nicht Teil der Annotation; ALT
+            // gleich REF ist keine Variante.
             z.uebersprungen += 1;
             continue;
         }
@@ -937,6 +1006,34 @@ fn open_reader(p: &str) -> std::io::Result<Box<dyn BufRead>> {
     })
 }
 
+/// VCF, VCF.gz oder BCF öffnen. Neben BGZF geht auch gewöhnliches gzip (`gzip datei.vcf`).
+/// Fehlt am Ende einer BGZF-Datei der leere Schlussblock, ist sie vermutlich abgeschnitten:
+/// Das lässt sich nur hier erkennen, denn an einer Blockgrenze sieht das Ende normal aus.
+pub fn vcf_oeffnen(p: &Path, threads: usize) -> std::io::Result<gc_io::vcf::Reader> {
+    // gc-io meldet auf Deutsch; die häufigsten zwei Fälle in der Sprache der Meldungen.
+    vcf_reader(p, threads).map_err(|e| match e.to_string() {
+        t if t.contains("Datenzeile vor #CHROM") => std::io::Error::new(e.kind(), crate::txt!("no VCF: data before the header line #CHROM", "kein VCF: Daten vor der Kopfzeile #CHROM")),
+        t if t.contains("Datei endet vor #CHROM") => std::io::Error::new(e.kind(), crate::txt!("no VCF: the header line #CHROM is missing", "kein VCF: Die Kopfzeile #CHROM fehlt")),
+        _ => e,
+    })
+}
+
+fn vcf_reader(p: &Path, threads: usize) -> std::io::Result<gc_io::vcf::Reader> {
+    let mut f = File::open(p)?;
+    let mut kopf = [0u8; 4];
+    let gz = f.read_exact(&mut kopf).is_ok() && kopf[..2] == [0x1f, 0x8b];
+    if gz && kopf[3] & 4 == 0 {
+        f.rewind()?;
+        return gc_io::vcf::Reader::new(MultiGzDecoder::new(BufReader::with_capacity(1 << 20, f)), threads);
+    }
+    if gz && !gc_io::bgzf::has_eof_marker(&mut f)? {
+        let text = crate::txt!("{}: the end marker of the compressed file is missing, it is probably truncated", "{}: Die Endmarke der gepackten Datei fehlt, sie ist vermutlich abgeschnitten", p.display());
+        crate::protokoll::warnung("read", &text);
+        eprintln!("{}", crate::txt!("anno-wgs: warning: {text}", "anno-wgs: Warnung: {text}"));
+    }
+    gc_io::vcf::Reader::open(p, threads)
+}
+
 /// Zeilen eines Blocks parallel annotieren, Reihenfolge bleibt erhalten.
 fn run_block(ch: &Chrom, lines: &[String], regeln: Regeln, threads: usize, z: &mut Zaehler) -> Vec<String> {
     let n = threads.max(1);
@@ -961,6 +1058,8 @@ fn run_block(ch: &Chrom, lines: &[String], regeln: Regeln, threads: usize, z: &m
     for (v, zz) in parts {
         z.allele += zz.allele;
         z.uebersprungen += zz.uebersprungen;
+        z.ref_falsch += zz.ref_falsch;
+        z.unlesbar += zz.unlesbar;
         z.eintraege += zz.eintraege;
         out.extend(v);
     }
@@ -990,6 +1089,7 @@ fn csq_header(o: &Optionen) -> String {
 /// Ausgabeformat nach Dateiendung: .bcf, .vcf.gz/.bgz, sonst VCF-Text.
 fn out_fmt(p: &str) -> gc_io::vcf::OutFmt {
     use gc_io::vcf::OutFmt;
+    let p = p.strip_suffix(".part").unwrap_or(p);
     if p.ends_with(".bcf") {
         OutFmt::B
     } else if p.ends_with(".gz") || p.ends_with(".bgz") {
@@ -1029,7 +1129,30 @@ fn lauf_bauen(o: &Optionen, b_vcf: Option<crate::build::Build>, b_fa: Option<cra
     Ok(Lauf { build, kette })
 }
 
+/// Zeigen beide Pfade auf dieselbe Datei? Die Ausgabe würde sonst die Eingabe überschreiben.
+pub fn gleiche_datei(a: &str, b: &str) -> bool {
+    matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Annotieren. Die Ausgabe entsteht als `<Ausgabe>.part` und bekommt ihren Namen erst, wenn
+/// sie vollständig ist: Eine halbe Datei nach einem Abbruch sähe sonst wie ein Ergebnis aus.
 pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
+    if o.output == "-" {
+        return run_offen(o);
+    }
+    // Eine Pipe oder ein Gerät (/dev/null) lässt sich nicht umbenennen.
+    if std::fs::metadata(&o.output).is_ok_and(|m| !m.is_file()) {
+        return run_offen(o);
+    }
+    let teil = format!("{}.part", o.output);
+    let r = run_offen(&Optionen { output: teil.clone(), ..o.clone() }).and_then(|z| std::fs::rename(&teil, &o.output).map(|_| z));
+    if r.is_err() {
+        let _ = std::fs::remove_file(&teil);
+    }
+    r
+}
+
+fn run_offen(o: &Optionen) -> std::io::Result<Zaehler> {
     if !schalter_gcio() {
         return run_text(o);
     }
@@ -1049,7 +1172,7 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
         eprintln!("anno-wgs: GTF read in {:.1} s", t.elapsed().as_secs_f64());
     }
     // VCF, VCF.gz und BCF; Datensätze kommen als VCF-Textzeilen.
-    let mut rdr = gc_io::vcf::Reader::open(&o.input, o.threads.clamp(1, 4))?;
+    let mut rdr = vcf_oeffnen(Path::new(&o.input), o.threads.clamp(1, 4))?;
     let b_vcf = crate::build::pruefe(
         &o.input,
         rdr.header.lines.iter().filter(|l| l.key == "contig").filter_map(|l| Some((l.id()?, l.get("length")?.parse().ok()?))),
@@ -1237,6 +1360,8 @@ impl Zaehler {
         self.zeilen += o.zeilen;
         self.allele += o.allele;
         self.uebersprungen += o.uebersprungen;
+        self.ref_falsch += o.ref_falsch;
+        self.unlesbar += o.unlesbar;
         self.eintraege += o.eintraege;
         self.gnomad_treffer += o.gnomad_treffer;
         self.clinvar_treffer += o.clinvar_treffer;

@@ -1,0 +1,12 @@
+chr22: 60000 Varianten, 934456 Paare aus Variante und Transkript
+Prüfung	geprüft	falsch
+Folge am Protein	720940	25
+Folge am Start	746056	178
+Folge und HGVSp nahe einem Transkriptende	94505	9247
+HGVSc	779408	62
+HGVSc nahe einem Transkriptende	898563	78897
+HGVSc über ein Transkriptende	343844	235716
+HGVSc, 3'-Regel	599000	0
+HGVSp	717634	1096
+HGVSp am Start	710	493
+HGVSp, CDS ohne einfachen Stopp	22860	223

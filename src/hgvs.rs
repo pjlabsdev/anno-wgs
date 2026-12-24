@@ -3,9 +3,9 @@
 //! werden vorher im Genom in 3'-Richtung des Transkripts verschoben
 //! (`_genomic_shift`, Fenster 1000 Basen).
 
-use crate::csq::{alternate_cds, codon_pep, is_unambiguous, perl_substr, Ctx, Var};
+use crate::csq::{alternate_cds, codon_pep, is_unambiguous, mt_start, perl_substr, protein, Ctx, Var};
 use crate::seq::{revcomp, seq3, CodonTable};
-use crate::tx::first_last;
+use crate::tx::{first_last, Seg};
 
 /// Ergebnis der genomischen Verschiebung.
 #[derive(Clone, Debug)]
@@ -187,6 +187,115 @@ fn variant_notation(alt: &[u8], refseq: &TxSlice, rs: i64, re: i64, v116: bool) 
     }
     n.typ = "delins".into();
     Some(n)
+}
+
+/// Was ein Indel oder MNV am Protein bewirkt, soweit `hgvsp_protein` es bestimmt hat.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Wirkung {
+    /// Start und CDS unverändert, die Änderung liegt gleichwertig im 5'-UTR.
+    NurUtr5,
+    StartWeg,
+    /// Startcodon erhalten, sonst nichts festgelegt.
+    StartDa,
+    /// Start und ursprünglicher Stopp erhalten, dazwischen etwas geändert; dazu die Folge,
+    /// falls VEP keine nennt (Einfügung am Startcodon: nur start_retained_variant).
+    StoppDa(&'static str),
+    ProteinGleich,
+    /// Rasterverschiebung ohne Folge für den bekannten Teil eines am Ende unvollständigen Proteins.
+    OffenesEnde,
+    /// Vorzeitiger Stopp ohne Rasterverschiebung, oder sofort nach ihr.
+    StoppNeu,
+    StoppWeg,
+    /// Stoppcodon ersetzt durch eines aus den geänderten Basen, Protein gleich lang.
+    StoppErsetzt,
+}
+
+/// Schalter `ANNO_FOLGE=0`: Folge von Indels und MNVs an Start und Stopp wie in VEP.
+fn schalter_folge() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_FOLGE").map(|x| x != "0").unwrap_or(true))
+}
+
+/// Folge an die Wirkung auf das Protein anpassen. VEP entscheidet an Start und Stopp nach
+/// den betroffenen Codons der unverschobenen Lage und liegt bei Indels manchmal daneben:
+/// start_lost bei c.1dup, kein stop_lost bei TAG>ACC, stop_retained trotz Verkürzung.
+pub(crate) fn folge_anpassen(f: &mut Vec<&'static str>, w: Wirkung) {
+    if !schalter_folge() {
+        return;
+    }
+    // VEP findet für manche MNV am Stopp gar keine Folge und nennt sie dann intergenic_variant.
+    if f[..] == ["intergenic_variant"] {
+        f.clear();
+    }
+    let hat = |f: &Vec<&'static str>, x: &str| f.contains(&x);
+    let (weg, dazu): (&[&str], &[&'static str]) = match w {
+        Wirkung::NurUtr5 => (
+            &["start_lost", "frameshift_variant", "inframe_insertion", "inframe_deletion", "protein_altering_variant", "coding_sequence_variant", "missense_variant", "stop_gained"],
+            &["start_retained_variant", "5_prime_UTR_variant"],
+        ),
+        Wirkung::StartWeg => (&["start_retained_variant"], &["start_lost"]),
+        Wirkung::StartDa => (&["start_lost"], &[]),
+        Wirkung::StoppDa(_) => (&["start_lost", "stop_lost"], &[]),
+        Wirkung::ProteinGleich if hat(f, "stop_lost") || hat(f, "stop_gained") => (&["start_lost", "stop_lost", "stop_gained", "missense_variant"], &["stop_retained_variant"]),
+        Wirkung::OffenesEnde => (&["start_lost", "stop_lost", "stop_retained_variant"], &[]),
+        Wirkung::ProteinGleich => (&["start_lost"], &[]),
+        Wirkung::StoppNeu if hat(f, "frameshift_variant") => (&["start_lost", "stop_lost", "stop_retained_variant"], &[]),
+        Wirkung::StoppNeu => (&["start_lost", "stop_lost", "stop_retained_variant", "missense_variant", "coding_sequence_variant"], &["stop_gained"]),
+        Wirkung::StoppWeg => (&["start_lost", "stop_retained_variant", "coding_sequence_variant", "stop_gained"], &["stop_lost"]),
+        Wirkung::StoppErsetzt => (&["start_lost", "stop_lost"], &["protein_altering_variant"]),
+    };
+    f.retain(|x| !weg.contains(x));
+    for d in dazu {
+        if !hat(f, d) {
+            f.push(d);
+        }
+    }
+    if let Wirkung::StoppDa(x) = w {
+        let nennt = |y: &str| y.starts_with("inframe_") || matches!(y, "missense_variant" | "protein_altering_variant" | "stop_gained" | "coding_sequence_variant");
+        if !f.iter().any(|y| nennt(y)) {
+            f.push(x);
+        }
+    }
+    if f.is_empty() {
+        f.push(if w == Wirkung::ProteinGleich { "synonymous_variant" } else { "coding_sequence_variant" });
+    }
+    f.sort_by_key(|t| crate::csq::rank(t));
+}
+
+/// Schalter `ANNO_HGVSP_PROTEIN=0`: HGVSp für Indels aus den Codons wie in VEP.
+fn schalter_hgvsp_protein() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_HGVSP_PROTEIN").map(|x| x != "0").unwrap_or(true))
+}
+
+/// Schalter `ANNO_HGVSC_ENDE=0`: Einfügung am Transkriptende wie in VEP. VEP verschiebt sie
+/// eine Base zu weit und nennt als rechten Nachbarn eine Base, die es im Transkript nicht
+/// gibt (c.727_*1insAGC bei einem CDS von 727 Basen ohne UTR; richtig c.726_727insCAG).
+/// Reicht die Verschiebung noch weiter hinaus, nennt VEP gar keine HGVSc. Eine Variante, die
+/// selbst über ein Ende reicht, schneidet VEP 116 ab; hier bleibt sie ohne HGVSc, wenn es
+/// keine gleichwertige Lage ganz im Transkript gibt.
+fn schalter_hgvsc_ende() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_HGVSC_ENDE").map(|x| x != "0").unwrap_or(true))
+}
+
+/// Nach `n` gleichen Aminosäuren fallen `weg` weg und `neu` kommt dazu: del, dup, ins,
+/// Austausch oder delins. `n` ist größtmöglich, die Angabe steht damit am weitesten hinten.
+fn aenderung(rp: &[u8], n: usize, weg: usize, neu: &[u8], r3: &dyn Fn(usize) -> String) -> String {
+    let bereich = |a: usize, b: usize| if a == b { r3(a) } else { format!("{}_{}", r3(a), r3(b)) };
+    if neu.is_empty() {
+        return format!("{}del", bereich(n, n + weg - 1));
+    }
+    if weg == 0 {
+        if n >= neu.len() && rp[n - neu.len()..n] == *neu {
+            return format!("{}dup", bereich(n - neu.len(), n - 1));
+        }
+        return format!("{}ins{}", bereich(n - 1, n), seq3(neu));
+    }
+    if weg == 1 && neu.len() == 1 {
+        return format!("{}{}", r3(n), seq3(neu));
+    }
+    format!("{}delins{}", bereich(n, n + weg - 1), seq3(neu))
 }
 
 /// `_clip_alleles`.
@@ -433,7 +542,7 @@ impl<'a> Ctx<'a> {
         if !v.a.iter().all(|c| matches!(c, b'A' | b'C' | b'G' | b'T')) {
             return None;
         }
-        let off = sh.as_ref().map(|x| x.len).unwrap_or(0);
+        let mut off = sh.as_ref().map(|x| x.len).unwrap_or(0);
         let mut alt: Vec<u8> = match sh {
             Some(x) if v.r.is_empty() => x.hgvs_allele.clone(),
             _ => v.a.clone(),
@@ -441,7 +550,18 @@ impl<'a> Ctx<'a> {
         let tlen = tx.end - tx.start + 1;
         let v116 = self.v116();
         let (mut vs, mut ve) = if tx.strand < 0 { (tx.end - v.end + 1, tx.end - v.start + 1) } else { (v.start - tx.start + 1, v.end - tx.start + 1) };
-        if v116 {
+        if v116 && schalter_hgvsc_ende() {
+            // Reicht über ein Ende hinaus: nur benennen, wenn eine gleichwertige Lage ganz im
+            // Transkript liegt. VEP 116 schneidet ab und beschreibt damit eine kleinere Änderung.
+            if vs > tlen || ve > tlen {
+                let d = ve - tlen;
+                let (a, b) = if tx.strand < 0 { (v.start - 1, v.end) } else { (v.start - 1 - d, v.end - d) };
+                if !v.a.is_empty() || d < 1 || vs - d < 1 || a < 0 || chrom.get(a as usize..(a + d) as usize)? != chrom.get(b as usize..(b + d) as usize)? {
+                    return None;
+                }
+                (vs, ve, off) = (vs - d, ve - d, 0);
+            }
+        } else if v116 {
             // VEP 116 `_var2transcript_slice_coords`: an die Transkriptgrenzen klemmen.
             if (vs < 1 && ve < 1) || (vs > tlen && ve > tlen) {
                 return None;
@@ -455,10 +575,25 @@ impl<'a> Ctx<'a> {
             alt = revcomp(&alt);
         }
         if tlen < ve + off {
+            if !(v116 && off > 0 && ve <= tlen && schalter_hgvsc_ende()) {
+                return None;
+            }
+            // Nur bis zum Transkriptende schieben.
+            let zu_weit = ve + off - tlen;
+            off -= zu_weit;
+            if v.r.is_empty() {
+                alt.rotate_right((zu_weit % v.a.len() as i64) as usize);
+            }
+        }
+        if vs + off < 1 || ve + off < 1 {
             return None;
         }
         let slice = TxSlice { chrom, start: tx.start, end: tx.end, strand: tx.strand };
         let mut n = variant_notation(&alt, &slice, vs + off, ve + off, v116)?;
+        if v116 && n.typ == "ins" && off > 0 && vs + off == tlen + 1 && schalter_hgvsc_ende() {
+            alt.rotate_right(1);
+            n = variant_notation(&alt, &slice, vs + off - 1, ve + off - 1, v116)?;
+        }
         if n.typ != "dup" {
             clip(&mut n, false, v116);
         }
@@ -563,12 +698,47 @@ impl<'a> Ctx<'a> {
         Some(format!("{}:{}.{}", tx.id_v(), numbering, body))
     }
 
+    /// Steht das Startcodon nach der Änderung an der Stelle aus der VCF unverändert da? Für
+    /// Fälle, in denen die verschobene Lage über ein Intron reicht und kein Protein folgt.
+    pub(crate) fn start_steht(&self) -> bool {
+        let (Some(cs), Some(ce), tr) = (self.cds_start, self.cds_end, &self.tx.translateable) else { return false };
+        let a = if self.tx.strand < 0 { revcomp(&self.v.a) } else { self.v.a.clone() };
+        self.v116() && tr.len() > 2 && alternate_cds(self.tx, &a, cs, ce).is_some_and(|x| x.get(..3) == Some(&tr[..3]))
+    }
+
+    /// 3'-Verschiebung höchstens bis zum Transkriptende; dahinter fände HGVSp keine Stelle im CDS.
+    /// Eine Einfügung bleibt vor der letzten Base, damit beide Nachbarn im Transkript liegen.
+    pub(crate) fn im_transkript(&self, sh: Option<Shift>) -> Option<Shift> {
+        let (tx, v) = (self.tx, self.v);
+        let mut x = sh?;
+        let platz = if tx.strand < 0 { v.start - tx.start } else { tx.end - v.end } - i64::from(v.r.is_empty());
+        let zu_weit = x.len - platz;
+        if zu_weit <= 0 || platz < 0 || !self.v116() || !schalter_hgvsc_ende() {
+            return Some(x);
+        }
+        x.len = platz;
+        for s in [&mut x.seq, &mut x.hgvs_allele] {
+            let k = (zu_weit % s.len().max(1) as i64) as usize;
+            if tx.strand < 0 {
+                s.rotate_left(k);
+            } else {
+                s.rotate_right(k);
+            }
+        }
+        Some(x)
+    }
+
     /// HGVSp (`hgvs_protein`).
     pub fn hgvsp(&mut self, sh: &Option<Shift>) -> Option<String> {
         let tx = self.tx;
         let v = self.v;
         if !v.a.iter().all(|c| matches!(c, b'A' | b'C' | b'G' | b'T')) {
             return None;
+        }
+        if self.v116() && schalter_hgvsp_protein() {
+            if let Some(x) = self.hgvsp_protein(sh) {
+                return x;
+            }
         }
         if !self.pre.coding {
             return None;
@@ -693,7 +863,7 @@ impl<'a> Ctx<'a> {
             let alt_fs = if tx.strand < 0 { revcomp(&alt_vf) } else { alt_vf.clone() };
             let (cs, ce) = self.hgvs_cds()?;
             let acds = alternate_cds(tx, &alt_fs, cs, ce)?;
-            let at = CodonTable(1).translate(&acds);
+            let at = protein(tx, &acds);
             let mut rt = peptide.clone();
             rt.push(b'*');
             n.start = ts;
@@ -754,7 +924,7 @@ impl<'a> Ctx<'a> {
                 let alt_fs = if tx.strand < 0 { revcomp(&alt_vf) } else { alt_vf.clone() };
                 let acds = alternate_cds(tx, &alt_fs, cs, ce)?;
                 let st = ts - 1;
-                let at = perl_substr(&CodonTable(1).translate(&acds), st, i64::MAX / 4);
+                let at = perl_substr(&protein(tx, &acds), st, i64::MAX / 4);
                 let a0: Vec<u8> = at.split(|&c| c == b'*').next().unwrap_or(&[]).to_vec();
                 let rr = perl_substr(&peptide, st, i64::MAX / 4);
                 let mut m = Notation { start: ts, end: n.end, r: rr, a: a0, typ: n.typ.clone(), preseq: Vec::new(), original_ref: None };
@@ -771,6 +941,194 @@ impl<'a> Ctx<'a> {
         ref_s = ref_s.replace("Xaa", "Ter");
         alt_s = alt_s.replace("Xaa", "Ter");
         self.protein_format(&ref_name, n, alt_s, ref_s)
+    }
+
+    /// HGVSp aus dem Vergleich beider Proteine, so wie HGVS sie festlegt: verändertes CDS
+    /// übersetzen, erste abweichende Aminosäure suchen, Änderung benennen. VEP setzt die
+    /// Angabe dagegen aus den betroffenen Codons zusammen und liegt dabei in Randfällen
+    /// daneben (gedrehtes Allel, wenn die Verschiebung länger als das Allel ist; Einfügung
+    /// direkt vor dem Stopp; Stoppverlust durch Indels). Maßgeblich ist die nach 3' verschobene
+    /// Lage, wie bei HGVSc; sie darf vom CDS ins 3'-UTR reichen, aber nicht über ein Intron.
+    /// None: Weg wie VEP (SNV, Startcodon, Stopp im Referenzprotein). Some(None): keine
+    /// Angabe möglich.
+    fn hgvsp_protein(&mut self, sh: &Option<Shift>) -> Option<Option<String>> {
+        let (tx, v) = (self.tx, self.v);
+        let mut tr = std::borrow::Cow::Borrowed(&tx.translateable[..]);
+        if tx.protein_id.is_empty() || tr.len() < 3 {
+            return None;
+        }
+        // Manche Transkripte gelten als am CDS-Ende unvollständig, obwohl das Stoppcodon noch
+        // im Exon steht (CRACD ENST00000646253): Es gehört dann zum Protein dazu.
+        let mut utr3 = tx.utr3().unwrap_or(&[]);
+        let code = CodonTable(tx.table);
+        if tr.len() % 3 == 0 && utr3.len() >= 3 && !code.is_stop(&tr[tr.len() - 3..]) && code.is_stop(&utr3[..3]) {
+            tr.to_mut().extend_from_slice(&utr3[..3]);
+            utr3 = &utr3[3..];
+        }
+        let snv = v.r.len() == 1 && v.a.len() == 1;
+        let sh = sh.as_ref().filter(|x| x.len != 0);
+        let goff = sh.map_or(0, |x| x.len * tx.strand as i64);
+        // Beide Enden im Exon. Dazwischen dürfen ganze Introns fehlen: Dann bleiben zwei
+        // Exonstücke ohne Spleißstelle aneinander und das Leseraster ist bekannt.
+        let teile = tx.genomic2cdna(v.start + goff, v.end + goff);
+        let (Some(&Seg::Coord(a, _)), Some(&Seg::Coord(_, b))) = (teile.first(), teile.last()) else { return None };
+        // CDS-Koordinaten ab 1; bei einer Einfügung ist cs = ce + 1.
+        let ab = tx.cdna_coding_start? - 1 - tx.start_phase.max(0);
+        let (cs, ce) = (a - ab, b - ab);
+        let gleich = ce - cs + 1 == v.r.len() as i64;
+        let endet_mit_stopp = tr.len() % 3 == 0 && code.is_stop(&tr[tr.len() - 3..]);
+        if cs > ce && ce >= tr.len() as i64 && gleich && endet_mit_stopp {
+            // Gleichwertig zu einer Einfügung hinter dem Stoppcodon.
+            self.wirkung = Some(Wirkung::ProteinGleich);
+        }
+        if ce < 1 || cs > tr.len() as i64 || (cs > ce && (cs < 2 || ce >= tr.len() as i64)) || (teile.len() == 1) != gleich {
+            return None;
+        }
+        if !self.pre.coding && cs > ce {
+            // Erst durch die Verschiebung im CDS: nur wenn auch die eingefügten Basen, an die
+            // vorige Stelle gelegt, im Exon bleiben. Sonst entscheidet das Spleißen (p.?).
+            let n = v.a.len() as i64 - 1;
+            let g = if tx.strand < 0 { v.start + goff } else { v.end + goff - n };
+            if !matches!(tx.genomic2cdna(g, g + n)[..], [Seg::Coord(..)]) {
+                return None;
+            }
+        }
+        // Erstes betroffenes Codon; bei einer Einfügung zwischen zwei Codons das linke.
+        let ts = (cs.min(ce).max(1) + 2) / 3;
+        let stopp = endet_mit_stopp;
+        let mut rp = tx.peptide.clone();
+        if !stopp && ts > rp.len() as i64 {
+            // Angeschnittenes letztes Codon eines unvollständigen Transkripts.
+            return Some(None);
+        }
+        if rp.is_empty() || (snv && !self.stop_lost()) {
+            return None;
+        }
+        if stopp {
+            rp.push(b'*');
+        }
+        let mut al = v.a.clone();
+        if let Some(x) = sh.filter(|_| !al.is_empty()) {
+            let k = (x.len % al.len() as i64) as usize;
+            if tx.strand < 0 {
+                al.rotate_right(k);
+            } else {
+                al.rotate_left(k);
+            }
+        }
+        // Verändertes CDS mit 3'-UTR.
+        let ganz = [&tr[..], utr3].concat();
+        let mut acds = ganz.clone();
+        let geaendert_bis = cs + al.len() as i64 - 1;
+        acds.splice((cs.max(1) - 1) as usize..(ce as usize).min(ganz.len()), if tx.strand < 0 { revcomp(&al) } else { al });
+        let start_gleich = acds.get(..3) == Some(&tr[..3]) || (mt_start(tx, &tr) && mt_start(tx, &acds));
+        if cs < 1 || (ts == 1 && !start_gleich) {
+            if tx.cds_start_nf || tx.start_phase > 0 {
+                return None;
+            }
+            // Gleichwertig zu einer Änderung nur im 5'-UTR (A|ATG mit c.1del oder c.1dup):
+            // Start und CDS stehen danach unverändert da.
+            let vor = tx.utr5().unwrap_or(&[]);
+            let vor = &vor[..vor.len().saturating_sub((1 - cs).max(0) as usize)];
+            let start_da = [vor, &acds[..]].concat().ends_with(&ganz);
+            self.wirkung = Some(if start_da { Wirkung::NurUtr5 } else { Wirkung::StartWeg });
+            return Some(Some(format!("{}:p.Met1{}", tx.protein_id, if start_da { '=' } else { '?' })));
+        }
+        self.wirkung = Some(Wirkung::StartDa);
+        if rp[..rp.len() - usize::from(stopp)].contains(&b'*') {
+            // Stopp mitten im Referenzprotein: Weg wie VEP, nur nicht als verlorener Start.
+            return self.start_lost().then_some(None);
+        }
+        let diff = v.a.len() as i64 - (ce - cs + 1);
+        let raster = diff % 3 != 0;
+        let mut ap = protein(tx, &acds);
+        if tx.non_atg_start && !ap.is_empty() {
+            ap[0] = b'M';
+        }
+        for &p in &tx.seleno {
+            // Selenocystein vor der Änderung bleibt; dahinter nur im selben Leseraster.
+            let q = if p * 3 < cs { p } else if !raster && p * 3 - 2 > ce { p + diff / 3 } else { continue };
+            if let Some(x) = ap.get_mut((q - 1) as usize).filter(|x| **x == b'*') {
+                *x = b'U';
+            }
+        }
+        if let Some(i) = ap.iter().position(|&c| c == b'*') {
+            ap.truncate(i + 1);
+        }
+        let n = rp.iter().zip(&ap).take_while(|(a, b)| a == b).count();
+        if n == 0 {
+            return None;
+        }
+        let kopf = format!("{}:p.", tx.protein_id);
+        let r3 = |i: usize| format!("{}{}", seq3(&rp[i..i + 1]), i + 1);
+        // Unbekannte Aminosäuren (N im CDS, unvollständiger Anfang ausgenommen): Weg wie VEP.
+        if rp[1..].contains(&b'X') || ap[1..].contains(&b'X') {
+            return None;
+        }
+        if rp == ap && raster && !stopp {
+            self.wirkung = Some(Wirkung::OffenesEnde);
+            return Some(None);
+        }
+        if rp == ap {
+            self.wirkung = Some(Wirkung::ProteinGleich);
+            let i = (ts as usize - 1).min(rp.len() - 1);
+            return Some(Some(format!("{kopf}{}=", r3(i))));
+        }
+        if n == rp.len() {
+            // Unvollständiges Protein: die Änderung liegt hinter dem bekannten Teil. Benennen
+            // lässt sich dort nur eine Verdopplung, für alles andere fehlt der rechte Nachbar.
+            let neu = &ap[n..];
+            let dup = !raster && n > neu.len() && rp[n - neu.len()..] == *neu;
+            return Some(dup.then(|| kopf + &aenderung(&rp, n, 0, neu, &r3)));
+        }
+        let ende = ap.last() == Some(&b'*');
+        let rest = &ap[n..];
+        // Bleibt der ursprüngliche Stopp (oder das offene Ende) an seinem Platz?
+        let gleich_ende = !raster && ap.len() as i64 == rp.len() as i64 + diff / 3 && ende == stopp;
+        // Beginnt vor dem Stoppcodon und schließt es ein: nach HGVS eine Rasterverschiebung.
+        let am_stopp = stopp && cs.max(ce) > rp.len() as i64 * 3 - 3;
+        let o = if gleich_ende {
+            let mut m = 0;
+            while m < rp.len() - n && m < rest.len() && rp[rp.len() - 1 - m] == ap[ap.len() - 1 - m] {
+                m += 1;
+            }
+            let (weg, neu) = (&rp[n..rp.len() - m], &ap[n..ap.len() - m]);
+            self.wirkung = Some(Wirkung::StoppDa(match (weg.len(), neu.len()) {
+                (0, _) => "inframe_insertion",
+                (_, 0) => "inframe_deletion",
+                (1, 1) => "missense_variant",
+                _ => "protein_altering_variant",
+            }));
+            aenderung(&rp, n, weg.len(), neu, &r3)
+        } else if rest == b"*" {
+            self.wirkung = Some(Wirkung::StoppNeu);
+            format!("{}Ter", r3(n))
+        } else if rp[n] == b'*' {
+            self.wirkung = Some(Wirkung::StoppWeg);
+            // Lage des neuen Stopps im angehängten Stück (HGVS). VEP zählt eins weniger, die
+            // Zahl der neuen Aminosäuren. Hb Constant Spring steht in ClinVar als Ter143Glnext32.
+            let k = if ende { rest.len().to_string() } else { "?".into() };
+            format!("{}{}extTer{k}", r3(n), seq3(&rest[..rest.len().min(1)]))
+        } else if (raster || am_stopp) && rest.is_empty() {
+            // Das Transkript endet, bevor eine neue Aminosäure entsteht.
+            format!("{}fs", r3(n))
+        } else if raster || am_stopp {
+            if am_stopp {
+                self.wirkung = Some(if ende && ap.len() == rp.len() && ap.len() as i64 * 3 - 2 <= geaendert_bis { Wirkung::StoppErsetzt } else { Wirkung::StoppWeg });
+            }
+            let k = if ende { rest.len().to_string() } else { "?".into() };
+            format!("{}{}fsTer{k}", r3(n), seq3(&rest[..rest.len().min(1)]))
+        } else if ende {
+            self.wirkung = Some(Wirkung::StoppNeu);
+            // Neuer Stopp im geänderten Stück: nur die getroffenen Codons gelten als ersetzt,
+            // bei einer Einfügung zwischen zwei Codons keines.
+            let bis = if cs > ce && ce % 3 == 0 { ce / 3 } else { (cs.max(ce) + 2) / 3 };
+            let bis = (bis as usize).clamp(n, rp.len());
+            aenderung(&rp, n, bis - n, rest, &r3)
+        } else {
+            return Some(None);
+        };
+        Some(Some(kopf + &o))
     }
 
     /// `_check_peptides_post_var` + `_shift_3prime` (Protein).
@@ -811,7 +1169,7 @@ impl<'a> Ctx<'a> {
 
     /// `_check_for_peptide_duplication`.
     fn peptide_dup(&self, n: &mut Notation) {
-        let rt = CodonTable(1).translate(&self.tx.translateable);
+        let rt = protein(self.tx, &self.tx.translateable);
         let mut up = perl_substr(&rt, 0, n.start - 1);
         up.extend_from_slice(&n.preseq);
         let al = n.a.len() as i64;
@@ -835,7 +1193,7 @@ impl<'a> Ctx<'a> {
         let (cs, ce) = self.hgvs_cds()?;
         let alt_fs = if self.tx.strand < 0 { revcomp(&self.hgvs_alt_vf()) } else { self.hgvs_alt_vf() };
         let acds = alternate_cds(self.tx, &alt_fs, cs, ce)?;
-        let at = CodonTable(1).translate(&acds);
+        let at = protein(self.tx, &acds);
         let rl = self.tx.peptide.len() as i64;
         let p = at.iter().position(|&c| c == b'*')? as i64 + 1;
         let x = if fs { p - ref_var_pos } else { p - 1 - rl };
