@@ -1331,9 +1331,7 @@ impl<'a> Ctx<'a> {
             let sh = self.shift(c);
             o.hgvsc = self.hgvsc(c, &sh);
             o.hgvsp = self.hgvsp(&self.im_transkript(sh));
-            if self.wirkung.is_none() && o.consequences.contains(&"start_lost") && self.start_steht() {
-                self.wirkung = Some(crate::hgvs::Wirkung::StartDa);
-            }
+            self.wirkung_in_vcf_lage();
             if let Some(w) = self.wirkung.filter(|_| self.v.r.len() != 1 || self.v.a.len() != 1) {
                 crate::hgvs::folge_anpassen(&mut o.consequences, w);
             }

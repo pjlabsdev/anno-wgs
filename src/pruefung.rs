@@ -61,6 +61,8 @@ pub struct Pruefer<'a> {
     /// Beginn und Ende des CDS mit Stoppcodon im gespleißten Transkript, ab 0, Ende ausschließlich.
     cs: usize,
     ce: usize,
+    /// Ende des CDS in der Datenbank; ohne Stoppcodon, wenn es als unvollständig gilt.
+    ce_db: usize,
     stopp: bool,
     sec: Vec<usize>,
     prot: Vec<u8>,
@@ -90,7 +92,7 @@ impl<'a> Pruefer<'a> {
         if tx.table != 2 && !tx.non_atg_start && tx.spliced.get(cs..cs + 3) != Some(b"ATG") {
             return None;
         }
-        let mut p = Pruefer { tx, cs, ce, stopp: false, sec: tx.seleno.iter().map(|x| *x as usize - 1).collect(), prot: Vec::new() };
+        let mut p = Pruefer { tx, cs, ce, ce_db: ce, stopp: false, sec: tx.seleno.iter().map(|x| *x as usize - 1).collect(), prot: Vec::new() };
         let ende = |x: usize| tx.spliced.get(x - 3..x).is_some_and(|c| p.aa(c) == b'*');
         let ganz = (ce - cs) % 3 == 0;
         let mut stopp = ganz && ce >= cs + 3 && ende(ce);
@@ -180,7 +182,9 @@ impl<'a> Pruefer<'a> {
                 _ => Some("ergibt eine andere Sequenz".into()),
             },
             None => {
-                let geht = v.a.is_empty() && innen.len() >= l && (if links { 0..=l.min(innen.len() - l) } else { innen.len().saturating_sub(2 * l)..=innen.len() - l })
+                // Nur im selben Exon: über eine Spleißstelle hinweg ist nichts gleichwertig.
+                let el = (e1 - e0 + 1) as usize;
+                let geht = v.a.is_empty() && el >= l && (if links { 0..=l.min(el - l) } else { innen.len() - el.min(2 * l)..=innen.len() - l })
                     .any(|p| ganz(&[&innen[..p], &innen[p + l..]].concat()) == soll);
                 geht.then(|| "fehlt".into())
             }
@@ -217,7 +221,9 @@ impl<'a> Pruefer<'a> {
         let hp = name(&o.hgvsp);
         // Gleichwertig zu einer Änderung nur im 5'-UTR?
         // Mitochondrien: ATA, ATC, ATG und ATT beginnen alle mit Met.
-        let start_da = os >= cs && (mt.get(cs..cs + 3) == ref_cds.get(..3) || (self.tx.table == 2 && ref_cds.starts_with(b"AT") && mt[cs..].starts_with(b"AT") && mt.len() > cs + 2));
+        // Liegt die Änderung zum Teil im 5'-UTR, zählt, ob alles bis zum Startcodon gleich bleibt.
+        let vor_gleich = mt.get(..cs) == self.tx.spliced.get(..cs);
+        let start_da = vor_gleich && (mt.get(cs..cs + 3) == ref_cds.get(..3) || (self.tx.table == 2 && ref_cds.starts_with(b"AT") && mt[cs..].starts_with(b"AT") && mt.len() > cs + 2));
         let nur_utr = !start_da && os < cs + 3 && mt.len() >= ref_cds.len() && mt.ends_with(ref_cds);
         let start_da = nur_utr || start_da;
         if nur_utr || !start_da {
@@ -272,13 +278,22 @@ impl<'a> Pruefer<'a> {
             }
         }
         if stopp_beruehrt && mp != *rp {
-            let weg = (!raster && ml > rl.max(rl + d / 3)) || (raster && ml > rl) || mp.last() != Some(&b'*') || (!raster && k == 0 && ml > rl + d / 3);
+            // Neuer Stopp vor dem alten, sonst nichts verändert: stop_gained genügt.
+            let nur_kuerzer = ml < rl && gemeinsam(rp, &mp) + 1 == mp.len();
+            let weg = !nur_kuerzer && ((!raster && ml > rl.max(rl + d / 3)) || (raster && ml > rl) || mp.last() != Some(&b'*') || (!raster && k == 0 && ml > rl + d / 3));
             if weg && !hat("stop_lost") {
                 falsch.push("stop_lost fehlt".into());
             }
             if weg && hat("stop_retained_variant") {
                 falsch.push("stop_retained_variant zu viel".into());
             }
+        }
+        let nennt = |x: &&str| {
+            x.starts_with("stop_") || x.starts_with("inframe_") || x.starts_with("splice_acc") || x.starts_with("splice_don")
+                || matches!(*x, "frameshift_variant" | "missense_variant" | "protein_altering_variant" | "coding_sequence_variant" | "incomplete_terminal_codon_variant")
+        };
+        if mp != *rp && !folgen.iter().any(nennt) {
+            falsch.push("keine Folge am Protein genannt".into());
         }
         melde("Folge am Protein", falsch.is_empty(), &|| falsch.join(", "));
         aus
@@ -296,7 +311,7 @@ impl<'a> Pruefer<'a> {
         // Stelle in cDNA-Schreibweise -> Index ab 0, Rest.
         let ort = |h: &'_ str| -> Option<(i64, usize)> {
             let (vz, r) = match h.as_bytes().first()? {
-                b'*' => (self.ce as i64 - 1, 1),
+                b'*' => (self.ce_db as i64 - 1, 1),
                 b'-' => (self.cs as i64, 1),
                 _ => (self.cs as i64 - 1, 0),
             };
@@ -322,6 +337,12 @@ impl<'a> Pruefer<'a> {
             return Some(None);
         }
         let (i, j) = (i as usize, j as usize);
+        // Ein Bereich über zwei Exons meint am Genom auch das Intron dazwischen (PEG10: 2 Basen).
+        let mut vor = 0;
+        let exon = |k: usize, vor: &mut usize| self.tx.exons.iter().position(|e| { *vor += (e.1 - e.0 + 1) as usize; k < *vor });
+        if exon(i, &mut vor) != exon(j, &mut { 0 }) && !rest.starts_with("ins") {
+            return None;
+        }
         let neu = |mitte: &[u8]| Some(Some([&s[..i], mitte, &s[j + 1..]].concat()));
         let stueck = &s[i..=j];
         match rest {
@@ -353,7 +374,7 @@ impl<'a> Pruefer<'a> {
         let (orte, rest) = h.split_at(zu);
         let index = |x: &str| -> Option<usize> {
             let n = x.trim_start_matches(['*', '-']).parse::<usize>().ok()?;
-            Some(if x.starts_with('*') { self.ce - 1 + n } else if x.starts_with('-') { self.cs - n } else { self.cs + n - 1 })
+            Some(if x.starts_with('*') { self.ce_db - 1 + n } else if x.starts_with('-') { self.cs - n } else { self.cs + n - 1 })
         };
         let (a, b) = orte.split_once('_').unwrap_or((orte, orte));
         let (i, j) = (index(a)?, index(b)?);

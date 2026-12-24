@@ -22,24 +22,26 @@ development history with every single measurement is in German:
   3,877 to 52; chrX (34,092,528 pairs, measured for the first time) 50, chrY (512,671) 0.
   `ANNO_MIRNA=0` turns it off.
 - Where VEP is wrong, the rules 116 now deviate, checked without VEP by putting simulated
-  variants into the transcript and translating it (`anno-wgs-validate protein`): of 1,279,336
-  protein names on chr21, chr22 and chrM 0 are wrong, by the rules of VEP 5,252.
+  variants into the transcript and translating it (`anno-wgs-validate protein`): of 9,257,762
+  protein names on all chromosomes 0 are wrong, by the rules of VEP 22,046.
   - HGVSp of indels and MNVs comes from comparing both proteins (`ANNO_HGVSP_PROTEIN=0`: as VEP).
   - Mitochondria use codon table 2 throughout, and ATA, ATC, ATG and ATT are start codons
     (`ANNO_MT=0`). VEP translates frameshifts there with the nuclear table: 2,777 of 10,167 names
     on chrM wrong.
   - `start_lost`, `stop_lost`, `stop_gained` and `stop_retained_variant` of indels and MNVs follow
-    the protein (`ANNO_FOLGE=0`): 479 wrong consequences on the three chromosomes, now 0.
+    the protein (`ANNO_FOLGE=0`): 3,337 wrong consequences at start and stop, now 0.
   - HGVSc at the transcript ends (`ANNO_HGVSC_ENDE=0`: as VEP). VEP gives no HGVSc if the 3'
     shift would leave the transcript; now the shift stops at the last base. VEP 116 also cuts
     off variants that reach beyond the transcript, so that a deletion of 17 bases is named as a
     deletion of 1; they now get an HGVSc only if an equivalent position lies fully inside. Around
-    the ends of all coding transcripts of chr21, chr22 and chrM 0 of 1,721,791 HGVSc are wrong
-    or missing, 436,814 by VEP rules; of the consequences and protein names there 0 of 129,503
-    are wrong, 12,935 by VEP rules.
-  - HG002, whole genome: 604 of 4,048,342 lines change. 549 HGVSc are new, 108 cut-off ones are
-    removed and 92 corrected. The number after `extTer` is now the position of the new stop, as
-    HGVS defines it.
+    the ends of all coding transcripts 0 of 50,047,023 HGVSc are wrong or missing, 12,737,750 by
+    VEP rules; of the consequences and protein names there 0 of 2,896,408 are wrong, 191,744 by
+    VEP rules.
+  - If the stop codon ends exactly at the exon end, intron bases behind it are `c.1170+431`, not
+    `c.*431`, a position in the 3' UTR (`ANNO_HGVSC_STOPP=0`: as VEP).
+  - HG002, whole genome: 2,255 of 4,048,342 lines change. 549 HGVSc are new, 108 cut-off ones are
+    removed and 2,656 corrected. The number after `extTer` is now the position of the new stop,
+    as HGVS defines it.
 - Against VEP 116.3 (GTF mode, chr21, 17,867,266 pairs): all fields except FLAGS at least
   99.985 % equal.
 - HGVSg against ClinVar 2025-05-04, chr21: 17 differences in 40,887 (99.958 % equal), VEP
