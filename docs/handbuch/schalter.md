@@ -17,6 +17,7 @@ Jede Tempo-Änderung hat einen Schalter, der den alten Weg herstellt; die Ausgab
 | Variable | Wirkung bei `=0` |
 |---|---|
 | `ANNO_HAPLOTYP` | keine HCSQ |
+| `ANNO_HCSQ_INDEL` | HCSQ nur aus SNVs, ohne Indels und MNVs |
 | `ANNO_HGVSG_REPEAT` | HGVSg ohne Wiederholungsschreibweise |
 | `ANNO_SEQEDITS` | Referenzpeptid ohne SeqEdits (Selenocystein, initial_met) |
 | `ANNO_CSQ_ERSETZEN` | vorhandenes INFO/CSQ bleibt stehen |

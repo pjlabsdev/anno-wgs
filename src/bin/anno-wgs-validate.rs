@@ -750,6 +750,355 @@ fn run_haplotyp(a: &[String]) {
     }
 }
 
+/// Dreibuchstabencode -> Buchstabe, für `hgvsp_trifft`.
+fn eins(s: &str) -> Option<u8> {
+    const T: [(&str, u8); 23] = [
+        ("Ala", b'A'), ("Arg", b'R'), ("Asn", b'N'), ("Asp", b'D'), ("Cys", b'C'), ("Gln", b'Q'), ("Glu", b'E'), ("Gly", b'G'), ("His", b'H'), ("Ile", b'I'), ("Leu", b'L'), ("Lys", b'K'),
+        ("Met", b'M'), ("Phe", b'F'), ("Pro", b'P'), ("Ser", b'S'), ("Thr", b'T'), ("Trp", b'W'), ("Tyr", b'Y'), ("Val", b'V'), ("Sec", b'U'), ("Ter", b'*'), ("Xaa", b'X'),
+    ];
+    T.iter().find(|x| x.0 == s).map(|x| x.1)
+}
+
+/// "Ala12" -> (A, 12) und der Rest dahinter.
+fn stelle(s: &str) -> Option<(u8, usize, &str)> {
+    let a = eins(s.get(..3)?)?;
+    let e = s[3..].find(|c: char| !c.is_ascii_digit()).map(|x| x + 3).unwrap_or(s.len());
+    Some((a, s[3..e].parse().ok()?, &s[e..]))
+}
+
+/// Wendet eine HGVS-Proteinangabe auf das Referenzprotein an und vergleicht mit dem wahren
+/// Protein (beide bis einschließlich zum ersten Stopp). So zählt nicht die Schreibweise,
+/// sondern ob die Angabe das richtige Protein beschreibt.
+fn hgvsp_trifft(p: &str, rp: &[u8], ap: &[u8]) -> bool {
+    let p = p.split(":p.").nth(1).unwrap_or(p).replace("%3D", "=");
+    if p.is_empty() || p == "=" {
+        return rp == ap;
+    }
+    if p == "Met1?" {
+        return ap.first() != rp.first();
+    }
+    let Some((a, n, rest)) = stelle(&p) else { return false };
+    if n == 0 || rp.get(n - 1) != Some(&a) {
+        return false;
+    }
+    let lies = |s: &str| -> Option<Vec<u8>> { (0..s.len() / 3).map(|i| eins(s.get(i * 3..i * 3 + 3)?)).collect() };
+    if let Some(r) = rest.find("fsTer").or_else(|| rest.find("extTer")) {
+        // Erste geänderte Aminosäure und Abstand zum neuen Stopp.
+        let neu = eins(rest.get(..3).unwrap_or(""));
+        let zahl = &rest[r..].rsplit("Ter").next().unwrap_or("");
+        let fs = rest[r..].starts_with("fs");
+        let stopp = ap.iter().position(|&c| c == b'*').map(|x| x + 1);
+        let soll = zahl.parse::<usize>().ok().map(|z| if fs { n + z - 1 } else { n + z });
+        return ap.get(..n - 1) == rp.get(..n - 1) && ap.get(n - 1).copied() == neu && soll == stopp;
+    }
+    let (m, rest) = match rest.strip_prefix('_') {
+        Some(r) => match stelle(r) {
+            Some((b, m, r)) if m >= n && rp.get(m - 1) == Some(&b) => (m, r),
+            _ => return false,
+        },
+        None => (n, rest),
+    };
+    let mut q = rp[..n - 1].to_vec();
+    if rest == "=" {
+        q.extend(&rp[n - 1..m]);
+    } else if rest == "del" {
+    } else if rest == "dup" {
+        q.extend(&rp[n - 1..m]);
+        q.extend(&rp[n - 1..m]);
+    } else if let Some(x) = rest.strip_prefix("delins") {
+        let Some(x) = lies(x) else { return false };
+        q.extend(x);
+    } else if let Some(x) = rest.strip_prefix("ins") {
+        let Some(x) = lies(x) else { return false };
+        q.push(rp[n - 1]);
+        q.extend(x);
+        q.push(rp[m - 1]);
+    } else {
+        let Some(x) = lies(rest).filter(|x| x.len() == 1) else { return false };
+        q.extend(x);
+    }
+    q.extend(&rp[m..]);
+    if let Some(s) = q.iter().position(|&c| c == b'*') {
+        q.truncate(s + 1);
+    }
+    q == ap
+}
+
+/// Wahrheit für Codons mit mehreren Varianten auf einem Haplotyp, von denen mindestens
+/// eine ein Indel oder MNV ist: die Varianten werden in die mRNA des MANE-Transkripts
+/// eingesetzt (eigene GTF-Auswertung) und das Protein bis zum ersten Stopp übersetzt. Die
+/// HGVSp von HCSQ muss genau dieses Protein ergeben; dasselbe wird für die Einzelangaben
+/// in CSQ gezählt. Fälle: Gruppen, die sich ein Codon teilen; ohne Überlappung, ganz in
+/// der CDS, alle Teile in einem Exon.
+/// Aufruf: haplotyp-indel <proben.vcf.gz> <gtf> <fasta> <anno-wgs.vcf.gz> [faelle.tsv]
+fn run_haplotyp_indel(a: &[String]) {
+    #[derive(Default)]
+    struct T {
+        ch: String,
+        minus: bool,
+        exons: Vec<(i64, i64)>,
+        cds: Vec<(i64, i64)>,
+    }
+    let mut txs: BTreeMap<String, T> = BTreeMap::new();
+    let mut unvollstaendig: HashSet<String> = HashSet::new();
+    for l in lese(&a[3]).lines() {
+        let l = l.unwrap();
+        let c: Vec<&str> = l.splitn(9, '\t').collect();
+        if c.len() < 9 || !(c[2] == "CDS" || c[2] == "exon") || !c[8].contains("\"MANE_Select\"") {
+            continue;
+        }
+        let id = c[8].split("transcript_id \"").nth(1).and_then(|x| x.split('"').next()).unwrap_or("").to_string();
+        if c[8].contains("_NF\"") {
+            unvollstaendig.insert(id.clone());
+        }
+        let t = txs.entry(id).or_default();
+        t.ch = c[0].into();
+        t.minus = c[6] == "-";
+        let e = (c[3].parse().unwrap(), c[4].parse().unwrap());
+        if c[2] == "CDS" { t.cds.push(e) } else { t.exons.push(e) }
+    }
+    txs.retain(|k, t| !t.cds.is_empty() && !unvollstaendig.contains(k));
+    // Zeilen, die eine CDS berühren: Chromosom -> (pos, ref, alts, Genotypen, CSQ und HCSQ).
+    let mut an: HashMap<(String, i64, String, String), (String, String)> = HashMap::new();
+    for l in lese(&a[5]).lines() {
+        let l = l.unwrap();
+        if l.starts_with('#') {
+            continue;
+        }
+        let t: Vec<&str> = l.splitn(9, '\t').collect();
+        let get = |k: &str| t[7].split(';').find_map(|x| x.strip_prefix(k)).unwrap_or("").to_string();
+        an.insert((t[0].into(), t[1].parse().unwrap(), t[3].into(), t[4].into()), (get("CSQ="), get("HCSQ=")));
+    }
+    let mut zeilen: BTreeMap<String, Vec<(i64, String)>> = BTreeMap::new();
+    for l in lese(&a[2]).lines() {
+        let l = l.unwrap();
+        if l.starts_with('#') {
+            continue;
+        }
+        let mut f = l.split('\t');
+        let (c, p) = (f.next().unwrap().to_string(), f.next().unwrap().parse().unwrap());
+        zeilen.entry(c).or_default().push((p, l));
+    }
+    let mut out: Box<dyn Write> = match a.get(6) {
+        Some(p) => Box::new(BufWriter::new(File::create(p).expect("Ausgabe"))),
+        None => Box::new(std::io::sink()),
+    };
+    let mut fa = Fasta::open(Path::new(&a[4])).expect("FASTA");
+    // Ein Fall je Allelgruppe zählt für jeden Träger; `arten` zählt verschiedene Gruppen.
+    let (mut n, mut ok, mut fehlt, mut einzel_ok) = (0u64, 0u64, 0u64, 0u64);
+    let mut arten: BTreeMap<String, (u64, bool, bool)> = BTreeMap::new();
+    let chroms: Vec<String> = zeilen.keys().cloned().collect();
+    for ch in chroms {
+        fa.keep_only(&ch);
+        let seq = match fa.chrom(&ch) {
+            Ok(s) => s.to_vec(),
+            Err(_) => continue,
+        };
+        let z = &zeilen[&ch];
+        for (tid, t) in txs.iter().filter(|(_, t)| t.ch == ch) {
+            // mRNA als Liste (Genomposition, Base); Index der CDS-Anfangs.
+            let mut ex = t.exons.clone();
+            ex.sort_unstable();
+            let mut g: Vec<i64> = ex.iter().flat_map(|e| e.0..=e.1).collect();
+            let (c0, c1) = (t.cds.iter().map(|x| x.0).min().unwrap(), t.cds.iter().map(|x| x.1).max().unwrap());
+            if t.minus {
+                g.reverse();
+            }
+            let anfang = if t.minus { c1 } else { c0 };
+            let start = g.iter().position(|&x| x == anfang).unwrap();
+            let laenge: usize = t.cds.iter().map(|x| (x.1 - x.0 + 1) as usize).sum::<usize>() + 3;
+            let ort: HashMap<i64, usize> = g.iter().enumerate().skip(start).take(laenge).map(|(i, &x)| (x, i - start)).collect();
+            let base = |x: i64| {
+                let b = seq[(x - 1) as usize].to_ascii_uppercase();
+                if t.minus { kompl(b) } else { b }
+            };
+            let mrna: Vec<u8> = g[start..].iter().map(|&x| base(x)).collect();
+            let protein = |m: &[u8]| -> Vec<u8> {
+                let mut p = Vec::new();
+                for c in m.as_chunks::<3>().0 {
+                    p.push(wahr_codon(c));
+                    if p.last() == Some(&b'*') {
+                        break;
+                    }
+                }
+                p
+            };
+            let rp = protein(&mrna);
+            // Selenocystein: vorzeitiges Stopp in der Referenz, hier nicht prüfbar.
+            if rp.len() * 3 != laenge || rp[0] != b'M' {
+                continue;
+            }
+            let von = z.partition_point(|x| x.0 < c0 - 1000);
+            // Allele in mRNA-Koordinaten: Stücke (von, bis, neu), dazu Exon.
+            struct E {
+                zi: usize,
+                nr: usize,
+                snv: bool,
+                st: Vec<(usize, usize, Vec<u8>)>,
+                codons: Vec<(usize, usize)>,
+                exon: usize,
+                name: String,
+            }
+            let mut es: Vec<E> = Vec::new();
+            for (zi, (pos, l)) in z.iter().enumerate().skip(von).take_while(|(_, x)| x.0 <= c1) {
+                let f: Vec<&str> = l.splitn(6, '\t').collect();
+                for (ai, alt) in f[4].split(',').enumerate() {
+                    if !alt.bytes().all(|c| b"ACGT".contains(&c)) {
+                        continue;
+                    }
+                    let (r, al) = (f[3].as_bytes(), alt.as_bytes());
+                    let vorn = r.iter().zip(al).take_while(|(x, y)| x == y).count();
+                    let hinten = r[vorn..].iter().rev().zip(al[vorn..].iter().rev()).take_while(|(x, y)| x == y).count();
+                    let (r2, a2) = (&r[vorn..r.len() - hinten], &al[vorn..al.len() - hinten]);
+                    let s = pos + vorn as i64;
+                    let mut roh: Vec<(i64, usize, Vec<u8>)> = Vec::new();
+                    if r2.len() == a2.len() {
+                        roh.extend((0..r2.len()).filter(|&i| r2[i] != a2[i]).map(|i| (s + i as i64, 1, vec![a2[i]])));
+                    } else {
+                        roh.push((s, r2.len(), a2.to_vec()));
+                    }
+                    let (mut st, mut codons, mut gut, mut exon) = (Vec::new(), Vec::new(), true, 0);
+                    for (s, n, neu) in roh {
+                        let neu: Vec<u8> = if t.minus { neu.iter().rev().map(|&b| kompl(b)).collect() } else { neu };
+                        // Erste und letzte betroffene Base, bei Einfügung die beiden Nachbarn.
+                        let (p, q) = if n == 0 { (s - 1, s) } else { (s, s + n as i64 - 1) };
+                        let (Some(&i), Some(&j)) = (ort.get(&p), ort.get(&q)) else {
+                            gut = false;
+                            break;
+                        };
+                        let e = ex.iter().position(|e| e.0 <= p && q <= e.1);
+                        let Some(e) = e else {
+                            gut = false;
+                            break;
+                        };
+                        exon = e;
+                        let (i, j) = (i.min(j), i.max(j));
+                        if n == 0 {
+                            st.push((j, j, neu));
+                            if j % 3 != 0 {
+                                codons.push((j / 3, j / 3));
+                            }
+                        } else {
+                            st.push((i, j + 1, neu));
+                            codons.push((i / 3, j / 3));
+                        }
+                    }
+                    if gut && !codons.is_empty() {
+                        es.push(E { zi, nr: ai + 1, snv: r.len() == 1 && al.len() == 1, st, codons, exon, name: format!("{ch}:{pos}{}>{alt}", f[3]) });
+                    }
+                }
+            }
+            if es.iter().all(|e| e.snv) {
+                continue;
+            }
+            // Nur Allele mit einem anderen Allel im selben Codon.
+            let teilt = |x: &E, y: &E| x.codons.iter().any(|a| y.codons.iter().any(|b| a.0 <= b.1 && b.0 <= a.1));
+            let nah: Vec<usize> = (0..es.len()).filter(|&i| (0..es.len()).any(|j| j != i && teilt(&es[i], &es[j]))).collect();
+            let felder: HashMap<usize, Vec<&str>> = nah.iter().map(|&i| (es[i].zi, z[es[i].zi].1.split('\t').collect())).collect();
+            let proben = felder.values().map(|f| f.len() - 9).min().unwrap_or(0);
+            for probe in 0..proben {
+                let mut tr: [Vec<(usize, Option<String>)>; 2] = [vec![], vec![]];
+                for &i in &nah {
+                    let f = &felder[&es[i].zi];
+                    let w: Vec<&str> = f[9 + probe].split(':').collect();
+                    let gt = w[0];
+                    let g: Vec<Option<usize>> = gt.split(['/', '|']).map(|x| x.parse().ok()).collect();
+                    if g.len() != 2 || g.iter().any(|x| x.is_none()) {
+                        continue;
+                    }
+                    let ps = f[8].split(':').position(|x| x == "PS").and_then(|k| w.get(k)).filter(|x| **x != ".").map(|x| x.to_string());
+                    let hap = [g[0] == Some(es[i].nr), g[1] == Some(es[i].nr)];
+                    let hom = hap[0] && hap[1];
+                    if !hom && !gt.contains('|') && ps.is_none() {
+                        continue;
+                    }
+                    let b = if hom { None } else { Some(ps.unwrap_or_else(|| "|".into())) };
+                    for h in 0..2 {
+                        if hap[h] {
+                            tr[h].push((i, b.clone()));
+                        }
+                    }
+                }
+                for (h, tr) in tr.iter().enumerate() {
+                    // Gruppen: jedes Allel zieht alle mit gemeinsamem Codon nach.
+                    let mut marke: Vec<usize> = (0..tr.len()).collect();
+                    for _ in 0..tr.len() {
+                        for x in 0..tr.len() {
+                            for y in 0..tr.len() {
+                                if teilt(&es[tr[x].0], &es[tr[y].0]) {
+                                    marke[x] = marke[x].min(marke[y]);
+                                }
+                            }
+                        }
+                    }
+                    for m in 0..tr.len() {
+                        let gr: Vec<&(usize, Option<String>)> = (0..tr.len()).filter(|&x| marke[x] == m).map(|x| &tr[x]).collect();
+                        if gr.len() < 2 || gr.iter().all(|x| es[x.0].snv) || gr.iter().any(|x| es[x.0].exon != es[gr[0].0].exon) {
+                            continue;
+                        }
+                        let bl: HashSet<&String> = gr.iter().filter_map(|x| x.1.as_ref()).collect();
+                        if bl.len() > 1 {
+                            continue;
+                        }
+                        let mut st: Vec<&(usize, usize, Vec<u8>)> = gr.iter().flat_map(|x| &es[x.0].st).collect();
+                        st.sort_by_key(|s| (s.0, s.1));
+                        if st.windows(2).any(|w| w[1].0 < w[0].1 || (w[0].0 == w[0].1 && w[1].0 == w[1].1 && w[0].0 == w[1].0)) {
+                            continue;
+                        }
+                        // Von hinten einsetzen, damit die Koordinaten gültig bleiben.
+                        let einsetzen = |st: &[&(usize, usize, Vec<u8>)]| {
+                            let mut m = mrna.clone();
+                            for s in st.iter().rev() {
+                                m.splice(s.0..s.1, s.2.iter().copied());
+                            }
+                            protein(&m)
+                        };
+                        let ap = einsetzen(&st);
+                        let hole = |i: usize| {
+                            let f = &felder[&es[i].zi];
+                            an.get(&(ch.clone(), z[es[i].zi].0, f[3].to_string(), f[4].to_string()))
+                        };
+                        let gleich = |x: &str| x.split('.').next() == tid.split('.').next();
+                        n += 1;
+                        let mut namen: Vec<&str> = gr.iter().map(|x| es[x.0].name.as_str()).collect();
+                        namen.sort_unstable();
+                        // Dieselbe Angabe muss an jeder Zeile der Gruppe stehen.
+                        let hc: Vec<Option<String>> = gr
+                            .iter()
+                            .map(|x| {
+                                hole(x.0)?.1.split(',').find_map(|e| {
+                                    let e: Vec<&str> = e.split('|').collect();
+                                    // Mehrere Gruppen je Haplotyp: die mit so vielen Positionen und dieser Zeile.
+                                    (e.len() == 8 && gleich(e[0]) && e[1] == (probe + 1).to_string() && e[2] == (h + 1).to_string() && e[3].split('&').count() == gr.len()).then(|| e[7].to_string())
+                                })
+                            })
+                            .collect();
+                        let da = hc.iter().all(|x| x.is_some());
+                        let richtig = da && hc.iter().flatten().all(|p| hgvsp_trifft(p, &rp, &ap));
+                        fehlt += u64::from(!da);
+                        ok += u64::from(richtig);
+                        let einzeln = gr.iter().all(|x| {
+                            hole(x.0)
+                                .and_then(|c| c.0.split(',').map(|e| e.split('|').collect::<Vec<_>>()).find(|e| gleich(e[F_FEATURE]) && e[F_ALLELE_NUM] == es[x.0].nr.to_string()).map(|e| hgvsp_trifft(e[F_HGVSP], &rp, &ap)))
+                                .unwrap_or(false)
+                        });
+                        einzel_ok += u64::from(einzeln);
+                        let e = arten.entry(format!("{tid}\t{}\t{}", namen.join("&"), hc[0].clone().unwrap_or("fehlt".into()))).or_insert((0, richtig, einzeln));
+                        e.0 += 1;
+                    }
+                }
+            }
+        }
+    }
+    for (k, (z, r, e)) in &arten {
+        let _ = writeln!(out, "{k}\t{z}\tHCSQ={r}\tCSQ_einzeln={e}");
+    }
+    println!("Fälle mit Indel oder MNV {n} (verschiedene Gruppen {})", arten.len());
+    println!("anno-wgs HCSQ richtig {ok}, falsch {}, davon fehlt {fehlt}", n - ok);
+    println!("verschiedene Gruppen richtig {}, falsch {}", arten.values().filter(|x| x.1).count(), arten.values().filter(|x| !x.1).count());
+    println!("Einzelangaben CSQ (wie VEP) richtig {einzel_ok}, falsch {}", n - einzel_ok);
+}
+
 /// Nur Datensätze an MANE-CDS-Positionen behalten (für große Mehrproben-Dateien,
 /// z. B. HGDP+1KG phasiert). Eigene GTF-Auswertung wie `haplotyp`.
 /// Aufruf: cds-filtern <ein.vcf.gz|ein.bcf> <gtf> <aus.vcf>
@@ -793,6 +1142,10 @@ fn main() {
     }
     if a.len() >= 5 && a[1] == "bericht" {
         run_bericht(&a);
+        return;
+    }
+    if a.len() >= 6 && a[1] == "haplotyp-indel" {
+        run_haplotyp_indel(&a);
         return;
     }
     if a.len() >= 6 && a[1] == "haplotyp" {

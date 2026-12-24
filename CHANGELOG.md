@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- HCSQ auch mit Indels und MNVs: Varianten im selben Codon auf demselben Haplotyp werden
+  zu einem Allel zusammengesetzt und gemeinsam bewertet. HGDP+1KG chr19 (ungesehen): 138
+  von 138 Fällen richtig, Einzelangaben nach VEP-Regeln 0 von 138; simuliert 9.453 von
+  9.453. Prüfbefehl `anno-wgs-validate haplotyp-indel`. `ANNO_HCSQ_INDEL=0` stellt die
+  alte Ausgabe byte-gleich her (HG002 md5 d14a517f).
+- Prüfung auf GitHub: ein Lauf je Stand eines PR statt zwei, überholte Läufe enden selbst.
 - Datenpaket laden: `anno-wgs paket laden ORDNER [--rsid] [--grch37]` holt das Paket
   nach dem eingebauten Manifest (Größe, SHA-256, Stand, Lizenz), in Stücken von
   500 MB, mit Fortsetzen und bis zu fünf Versuchen; `paket pruefen`, `paket liste`

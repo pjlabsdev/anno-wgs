@@ -9,7 +9,8 @@ Messprogramm gegen unabhängige Wahrheiten und gegen VEP. Die Zahlen in PRs und 
 | `clinvar ...` | HGVSg gegen ClinVar |
 | `hgvsg-vep ...` | HGVSg von VEP gegen ClinVar |
 | `namen ...` | HGVSc/HGVSp gegen ClinVar-Namen auf dem MANE-Transkript |
-| `haplotyp <proben.vcf.gz> <gtf> <fasta> <anno-wgs.vcf.gz> [vep.vcf] [faelle.tsv]` | [HCSQ](../verfahren/hcsq.md) gegen phasierte Haplotypen |
+| `haplotyp <proben.vcf.gz> <gtf> <fasta> <anno-wgs.vcf.gz> [vep.vcf] [faelle.tsv]` | [HCSQ](../verfahren/hcsq.md) aus SNVs gegen phasierte Haplotypen; Codons, in denen zusätzlich ein Indel oder MNV liegt, prüft `haplotyp-indel` |
+| `haplotyp-indel <proben.vcf.gz> <gtf> <fasta> <anno-wgs.vcf.gz> [faelle.tsv]` | [HCSQ](../verfahren/hcsq.md) mit Indels und MNVs: Varianten in die mRNA einsetzen, Protein übersetzen und mit der HGVSp vergleichen |
 | `bericht <PREFIX.variants.tsv> <probe.vcf.gz> <clinvar.vcf.gz> [abw.tsv]` | ClinVar-Funde des [Berichts](../formate/bericht.md) gegen die direkte Verknüpfung der Eingabe mit der ClinVar-VCF |
 | `cds-filtern <ein.vcf.gz\|ein.bcf> <gtf> <aus.vcf>` | Mehrproben-Datei auf MANE-CDS-Positionen kürzen |
 | `vergleich ...` | zwei annotierte Dateien vergleichen |

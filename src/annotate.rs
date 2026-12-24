@@ -1070,7 +1070,7 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
         } else if header.samples.is_empty() {
             "the VCF has no sample columns, so no haplotypes"
         } else {
-            "the VCF has sample columns: SNVs in the same codon on the same haplotype are combined"
+            "the VCF has sample columns: variants in the same codon on the same haplotype are combined"
         },
         J::o(vec![("samples", J::U(header.samples.len() as u64))]),
     );
@@ -1078,7 +1078,8 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
     if haplo {
         header.lines.retain(|l| !(l.key == "INFO" && l.id() == Some("HCSQ")));
         header.push_meta(&format!(
-            "INFO=<ID=HCSQ,Number=.,Type=String,Description=\"Combined effect of SNVs in the same codon on the same haplotype (per sample; homozygous or same phase). Format: {}\">",
+            "INFO=<ID=HCSQ,Number=.,Type=String,Description=\"Combined effect of {} in the same codon on the same haplotype (per sample; homozygous or same phase). Format: {}\">",
+            if crate::haplo::schalter_indel() { "variants" } else { "SNVs" },
             crate::haplo::HCSQ_FIELDS
         ))?;
     }
@@ -1143,7 +1144,7 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
             Some(ch) => {
                 let mut v = run_block(ch, block, o.regeln, o.threads, z);
                 if haplo {
-                    z.hcsq += crate::haplo::anhaengen(&ch.idx, &mut v);
+                    z.hcsq += crate::haplo::anhaengen_mit(&ch.idx, Some((&ch.seq, o.regeln)), &mut v);
                 }
                 v
             }
@@ -1208,7 +1209,7 @@ pub fn run(o: &Optionen) -> std::io::Result<Zaehler> {
         }
         // Ein Block endet nicht innerhalb eines Codons (HCSQ braucht beide Partner):
         // geleert wird erst vor einer Zeile, die mehr als 2 Basen hinter der letzten liegt.
-        if block.len() >= BLOCK && (!haplo || pos_von(&line) > block.last().map(|l| pos_von(l)).unwrap_or(0) + 2) {
+        if block.len() >= BLOCK && (!haplo || crate::haplo::block_ende(&block, pos_von(&line))) {
             flush(&cur, &mut block, &mut w, &mut z)?;
         }
         block.push(line);
@@ -1349,7 +1350,7 @@ fn block_fertig(
             zeit(0, t);
             let t = std::time::Instant::now();
             if haplo {
-                z.hcsq += crate::haplo::anhaengen(&ch.idx, &mut v);
+                z.hcsq += crate::haplo::anhaengen_mit(&ch.idx, Some((&ch.seq, o.regeln)), &mut v);
             }
             zeit(1, t);
             v
@@ -1474,7 +1475,7 @@ fn pipeline(
                 cur = chrom_laden(&mut fa, &raw, &c, lauf.build)?.map(Arc::new);
             }
             // Blockgrenzen wie ohne Pipeline (HCSQ braucht beide Partner im Block).
-            if block.len() >= BLOCK && (!haplo || pos_von(&line) > block.last().map(|l| pos_von(l)).unwrap_or(0) + 2) {
+            if block.len() >= BLOCK && (!haplo || crate::haplo::block_ende(&block, pos_von(&line))) {
                 senden(&cur, &mut block);
                 fs.melden(&line, z.zeilen);
             }
