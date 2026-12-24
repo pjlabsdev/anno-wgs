@@ -492,7 +492,7 @@ el('line',{x1,y1,x2,y2,stroke:'currentColor','stroke-width':1.2,'marker-end':'ur
 <p>The effects follow the rules of Ensembl VEP 116 (<code>--regeln 105</code>: VEP 105). HGVSc and HGVSp are shifted to the 3′ end as in VEP; HGVSg follows the HGVS recommendation. Symbolic alleles such as <code>&lt;DEL&gt;</code> pass through without effects and are counted.</p>
 
 <h2 id="codon">Same codon</h2>
-<p>VEP looks at every variant alone. If two variants of one person lie in the same codon on the same chromosome copy, the protein changes by both together. anno-wgs writes this in addition as <code>INFO/HCSQ</code>; <code>CSQ</code> stays as in VEP. SNVs are placed into the codon; with an indel or MNV all variants of the group become one allele, which is then rated like a single variant. Without phase, with overlapping alleles or across an intron there is no statement. <code>ANNO_HCSQ_INDEL=0</code>: SNVs only; <code>ANNO_HAPLOTYP=0</code>: off.</p>
+<p>VEP looks at every variant alone. If two variants of one person lie in the same codon on the same chromosome copy, the protein changes by both together. anno-wgs writes this in addition as <code>INFO/HCSQ</code>; <code>CSQ</code> stays as in VEP. SNVs are placed into the codon; with an indel or MNV all variants of the group become one allele, which is then rated like a single variant. The same is done for frameshifts up to 100 bases apart that restore the reading frame together, with everything between them. Without phase, with overlapping alleles or across an intron there is no statement. <code>ANNO_HCSQ_RASTER=0</code>: same codon only; <code>ANNO_HCSQ_INDEL=0</code>: SNVs only; <code>ANNO_HAPLOTYP=0</code>: off.</p>
 
 <h2 id="suche">Look-up</h2>
 <p>Each allele is trimmed to its shortest form and looked up by position, reference and alternate allele. Another allele at the same position is not a hit. On GRCh37 the allele is first transferred to GRCh38 through the chain, for indels only if the whole repeat lies in one gapless block; coordinates in the output stay on GRCh37.</p>
@@ -517,8 +517,9 @@ el('line',{x1,y1,x2,y2,stroke:'currentColor','stroke-width':1.2,'marker-end':'ur
 <tr><td>Several SNVs in one codon, HGDP + 1000 Genomes, chr21</td><td><span data-v="haplotyp_hgdp1kg">15,998</span> of <span data-v="haplotyp_hgdp1kg">15,998</span></td><td>0 (VEP 116.3, each variant alone)</td></tr>
 <tr><td>the same on chr19, unseen</td><td><span data-v="haplotyp_indel">43,375</span> of <span data-v="haplotyp_indel">43,375</span></td><td>not measured with VEP</td></tr>
 <tr><td>With an indel, chr19, unseen</td><td><span data-v="haplotyp_indel">138</span> of <span data-v="haplotyp_indel">138</span></td><td>0 (VEP rules, written by anno-wgs)</td></tr>
+<tr><td>With frameshifts that cancel each other, chr16, unseen</td><td><span data-v="haplotyp_indel">8,172</span> of <span data-v="haplotyp_indel">8,172</span></td><td>0 (VEP rules, written by anno-wgs)</td></tr>
 </table>
-<p>Not covered: two frameshifts in different codons that cancel each other; reads, structural variants and copy numbers. The program does not check whether a variant is real.</p>
+<p>Not covered: frameshifts that cancel each other over more than 100 bases or across an intron; reads, structural variants and copy numbers. The program does not check whether a variant is real.</p>
 </div>
 </body>
 </html>

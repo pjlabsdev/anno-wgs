@@ -2,7 +2,7 @@
 //! gemeinsame Aminosäure; verschiedene Haplotypen oder unphasiert nicht.
 
 use anno_wgs::csq::Regeln;
-use anno_wgs::haplo::{anhaengen, anhaengen_mit, block_ende};
+use anno_wgs::haplo::{anhaengen, anhaengen_mit, block_ende, RASTER_WEITE};
 use anno_wgs::index::Index;
 use anno_wgs::seq::{comp, CodonTable};
 use anno_wgs::tx::{read_gtf, Seg, Tx};
@@ -126,8 +126,9 @@ fn indels_und_mnvs_im_selben_codon() {
         let neu = [r[1], r[2], andere(r[2])];
         let del = zeile(lo - 1, &text(lo - 1, 2), &text(lo - 1, 1), "0|1");
         let ins = zeile(lo + 1, &text(lo + 1, 2), &format!("{}{}{}", r[1] as char, r[2] as char, neu[2] as char), "0|1");
-        // Die Einfügung liegt an der Codongrenze und berührt kein Codon: keine Angabe.
-        assert_eq!(lauf(&mut vec![del.clone(), ins]), 0);
+        // Die Einfügung liegt an der Codongrenze und berührt kein Codon, stellt aber das
+        // Leseraster wieder her.
+        assert_eq!(lauf(&mut vec![del.clone(), ins]), 1);
         let ins = zeile(lo + 1, &text(lo + 1, 1), &format!("{}{}", r[1] as char, neu[2] as char), "0|1");
         let mut z = vec![del.clone(), ins.clone()];
         assert_eq!(lauf(&mut z), 1);
@@ -158,6 +159,59 @@ fn indels_und_mnvs_im_selben_codon() {
     // Ein Block endet nicht innerhalb des REF-Allels einer langen Löschung.
     let b = vec![format!("chr21\t100\t.\tA{}\tA", "C".repeat(20)), "chr21\t101\t.\tC\tG".to_string()];
     assert!(!block_ende(&b, 110));
-    assert!(!block_ende(&b, 122));
-    assert!(block_ende(&b, 123));
+    // 20 Basen verschieben das Leseraster: der Partner kann noch kommen.
+    assert!(!block_ende(&b, 120 + RASTER_WEITE));
+    assert!(block_ende(&b, 120 + RASTER_WEITE + 3));
+    let b = vec![format!("chr21\t100\t.\tA{}\tA", "C".repeat(21))];
+    assert!(!block_ende(&b, 123));
+    assert!(block_ende(&b, 124));
+}
+
+/// Zwei Rasterverschiebungen in verschiedenen Codons, die einander aufheben, gelten mit
+/// allem dazwischen als ein Allel; bleibt das Raster verschoben, gibt es keine Angabe.
+#[test]
+fn raster_wird_wieder_hergestellt() {
+    let seq = chr21();
+    let txs: Vec<Tx> = read_gtf(Path::new("tests/data/gencode39_ausschnitt.gtf.gz"), &[]).unwrap().into_iter().map(|r| r.build(&seq)).collect();
+    for strang in [1, -1] {
+        let tx = txs
+            .iter()
+            .find(|t| t.strand == strang && t.translateable.len() > 200 && t.start_phase <= 0 && !t.translateable[57..120].contains(&b'N') && (genom(t, 57) - genom(t, 119)).abs() == 62)
+            .expect("Transkript")
+            .clone();
+        let idx = Index::new(vec![tx.clone()]);
+        let lauf = |z: &mut Vec<String>| anhaengen_mit(&idx, Some((&seq, Regeln::V116)), z);
+        let text = |g: i64, n: i64| String::from_utf8(seq[(g - 1) as usize..(g - 1 + n) as usize].to_vec()).unwrap();
+        let del = |g: i64, n: i64, gt: &str| format!("chr21\t{g}\t.\t{}\t{}\t.\tPASS\t.\tGT\t{gt}", text(g, n + 1), text(g, 1));
+        let ein = |g: i64, was: &str, gt: &str| format!("chr21\t{g}\t.\t{}\t{}{was}\t.\tPASS\t.\tGT\t{gt}", text(g, 1), text(g, 1));
+        let folge = |l: &str| l.split('\t').nth(7).unwrap().strip_prefix("HCSQ=").map(|x| x.split(',').next().unwrap().split('|').map(String::from).collect::<Vec<_>>());
+        let lo = genom(&tx, 60).min(genom(&tx, 116));
+        // Eine Base weniger, 30 Basen weiter eine mehr; ein SNV dazwischen, eines dahinter.
+        let snv = |g: i64| format!("chr21\t{g}\t.\t{}\t{}\t.\tPASS\t.\tGT\t0|1", text(g, 1), andere(seq[(g - 1) as usize]) as char);
+        let (a, b) = (lo + 2, lo + 32);
+        let mut z = vec![del(a, 1, "0|1"), snv(lo + 15), ein(b, "A", "0|1"), snv(lo + 45)];
+        assert_eq!(lauf(&mut z), 1);
+        let f = folge(&z[0]).expect("Angabe");
+        assert_eq!(f[3], format!("{a}&{}&{b}", lo + 15));
+        assert!(!f[6].contains("frameshift") && f[7].contains(":p."), "{f:?}");
+        // Betroffen sind die Codons von der ersten bis zur zweiten Verschiebung.
+        assert!((10..=12).contains(&f[5].split('/').next().unwrap().len()), "{f:?}");
+        assert_eq!(folge(&z[1]), Some(f.clone()));
+        assert_eq!(folge(&z[2]), Some(f));
+        assert_eq!(folge(&z[3]), None);
+        // Drei gleiche Verschiebungen heben sich erst zusammen auf.
+        let mut z = vec![del(a, 1, "1|1"), del(a + 12, 1, "1|1"), del(a + 24, 1, "1|1")];
+        assert_eq!(lauf(&mut z), 2);
+        assert_eq!(folge(&z[0]).unwrap()[3].split('&').count(), 3);
+        // Raster bleibt verschoben, anderer Haplotyp, anderer Phasenblock, ohne Phase: nichts.
+        let mit_ps = |l: String, ps: &str| l.replace("GT\t0|1", &format!("GT:PS\t0|1:{ps}"));
+        for mut z in [
+            vec![del(a, 1, "0|1"), ein(b, "AC", "0|1")],
+            vec![del(a, 1, "0|1"), ein(b, "A", "1|0")],
+            vec![mit_ps(del(a, 1, "0|1"), "5"), mit_ps(ein(b, "A", "0|1"), "9")],
+            vec![del(a, 1, "0/1"), ein(b, "A", "0/1")],
+        ] {
+            assert_eq!(lauf(&mut z), 0, "{z:?}");
+        }
+    }
 }

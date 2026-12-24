@@ -828,8 +828,9 @@ fn hgvsp_trifft(p: &str, rp: &[u8], ap: &[u8]) -> bool {
 /// eine ein Indel oder MNV ist: die Varianten werden in die mRNA des MANE-Transkripts
 /// eingesetzt (eigene GTF-Auswertung) und das Protein bis zum ersten Stopp übersetzt. Die
 /// HGVSp von HCSQ muss genau dieses Protein ergeben; dasselbe wird für die Einzelangaben
-/// in CSQ gezählt. Fälle: Gruppen, die sich ein Codon teilen; ohne Überlappung, ganz in
-/// der CDS, alle Teile in einem Exon.
+/// in CSQ gezählt. Fälle: Gruppen, die sich ein Codon teilen oder zwischen zwei
+/// Rasterverschiebungen liegen, die einander aufheben (höchstens 100 Basen von einer zur
+/// nächsten); ohne Überlappung, ganz in der CDS, alle Teile in einem Exon.
 /// Aufruf: haplotyp-indel <proben.vcf.gz> <gtf> <fasta> <anno-wgs.vcf.gz> [faelle.tsv]
 fn run_haplotyp_indel(a: &[String]) {
     #[derive(Default)]
@@ -886,6 +887,7 @@ fn run_haplotyp_indel(a: &[String]) {
     let mut fa = Fasta::open(Path::new(&a[4])).expect("FASTA");
     // Ein Fall je Allelgruppe zählt für jeden Träger; `arten` zählt verschiedene Gruppen.
     let (mut n, mut ok, mut fehlt, mut einzel_ok) = (0u64, 0u64, 0u64, 0u64);
+    let (mut n_raster, mut ok_raster) = (0u64, 0u64);
     let mut arten: BTreeMap<String, (u64, bool, bool)> = BTreeMap::new();
     let chroms: Vec<String> = zeilen.keys().cloned().collect();
     for ch in chroms {
@@ -938,6 +940,8 @@ fn run_haplotyp_indel(a: &[String]) {
                 codons: Vec<(usize, usize)>,
                 exon: usize,
                 name: String,
+                /// Verschiebung des Leserasters (0, 1, 2).
+                raster: usize,
             }
             let mut es: Vec<E> = Vec::new();
             for (zi, (pos, l)) in z.iter().enumerate().skip(von).take_while(|(_, x)| x.0 <= c1) {
@@ -983,8 +987,9 @@ fn run_haplotyp_indel(a: &[String]) {
                             codons.push((i / 3, j / 3));
                         }
                     }
-                    if gut && !codons.is_empty() {
-                        es.push(E { zi, nr: ai + 1, snv: r.len() == 1 && al.len() == 1, st, codons, exon, name: format!("{ch}:{pos}{}>{alt}", f[3]) });
+                    let raster = (r2.len() * 2 + a2.len()) % 3;
+                    if gut {
+                        es.push(E { raster, zi, nr: ai + 1, snv: r.len() == 1 && al.len() == 1, st, codons, exon, name: format!("{ch}:{pos}{}>{alt}", f[3]) });
                     }
                 }
             }
@@ -993,7 +998,7 @@ fn run_haplotyp_indel(a: &[String]) {
             }
             // Nur Allele mit einem anderen Allel im selben Codon.
             let teilt = |x: &E, y: &E| x.codons.iter().any(|a| y.codons.iter().any(|b| a.0 <= b.1 && b.0 <= a.1));
-            let nah: Vec<usize> = (0..es.len()).filter(|&i| (0..es.len()).any(|j| j != i && teilt(&es[i], &es[j]))).collect();
+            let nah: Vec<usize> = (0..es.len()).filter(|&i| (0..es.len()).any(|j| j != i && (teilt(&es[i], &es[j]) || (es[j].raster != 0 && es[i].st[0].0 <= es[j].st[0].1 + 100 && es[j].st[0].0 <= es[i].st[0].1 + 100)))).collect();
             let felder: HashMap<usize, Vec<&str>> = nah.iter().map(|&i| (es[i].zi, z[es[i].zi].1.split('\t').collect())).collect();
             let proben = felder.values().map(|f| f.len() - 9).min().unwrap_or(0);
             for probe in 0..proben {
@@ -1020,12 +1025,30 @@ fn run_haplotyp_indel(a: &[String]) {
                     }
                 }
                 for (h, tr) in tr.iter().enumerate() {
-                    // Gruppen: jedes Allel zieht alle mit gemeinsamem Codon nach.
+                    // Abschnitte zwischen Rasterverschiebungen, deren Summe durch 3 teilbar ist.
+                    let mut fs: Vec<&E> = tr.iter().map(|x| &es[x.0]).filter(|e| e.raster != 0).collect();
+                    fs.sort_by_key(|e| (e.st[0].0, e.st[0].1));
+                    let (mut absch, mut offen) = (Vec::new(), Vec::<&E>::new());
+                    for e in fs {
+                        if offen.last().is_some_and(|x| e.st[0].0 > x.st[0].1 + 100 || e.exon != x.exon) {
+                            offen.clear();
+                        }
+                        offen.push(e);
+                        if offen.iter().map(|x| x.raster).sum::<usize>() % 3 == 0 {
+                            absch.push((offen[0].st[0].0, offen.iter().map(|x| x.st[0].1).max().unwrap()));
+                            offen.clear();
+                        }
+                    }
+                    let im = |e: &E, (lo, hi): (usize, usize)| {
+                        e.st.iter().any(|s| if s.0 == s.1 { (lo < s.0 && s.0 < hi) || (e.raster != 0 && (s.0 == lo || s.0 == hi)) } else { s.0 < hi && s.1 > lo })
+                    };
+                    let zusammen = |x: &E, y: &E| teilt(x, y) || absch.iter().any(|&b| im(x, b) && im(y, b));
+                    // Gruppen: jedes Allel zieht alle mit gemeinsamem Codon oder Abschnitt nach.
                     let mut marke: Vec<usize> = (0..tr.len()).collect();
                     for _ in 0..tr.len() {
                         for x in 0..tr.len() {
                             for y in 0..tr.len() {
-                                if teilt(&es[tr[x].0], &es[tr[y].0]) {
+                                if zusammen(&es[tr[x].0], &es[tr[y].0]) {
                                     marke[x] = marke[x].min(marke[y]);
                                 }
                             }
@@ -1060,6 +1083,17 @@ fn run_haplotyp_indel(a: &[String]) {
                         };
                         let gleich = |x: &str| x.split('.').next() == tid.split('.').next();
                         n += 1;
+                        // Hängt die Gruppe nur über das Leseraster zusammen?
+                        let mut nur = vec![0usize];
+                        for _ in 0..gr.len() {
+                            for y in 0..gr.len() {
+                                if !nur.contains(&y) && nur.iter().any(|&x| teilt(&es[gr[x].0], &es[gr[y].0])) {
+                                    nur.push(y);
+                                }
+                            }
+                        }
+                        let per_raster = nur.len() < gr.len();
+                        n_raster += u64::from(per_raster);
                         let mut namen: Vec<&str> = gr.iter().map(|x| es[x.0].name.as_str()).collect();
                         namen.sort_unstable();
                         // Dieselbe Angabe muss an jeder Zeile der Gruppe stehen.
@@ -1077,6 +1111,7 @@ fn run_haplotyp_indel(a: &[String]) {
                         let richtig = da && hc.iter().flatten().all(|p| hgvsp_trifft(p, &rp, &ap));
                         fehlt += u64::from(!da);
                         ok += u64::from(richtig);
+                        ok_raster += u64::from(richtig && per_raster);
                         let einzeln = gr.iter().all(|x| {
                             hole(x.0)
                                 .and_then(|c| c.0.split(',').map(|e| e.split('|').collect::<Vec<_>>()).find(|e| gleich(e[F_FEATURE]) && e[F_ALLELE_NUM] == es[x.0].nr.to_string()).map(|e| hgvsp_trifft(e[F_HGVSP], &rp, &ap)))
@@ -1095,6 +1130,7 @@ fn run_haplotyp_indel(a: &[String]) {
     }
     println!("Fälle mit Indel oder MNV {n} (verschiedene Gruppen {})", arten.len());
     println!("anno-wgs HCSQ richtig {ok}, falsch {}, davon fehlt {fehlt}", n - ok);
+    println!("davon nur über das Leseraster verbunden {n_raster}, richtig {ok_raster}");
     println!("verschiedene Gruppen richtig {}, falsch {}", arten.values().filter(|x| x.1).count(), arten.values().filter(|x| !x.1).count());
     println!("Einzelangaben CSQ (wie VEP) richtig {einzel_ok}, falsch {}", n - einzel_ok);
 }

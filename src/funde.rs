@@ -109,7 +109,7 @@ pub struct Fund {
     /// selten und hohe Wirkung auf einem maßgeblichen proteinkodierenden Transkript
     pub hoch: bool,
     pub acmg: Acmg,
-    /// gemeinsame Folge mit anderen Varianten im selben Codon (HCSQ)
+    /// gemeinsame Folge mit anderen Varianten auf demselben Haplotyp (HCSQ)
     pub gemeinsam: String,
 }
 
@@ -404,7 +404,9 @@ impl Leser<'_> {
             }
         }
         // HCSQ: Feature|Sample|Haplotype|Positions|Codons|Amino_acids|Consequence|HGVSp
-        let gemeinsam: Vec<Vec<&str>> = hcsq.split(',').filter(|e| !e.is_empty()).map(|e| e.split('|').collect::<Vec<_>>()).filter(|e| e.len() >= 8 && self.k.probe().is_none_or(|p| e[1] == p)).collect();
+        // Sample zählt die Probenspalten ab 1, ist also nicht der Name der Probe.
+        let nr_probe = self.k.probe.as_ref().map(|(i, _)| (i - 8).to_string());
+        let gemeinsam: Vec<Vec<&str>> = hcsq.split(',').filter(|e| !e.is_empty()).map(|e| e.split('|').collect::<Vec<_>>()).filter(|e| e.len() >= 8 && nr_probe.as_deref().is_none_or(|p| e[1] == p)).collect();
         z.gemeinsam += gemeinsam.len() as u64;
         for (j, alt) in alts.iter().enumerate() {
             let nr = (j + 1).to_string();
@@ -472,8 +474,14 @@ impl Leser<'_> {
             let v = eintraege(csq, &nr, &self.s);
             let impact = |e: &Eintrag, i: &[&str]| i.contains(&e.f[self.s.impact]);
             let kodierend = |e: &Eintrag| e.massgeblich && e.f[self.s.biotyp] == "protein_coding";
-            let hoch = bester(&v, &self.s, |e| kodierend(e) && impact(e, &["HIGH"]));
-            let veraendernd = hoch.or_else(|| bester(&v, &self.s, |e| kodierend(e) && impact(e, &["MODERATE"])));
+            // Gibt es für jede Kopie eine gemeinsame Folge mit anderen Varianten (HCSQ), zählt
+            // deren Wirkung: zwei Rasterverschiebungen, die einander aufheben, sind nicht schwer.
+            let schwer_wirkend = |e: &Eintrag| {
+                let g: Vec<bool> = gemeinsam.iter().filter(|x| x[0] == e.f[self.s.feature]).map(|x| x[6].split('&').any(|f| crate::annotate::impact(f) == "HIGH")).collect();
+                g.contains(&true) || (impact(e, &["HIGH"]) && (g.is_empty() || g.len() < n))
+            };
+            let hoch = bester(&v, &self.s, |e| kodierend(e) && schwer_wirkend(e));
+            let veraendernd = hoch.or_else(|| bester(&v, &self.s, |e| kodierend(e) && impact(e, &["HIGH", "MODERATE"])));
             if veraendernd.is_some() {
                 let k = match af {
                     None => 0,

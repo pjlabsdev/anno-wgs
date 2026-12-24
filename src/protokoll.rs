@@ -371,6 +371,7 @@ pub const SCHALTER: &[(&str, &str)] = &[
     ("ANNO_GZ_STUFE", "6 (level of the BGZF output)"),
     ("ANNO_HAPLOTYP", "1 (HCSQ for variants in the same codon)"),
     ("ANNO_HCSQ_INDEL", "1 (HCSQ with indels and MNVs too)"),
+    ("ANNO_HCSQ_RASTER", "1 (HCSQ joins frameshifts that restore the reading frame)"),
     ("ANNO_HGVSC_DIREKT", "1 (HGVSc without format!)"),
     ("ANNO_HGVSG_REPEAT", "1 (HGVSg with repeat notation)"),
     ("ANNO_NUM_DIREKT", "1 (numbers without format!)"),

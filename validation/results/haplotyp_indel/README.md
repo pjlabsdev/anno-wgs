@@ -31,7 +31,36 @@ Mit `ANNO_HCSQ_INDEL=0` ist die Ausgabe byte-gleich zum Stand davor (HG002 ganz,
 d14a517f; HGDP+1KG chr21). Kosten auf HG002 ganz: 3,3 s Rechenzeit über alle Threads,
 Laufzeit 60,4 s ohne und 62,9 s mit (je ein Lauf, 4 Threads).
 
-Listen je Gruppe: `chrN.tsv` (Transkript, Varianten, HGVSp aus HCSQ, Zahl der Haplotypen).
+## Leserasterverschiebungen, die einander aufheben
+
+Eine Gruppe reicht hier auch von einer Rasterverschiebung bis zu der, die das Leseraster auf
+demselben Haplotyp wieder herstellt (nächste Verschiebung höchstens 100 Basen entfernt, selbes
+Exon), mit allen Varianten dazwischen. Prüfprogramm und Annotation bilden die Gruppen
+getrennt. chr16 wurde nach dem letzten Eingriff in das Verfahren einmal gemessen.
+
+| Daten | Fälle | davon nur über das Raster verbunden | verschiedene Gruppen | HCSQ richtig | Einzelangaben richtig |
+|---|---|---|---|---|---|
+| HGDP+1KG chr21 | 255 | 245 | 9 | 255 | 0 |
+| HGDP+1KG chr22 | 112 | 69 | 16 | 112 | 0 |
+| HGDP+1KG chr16 (ungesehen) | 8.172 | 8.045 | 19 | 8.172 | 0 |
+| GIAB HG002, ganzes Genom | 4 | 4 | 2 | 4 | 0 |
+| Rastersimulation Seed 1, chr22 | 5.893 | 5.849 | 4.395 | 5.893 | 0 |
+| Rastersimulation Seed 2, chr19 | 17.831 | 17.731 | 13.314 | 17.831 | 1 |
+| Rastersimulation Seed 3, chr17 | 16.732 | 16.620 | 12.636 | 16.732 | 0 |
+| Simulation Seed 1, chr22 | 4.676 | 1.451 | 3.742 | 4.676 | 5 |
+| Simulation Seed 2, chr21 | 2.195 | 660 | 1.747 | 2.195 | 2 |
+| Simulation Seed 3, chr22 | 4.677 | 1.389 | 3.730 | 4.677 | 7 |
+
+8.011 der Fälle auf chr16 sind dieselbe Gruppe in ZFPM1 (zwei Löschungen, p.Glu444_Pro445delinsAla).
+SNVs allein auf chr16 (`haplotyp`): 9.497 von 9.497. Die Simulationen deckten zwei Fehler
+auf (Leserichtung auf dem Minusstrang, Abstand genau an der Grenze); danach neu gemessen.
+Simulation: `validation/skripte/haplotyp_raster_sim.py`. Mit `ANNO_HCSQ_RASTER=0` ist HG002
+byte-gleich zum Stand davor (md5 996c274b), 54,8 s; Vorgabe 58,3 s (je ein Lauf, HCSQ
+12,7 und 11,8 s Rechenzeit).
+
+## Nachrechnen
+
+Listen je Gruppe mit Leseraster: `chr16.tsv`, `chr21_raster.tsv`, `chr22_raster.tsv`, `hg002_raster.tsv`; nur Codons: übrige `chrN.tsv` (Transkript, Varianten, HGVSp aus HCSQ, Zahl der Haplotypen).
 
 ```sh
 anno-wgs-validate cds-filtern hgdp1kgp_chr19.filtered.SNV_INDEL.phased.shapeit5.bcf gencode.v49.annotation.gtf.gz cds19.vcf.gz

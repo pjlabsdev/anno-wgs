@@ -18,6 +18,7 @@ Jede Tempo-Änderung hat einen Schalter, der den alten Weg herstellt; die Ausgab
 |---|---|
 | `ANNO_HAPLOTYP` | keine HCSQ |
 | `ANNO_HCSQ_INDEL` | HCSQ nur aus SNVs, ohne Indels und MNVs |
+| `ANNO_HCSQ_RASTER` | HCSQ verbindet Rasterverschiebungen nur im selben Codon, nicht solche, die das Leseraster weiter hinten wieder herstellen |
 | `ANNO_HGVSG_REPEAT` | HGVSg ohne Wiederholungsschreibweise |
 | `ANNO_SEQEDITS` | Referenzpeptid ohne SeqEdits (Selenocystein, initial_met) |
 | `ANNO_CSQ_ERSETZEN` | vorhandenes INFO/CSQ bleibt stehen |

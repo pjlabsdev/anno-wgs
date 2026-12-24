@@ -18,6 +18,7 @@ Every change made for speed has a switch that restores the old way; the output i
 |---|---|
 | `ANNO_HAPLOTYP` | no HCSQ |
 | `ANNO_HCSQ_INDEL` | HCSQ from SNVs only, without indels and MNVs |
+| `ANNO_HCSQ_RASTER` | HCSQ joins frameshifts only in the same codon, not those that restore the reading frame further on |
 | `ANNO_HGVSG_REPEAT` | HGVSg without repeat notation |
 | `ANNO_SEQEDITS` | reference peptide without SeqEdits (selenocysteine, initial_met) |
 | `ANNO_CSQ_ERSETZEN` | an existing INFO/CSQ stays |
