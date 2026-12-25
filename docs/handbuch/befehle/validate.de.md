@@ -13,6 +13,7 @@ Messprogramm gegen unabhängige Wahrheiten und gegen VEP. Die Zahlen in PRs und 
 | `clinvar ...` | HGVSg gegen ClinVar |
 | `hgvsg-vep ...` | HGVSg von VEP gegen ClinVar |
 | `namen ...` | HGVSc/HGVSp gegen ClinVar-Namen auf dem MANE-Transkript |
+| `clinvar-lesen <hgvs4variation.txt.gz> <MANE.summary.txt.gz> <mane.gtf> <fasta> <annotiert.vcf> [faelle.tsv]` | alle ClinVar-Namen auf dem MANE-Transkript: den Namen von ClinVar und den von anno-wgs in die Sequenz einsetzen und entscheiden, welcher die Variante beschreibt |
 | `haplotyp <proben.vcf.gz> <gtf> <fasta> <anno-wgs.vcf.gz> [vep.vcf] [faelle.tsv]` | [HCSQ](../verfahren/hcsq.de.md) aus SNVs gegen phasierte Haplotypen; Codons, in denen zusätzlich ein Indel oder MNV liegt, prüft `haplotyp-indel` |
 | `haplotyp-indel <proben.vcf.gz> <gtf> <fasta> <anno-wgs.vcf.gz> [faelle.tsv]` | [HCSQ](../verfahren/hcsq.de.md) mit Indels und MNVs: Varianten in die mRNA einsetzen, Protein übersetzen und mit der HGVSp vergleichen |
 | `bericht <PREFIX.variants.tsv> <probe.vcf.gz> <clinvar.vcf.gz> [abw.tsv]` | ClinVar-Funde des [Berichts](../formate/bericht.de.md) gegen die direkte Verknüpfung der Eingabe mit der ClinVar-VCF |

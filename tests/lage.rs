@@ -76,6 +76,50 @@ fn gegenstrang_ergibt_dasselbe() {
     assert!(z["HGVSc"].0 > 20_000, "zu wenig geprüft: {z:?}");
 }
 
+/// Lange Verdopplungen, die in einem Exon enden (VEP verlängert sie am Genom bis zum Stoppcodon), und
+/// die Mitochondrien-DNA mit CDS, die mitten im Codon enden.
+#[test]
+fn gegenstrang_lange_verdopplungen_und_chrm() {
+    let (seq, txs, gtf) = ausschnitt();
+    let mut var = Vec::new();
+    for t in txs.iter().filter(|t| t.coding.is_some()) {
+        for &(s, e) in &t.exons {
+            for l in [31, 1000, 2001, 3244] {
+                for bei in [s, s + (e - s) / 2, e - 1] {
+                    let von = bei - l;
+                    if von > 2 && !seq[von as usize - 1..bei as usize].contains(&b'N') {
+                        var.push((von, seq[von as usize - 1..von as usize].to_vec(), seq[von as usize - 1..bei as usize].to_vec()));
+                    }
+                }
+            }
+        }
+    }
+    let mut faelle = Vec::new();
+    let z = spiegelprobe(&seq, &gtf, "chr21", &txs, &var, Regeln::V116, &mut |x| faelle.push(x));
+    assert!(z["HGVSc"].0 > 5_000, "zu wenig geprüft: {z:?}");
+    let seq: Vec<u8> = entpackt("tests/data/chrM.fa.gz").lines().filter(|l| !l.starts_with('>')).flat_map(|l| l.bytes()).collect();
+    let gtf = entpackt("tests/data/gencode49_chrM.gtf.gz");
+    let mut txs: Vec<Tx> = read_gtf(Path::new("tests/data/gencode49_chrM.gtf.gz"), &["chrM".to_string()]).unwrap().into_iter().map(|r| r.build(&seq)).collect();
+    txs.sort_by_key(|t| t.start);
+    let mut var = simuliere_breit(&seq, &txs, 6000, 4);
+    var.push((9982, b"G".to_vec(), b"GAGGGT".to_vec()));
+    // Rund um jedes CDS-Ende alle Verdopplungen und einige Einfügungen.
+    for (c0, c1) in txs.iter().filter_map(|t| t.coding) {
+        for p in (c0 - 8..=c0 + 8).chain(c1 - 8..=c1 + 8).filter(|p| *p > 10) {
+            let r = seq[p as usize - 1..p as usize].to_vec();
+            for l in 1..=8 {
+                var.push((p, r.clone(), [&r[..], &seq[p as usize..p as usize + l]].concat()));
+            }
+            for x in ["A", "AA", "TAA", "GTGA", "CCCCC", "TTAGC"] {
+                var.push((p, r.clone(), [&r[..], x.as_bytes()].concat()));
+            }
+        }
+    }
+    var.retain(|v| !v.1.contains(&b'N') && !v.2.contains(&b'N'));
+    spiegelprobe(&seq, &gtf, "chrM", &txs, &var, Regeln::V116, &mut |x| faelle.push(x));
+    assert!(faelle.is_empty(), "{} Fälle, etwa\n{}", faelle.len(), faelle[..faelle.len().min(5)].join("\n").chars().take(1500).collect::<String>());
+}
+
 /// Kleines Gen: 5'-UTR und Start in Exon 1, `CAG|gtgtgt…` am Donor, Stopp in Exon 2.
 /// `phase` > 0: Das CDS beginnt mitten im Codon.
 fn klein(anfang: &str, phase: usize) -> (Vec<u8>, Tx) {
@@ -83,8 +127,13 @@ fn klein(anfang: &str, phase: usize) -> (Vec<u8>, Tx) {
 }
 
 fn klein_mit(anfang: &str, intron: &str, phase: usize) -> (Vec<u8>, Tx) {
+    klein_ende(anfang, intron, phase, "TAA")
+}
+
+/// `letztes`: das Codon nach dem CDS; nur als `TAA` steht es als Stoppcodon im GTF.
+fn klein_ende(anfang: &str, intron: &str, phase: usize, letztes: &str) -> (Vec<u8>, Tx) {
     assert_eq!(intron.len(), 43);
-    let seq = format!("{}{}{}{}", "C".repeat(20), anfang, intron, "GCTGAATTCTAAGCTCCCCCCCC");
+    let seq = format!("{}{anfang}{intron}GCTGAATTC{letztes}GCTCCCCCCCC", "C".repeat(20));
     let e1 = (21, 20 + anfang.len());
     let e2 = (e1.1 + 44, e1.1 + 44 + 14);
     let g = format!("gene_id \"G1.1\"; transcript_id \"T1.1\"; gene_type \"protein_coding\"; gene_name \"G\"; transcript_type \"protein_coding\"; protein_id \"P1.1\";{}", if phase > 0 { " tag \"cds_start_NF\"; tag \"mRNA_start_NF\";" } else { "" });
@@ -98,7 +147,7 @@ fn klein_mit(anfang: &str, intron: &str, phase: usize) -> (Vec<u8>, Tx) {
         ("exon", e2.0, e2.1, ".".into()),
         ("CDS", e2.0, e2.0 + 8, ((3 - l1 % 3) % 3).to_string()),
         ("stop_codon", e2.0 + 9, e2.0 + 11, "0".into()),
-    ] {
+    ].into_iter().filter(|x| x.0 != "stop_codon" || letztes == "TAA") {
         z += &format!("chr1\tTEST\t{art}\t{s}\t{e}\t.\t+\t{p}\t{g}\n");
     }
     // Tests laufen gleichzeitig: jeder Aufruf mit eigener Datei.
@@ -173,4 +222,29 @@ fn nummern_bei_unvollstaendigem_anfang() {
     let (snv, del) = (rechne(&seq, &t, 24, "G", "C"), rechne(&seq, &t, 23, "TG", "T"));
     assert_eq!(nummer(&snv), nummer(&del));
     assert_eq!(snv.cds_pos, Some(nummer(&snv)));
+}
+
+/// Ohne Stoppcodon am Ende geht dort keiner verloren und bleibt keiner erhalten. Ein Stopp mitten im
+/// CDS der Referenz (OR12D1, SIGLEC16) kann aber wirklich verloren gehen.
+#[test]
+fn transkript_ohne_stoppcodon() {
+    let (seq, t) = klein_ende("CCATGTAACCACAG", "GTGTGTAAGTCCTTCCTTCCTTCCTGACTTTTTTTTTTTTCAG", 0, "AAA");
+    assert_eq!(rechne(&seq, &t, 26, "T", "C").consequences, ["stop_lost"]);
+    assert_eq!(rechne(&seq, &t, 28, "A", "G").consequences, ["stop_retained_variant"]);
+    let ende = 77 + 14;
+    let ohne = |o: &TxOut| !o.consequences.iter().any(|x| matches!(*x, "stop_lost" | "stop_retained_variant"));
+    let mut n = 0;
+    for von in 79..=87 {
+        for bis in von + 1..=ende {
+            let r = std::str::from_utf8(&seq[von - 1..bis]).unwrap();
+            for a in [&r[..1], &format!("{}G", &r[..1])] {
+                let o = rechne(&seq, &t, von, r, a);
+                assert!(ohne(&o) && !o.consequences.is_empty(), "{von} {r} {a} {:?}", o.consequences);
+                n += 1;
+            }
+            let o = rechne(&seq, &t, von, &r[..1], r);
+            assert!(ohne(&o), "{von} ins {r} {:?}", o.consequences);
+        }
+    }
+    assert!(n > 100, "{n}");
 }

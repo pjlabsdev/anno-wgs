@@ -634,6 +634,11 @@ impl RawTxPub {
                 lo = lo.min(s);
                 hi = hi.max(e);
             }
+            if r.stop.is_empty() && schalter_stopp_ergaenzen() {
+                if let Some(g) = stopp_dahinter(&tx, if strand > 0 { (lo, hi) } else { (hi, lo) }, &r.cds) {
+                    (lo, hi) = (lo.min(g), hi.max(g));
+                }
+            }
             tx.coding = Some((lo, hi));
             let (five, three) = if strand > 0 { (lo, hi) } else { (hi, lo) };
             tx.cdna_coding_start = tx.g2c(five);
@@ -668,6 +673,27 @@ impl RawTxPub {
         }
         tx
     }
+}
+
+/// Schalter `ANNO_STOPP_ERGAENZEN=0`: Fehlt im GTF die Zeile `stop_codon`, endet das CDS vor dem Stopp.
+fn schalter_stopp_ergaenzen() -> bool {
+    static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *S.get_or_init(|| std::env::var("ANNO_STOPP_ERGAENZEN").map(|v| v != "0").unwrap_or(true))
+}
+
+/// GENCODE zieht das Stoppcodon vom CDS ab, lässt aber bei einigen Transkripten mit `cds_end_NF` die
+/// Zeile `stop_codon` weg (GENCODE 49: 12, etwa KCNIP2 und BMPR1B). Im Ensembl-Cache gehört das Codon
+/// zum CDS. Letzte Base des Stopps am Genom, wenn im Raster direkt hinter dem CDS einer steht.
+fn stopp_dahinter(tx: &Tx, (fuenf, drei): (i64, i64), cds: &[(i64, i64, i64)]) -> Option<i64> {
+    let phase = cds.iter().find(|c| c.0 == fuenf || c.1 == fuenf)?.2;
+    if (cds.iter().map(|c| c.1 - c.0 + 1).sum::<i64>() - phase) % 3 != 0 {
+        return None;
+    }
+    let ende = tx.g2c(drei)?;
+    let codon = tx.spliced.get(ende as usize..ende as usize + 3)?;
+    let i = tx.exon_cdna.iter().position(|e| e.0 <= ende + 3 && ende + 3 <= e.1)?;
+    let k = ende + 3 - tx.exon_cdna[i].0;
+    CodonTable(tx.table).is_stop(codon).then(|| if tx.strand > 0 { tx.exons[i].0 + k } else { tx.exons[i].1 - k })
 }
 
 /// Protein wie `Bio::EnsEMBL::Transcript::translate`: unvollständiges Endcodon

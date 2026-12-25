@@ -29,6 +29,9 @@ Jede Tempo-Änderung hat einen Schalter, der den alten Weg herstellt; die Ausgab
 | `ANNO_ALLEL_LINKS` | Allele werden zuerst von links gekürzt, wie `--minimal` in VEP, und nicht nach links geschoben |
 | `ANNO_SPLEISS_LAGE` | die Folge eines Indels in einer Wiederholung richtet sich nach seiner Lage in der VCF, wie in VEP, ohne den Hinweis `splice_shifted` |
 | `ANNO_STOPP_GLEICH` | Folge von Einfügungen am Stoppcodon wie in VEP, je nach Strang verschieden |
+| `ANNO_HGVS_WEIT` | die 3'-Verschiebung für HGVSc und HGVSg endet wie in VEP nach 1000 Basen; längere Verdopplungen heißen dann Einfügung |
+| `ANNO_FOLGE_RAND` | `start_lost` und `stop_lost` wie in VEP, wenn die Variante über das Exon oder das Transkript hinausreicht, `inframe_…` bei verschobenem Leseraster am Stoppcodon oder in einem unvollständigen letzten Codon, `stop_lost` und `stop_retained_variant` auch in Transkripten ohne Stoppcodon |
+| `ANNO_STOPP_ERGAENZEN` | fehlt im GTF die Zeile `stop_codon`, endet das CDS vor dem Stoppcodon, wie im GTF |
 | `ANNO_UNSICHER` | der Bericht wertet die Kennzeichnung `UNSURE` des Variantencallers nicht aus |
 | `ANNO_REF_PRUEFEN` | REF wird nicht mit der Referenz verglichen; Zeilen mit falscher REF bekommen eine CSQ wie in VEP |
 | `ANNO_HCSQ_RASTER` | HCSQ verbindet Rasterverschiebungen nur im selben Codon, nicht solche, die das Leseraster weiter hinten wieder herstellen |

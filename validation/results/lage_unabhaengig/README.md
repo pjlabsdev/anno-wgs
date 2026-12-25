@@ -2,7 +2,8 @@
 
 `protein_unabhaengig` prüft nur, was am Protein geschieht. Hier geht es um das ganze Gen mit Introns,
 UTR und nicht kodierenden Transkripten, wieder ohne VEP. GRCh38, GENCODE 49, je Chromosom 40.000
-simulierte Varianten in und um alle Transkripte (chrM 20.000), zusammen 905.403.
+simulierte Varianten in und um alle Transkripte (chrM 20.000), zusammen 910.213. Eine von 200 ist eine
+Deletion oder Verdopplung von 900 bis 5.900 Basen, also oft über ganze Exons und Introns.
 
 ## Zurückgelesen am Genom
 
@@ -14,26 +15,27 @@ alle Angaben zu einer der gleichwertigen Lagen passen.
 
 | Falsch / geprüft | wie VEP | jetzt |
 |---|---|---|
-| Name im Exon | 32.445 / 10.603.252 | 0 / 10.603.252 |
-| Name im Exon, Form | 7.906 / 10.570.807 | 0 / 10.603.252 |
-| Name im Intron | 80.722 / 14.273.863 | 0 / 14.273.863 |
-| Name im Intron, Form | 31 / 14.193.141 | 0 / 14.273.863 |
-| HGVSg | 0 / 905.403 | 0 / 905.403 |
-| Spleißfolge | 28.482 / 16.346.812 | 0 / 16.347.025 |
-| Spleißfolge einer Einfügung | 14 / 8.529.223 | 0 / 8.529.223 |
-| Folge in UTR und Intron | 2.950 / 16.346.812 | 0 / 16.347.025 |
-| UTR-Folge einer Einfügung | 0 / 4.329.645 | 0 / 4.306.872 |
-| Folge neben dem Gen | 0 / 9.721 | 0 / 9.508 |
-| EXON | 0 / 20.035.659 | 0 / 19.969.487 |
-| INTRON | 0 / 21.144.020 | 0 / 21.169.538 |
-| cDNA_position | 0 / 10.962.700 | 0 / 10.892.539 |
-| CDS_position | 0 / 4.489.904 | 0 / 4.454.057 |
-| Protein_position | 0 / 2.990.923 | 0 / 2.988.785 |
+| Name im Exon | 38.002 / 10.614.103 | 0 / 10.614.103 |
+| Name im Exon, Form | 10.860 / 10.576.101 | 0 / 10.614.103 |
+| Name im Intron | 84.652 / 14.363.722 | 0 / 14.363.722 |
+| Name im Intron, Form | 22.616 / 14.279.070 | 0 / 14.363.722 |
+| HGVSg | 0 / 910.213 | 0 / 910.213 |
+| Spleißfolge | 28.482 / 16.390.120 | 0 / 16.390.333 |
+| Spleißfolge einer Einfügung | 14 / 8.586.615 | 0 / 8.586.615 |
+| Folge in UTR und Intron | 2.999 / 16.390.120 | 0 / 16.390.333 |
+| UTR-Folge einer Einfügung | 0 / 4.362.800 | 0 / 4.335.232 |
+| Folge neben dem Gen | 0 / 9.726 | 0 / 9.513 |
+| EXON | 0 / 20.088.872 | 0 / 20.019.857 |
+| INTRON | 0 / 21.234.791 | 0 / 21.255.190 |
+| cDNA_position | 0 / 10.979.887 | 0 / 10.906.863 |
+| CDS_position | 0 / 4.497.103 | 0 / 4.459.572 |
+| Protein_position | 0 / 2.994.308 | 0 / 2.992.155 |
 | Codons einer SNV | 0 / 926.727 | 0 / 926.727 |
-| Folge einer SNV am Protein | 0 / 926.628 | 0 / 926.628 |
+| Folge einer SNV am Protein | 11 / 926.628 | 0 / 926.628 |
 
-- „wie VEP“: dieselbe Version mit `ANNO_HGVSC_PHASE=0 ANNO_SPLEISS=0 ANNO_ALLEL_LINKS=0
-  ANNO_SPLEISS_LAGE=0 ANNO_STOPP_GLEICH=0`, geschrieben von anno-wgs.
+- „wie VEP“: dieselbe Version mit `ANNO_MT=0 ANNO_HGVSP_PROTEIN=0 ANNO_FOLGE=0 ANNO_HGVSC_ENDE=0
+  ANNO_HGVSC_STOPP=0 ANNO_HGVSC_PHASE=0 ANNO_SPLEISS=0 ANNO_ALLEL_LINKS=0 ANNO_SPLEISS_LAGE=0
+  ANNO_STOPP_GLEICH=0 ANNO_FOLGE_RAND=0 ANNO_HGVS_WEIT=0`, geschrieben von anno-wgs.
 - **Namen**: Fast alle Fehler liegen in Transkripten, deren CDS mitten im Codon beginnt. VEP zählt die
   fehlenden Basen bei einer SNV mit, bei Indels und Introns nicht.
 - **Spleißfolgen**: Bei ungleich langen Allelen nimmt VEP die Länge des längeren, bei einer MNV behält
@@ -42,13 +44,14 @@ alle Angaben zu einer der gleichwertigen Lagen passen.
 ## Spiegelprobe
 
 `anno-wgs-validate spiegel` dreht Chromosom, Transkripte und Varianten auf den Gegenstrang. Dort liegt
-ein Indel der VCF am anderen Ende einer Wiederholung; das Ergebnis darf daran nicht hängen.
+ein Indel der VCF am anderen Ende einer Wiederholung; das Ergebnis darf daran nicht hängen. Zu den simulierten Varianten kommen alle rund um
+Start- und Stoppcodon jedes kodierenden Transkripts (wie in `protein_unabhaengig`).
 
 | Verschieden / geprüft | wie VEP | jetzt |
 |---|---|---|
-| Consequence | 967.642 / 24.933.030 | 1 / 24.933.030 |
-| HGVSc | 19.255 / 24.933.030 | 0 / 24.933.030 |
-| HGVSp | 57.350 / 24.933.030 | 0 / 24.933.030 |
+| Consequence | 3.087.495 / 52.642.105 | 0 / 52.642.105 |
+| HGVSc | 1.182.652 / 52.642.105 | 0 / 52.642.105 |
+| HGVSp | 433.871 / 52.642.105 | 0 / 52.642.105 |
 
 ## Schwere Folgen an ClinVar gemessen
 

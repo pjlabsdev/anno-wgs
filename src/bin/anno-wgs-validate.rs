@@ -461,6 +461,130 @@ fn run_namen(a: &[String]) {
     );
 }
 
+/// Jeden Namen aus ClinVar, der anders lautet als der von anno-wgs, am Genom zurücklesen: Meint er
+/// dieselbe Änderung wie die VCF, und folgt er der HGVS? Daneben dieselbe Prüfung für anno-wgs.
+/// `hgvs4variation` ist der Auszug aus der ClinVar-Tabelle: Symbol, VariationID, c.-Name, p.-Name.
+/// anno-wgs-validate clinvar-lesen <hgvs4variation.txt.gz> <MANE.summary.txt.gz> <mane.gtf> <fasta> <annotiert.vcf> [faelle.tsv]
+fn run_clinvar_lesen(a: &[String]) {
+    use anno_wgs::pruefung::{form, Aenderung, Lage, Pruefer};
+    const OFFEN: &str = "ClinVar ohne bestimmtes Protein (Xaa, extTer?)";
+    let mane: HashMap<String, String> = lese(&a[3]).lines().map(|l| l.expect("MANE")).filter(|l| !l.starts_with('#')).map(|l| {
+        let t: Vec<&str> = l.split('\t').collect();
+        (t[5].to_string(), t[7].to_string())
+    }).collect();
+    let mut namen: HashMap<String, Vec<(String, String, String)>> = HashMap::new();
+    for l in lese(&a[2]).lines() {
+        let l = l.expect("Namen");
+        let t: Vec<&str> = l.split('\t').collect();
+        // hgvs4variation.txt: VariationID, NucleotideExpression, ProteinExpression.
+        let (Some(id), Some(n), Some(p)) = (t.get(2), t.get(6), t.get(8)) else { continue };
+        let Some((nm, c)) = n.split_once(":c.") else { continue };
+        let Some(enst) = mane.get(nm) else { continue };
+        let p = p.split_once(":p.").map_or("", |x| x.1);
+        namen.entry(id.to_string()).or_default().push((enst.clone(), c.to_string(), p.to_string()));
+    }
+    let mut out: Box<dyn Write> = match a.get(7) {
+        Some(p) => Box::new(BufWriter::new(File::create(p).expect("Ausgabe"))),
+        None => Box::new(std::io::sink()),
+    };
+    writeln!(out, "Klasse\tCHROM\tPOS\tREF\tALT\tTranskript\tClinVar\tanno-wgs").unwrap();
+    let mut z: BTreeMap<(&str, String), u64> = BTreeMap::new();
+    let mut fasta = Fasta::open(Path::new(&a[5])).expect("FASTA");
+    let mut zeilen = lese(&a[6]).lines().map(|l| l.expect("VCF")).filter(|l| !l.starts_with('#')).peekable();
+    while let Some(chrom) = zeilen.peek().map(|l| l.split('\t').next().unwrap_or("").to_string()) {
+        let lang = if chrom == "MT" { "chrM".to_string() } else if chrom.starts_with("chr") { chrom.clone() } else { format!("chr{chrom}") };
+        let seq = fasta.chrom(&lang).map(|s| s.to_vec()).unwrap_or_default();
+        let txs: Vec<Tx> = if seq.is_empty() { Vec::new() } else { read_gtf(Path::new(&a[4]), &[lang]).expect("GTF").into_iter().map(|r| r.build(&seq)).collect() };
+        let nach: HashMap<String, (Lage, Option<Pruefer>)> = txs.iter().map(|t| (t.id_v(), (Lage::new(t), Pruefer::new(t)))).collect();
+        let strang: HashMap<String, &Tx> = txs.iter().map(|t| (t.id_v(), t)).collect();
+        while let Some(l) = zeilen.next_if(|l| l.split('\t').next() == Some(&chrom)) {
+            let t: Vec<&str> = l.splitn(9, '\t').collect();
+            let Some(ns) = namen.get(t[2]) else { continue };
+            if t.len() < 8 || !t[4].bytes().all(|b| b"ACGT".contains(&b)) {
+                continue;
+            }
+            let v = Var::from_vcf(t[1].parse().expect("POS"), t[3].as_bytes(), t[4].as_bytes());
+            let soll = Aenderung { von: v.start, bis: v.end, neu: v.a.clone() };
+            let csq = t[7].split(';').find_map(|x| x.strip_prefix("CSQ=")).unwrap_or("");
+            for (enst, c, p) in ns {
+                let (Some((lage, pr)), Some(tx)) = (nach.get(enst), strang.get(enst)) else { continue };
+                let Some(f) = csq.split(',').map(|e| e.split('|').collect::<Vec<_>>()).find(|f| f.get(6) == Some(&enst.as_str())) else { continue };
+                let name = |i: usize| vcf_unescape(f.get(i).copied().unwrap_or(""));
+                let mut melde = |feld, klasse: String, cv: &str, wir: &str| {
+                    if klasse != "gleich" {
+                        writeln!(out, "{feld}: {klasse}\t{}\t{}\t{}\t{}\t{enst}\t{cv}\t{wir}", t[0], t[1], t[3], t[4]).unwrap();
+                    }
+                    *z.entry((feld, klasse)).or_default() += 1;
+                };
+                let (wc, wp) = (name(10), name(11));
+                let wir_c = wc.split_once(":c.").map_or("", |x| x.1);
+                let klasse = if wir_c == c {
+                    "gleich".to_string()
+                } else {
+                    match lage.lies(&seq, c) {
+                        _ if v.end < tx.start || v.start > tx.end => "die VCF liegt nicht im Transkript (ClinVar zählt darüber hinaus oder meint eine Genkopie)".into(),
+                        _ if c.contains(['?', '(']) => "ClinVar ohne genaue Grenzen".into(),
+                        // In der Mitte eines Introns mit ungerader Länge zählt HGVS vom vorderen Exon.
+                        None if tx.introns.iter().any(|&(a, b)| (a + b) % 2 == 0 && v.start <= (a + b) / 2 && v.end >= (a + b) / 2) => "ClinVar zählt die Mitte des Introns von hinten".into(),
+                        // Alte Form mit Basen oder Anzahl: c.1050delA, c.2421_2440del20.
+                        None if c.split_once("del").is_some_and(|x| !x.1.is_empty() && !x.1.starts_with("ins")) || c.split_once("dup").is_some_and(|x| !x.1.is_empty()) => "ClinVar in alter Form (delA, del20)".into(),
+                        None => "ClinVar nennt eine Stelle, die es so nicht gibt".into(),
+                        Some(x) if !x.gleich(&soll, &seq) => "ClinVar nennt eine andere Änderung als die eigene VCF".into(),
+                        Some(_) if c.contains('[') => "dieselbe Änderung, ClinVar als Wiederholung".into(),
+                        Some(x) => match form(&seq, &x, c, tx.strand, tx.start, tx.end) {
+                            Some(g) => format!("dieselbe Änderung, ClinVar nicht nach HGVS: {g}"),
+                            None => "dieselbe Änderung, beide Namen gültig".into(),
+                        },
+                    }
+                };
+                melde("c.", klasse, c, wir_c);
+                let fehler = lage.pruefe(&seq, &v, (!wc.is_empty()).then_some(wc.as_str())).into_iter().find_map(|b| b.fehler);
+                melde("c. von anno-wgs", fehler.map_or("gleich".into(), |f| format!("falsch: {f}")), c, wir_c);
+                if p.is_empty() {
+                    continue;
+                }
+                let wir_p = wp.split_once(":p.").map_or("", |x| x.1);
+                let kurz = |x: &str| x.split_once("fs").map(|(a, _)| a.trim_end_matches(char::is_alphabetic).to_string());
+                let klasse = if wir_p == p {
+                    "gleich".to_string()
+                } else if p.ends_with("fs") && kurz(p) == kurz(wir_p) {
+                    "gleich, ClinVar als Kurzform fs".into()
+                } else {
+                    let ausg = p.replace("extTer", "ext").replace("ext", "extTer");
+                    // Am Protein zählt die Lage aus der VCF oder die gleichwertige, die der c.-Name nennt.
+                    let genannt = lage.lies(&seq, wir_c).and_then(|x| x.knapp(&seq)).and_then(|x| Some(Var { start: x.von, end: x.bis, r: seq.get(x.von as usize - 1..x.bis as usize)?.to_vec(), a: x.neu }));
+                    let wahr = |h: &str| {
+                        let p = pr.as_ref()?;
+                        let l: Vec<bool> = [Some(&v), genannt.as_ref()].into_iter().flatten().filter_map(|v| p.passt_p(v, h)).collect();
+                        (!l.is_empty()).then(|| l.contains(&true))
+                    };
+                    let neben_cds = wir_c.starts_with(['*', '-']) || wir_c.contains('*') || wir_c.bytes().zip(wir_c.bytes().skip(1)).any(|(a, b)| a.is_ascii_digit() && matches!(b, b'+' | b'-'));
+                    match (wahr(&ausg), wahr(wir_p)) {
+                        _ if v.end < tx.start || v.start > tx.end => "die VCF liegt nicht im Transkript",
+                        _ if p.contains('[') => "ClinVar als Wiederholung",
+                        _ if p.starts_with("Ter") && !p.contains("ext") && wir_p.starts_with(p) && wir_p.contains("ext") => "Stoppverlust, ClinVar ohne ext",
+                        _ if p.contains('X') => OFFEN,
+                        _ if !wir_p.is_empty() && (p.contains("Xaa") || p.ends_with('?')) => OFFEN,
+                        _ if wir_p.is_empty() && neben_cds => "anno-wgs ohne Proteinnamen, Änderung in UTR oder Intron",
+                        (Some(false), Some(true)) => "anno-wgs richtig, ClinVar nicht",
+                        (Some(true), Some(true)) => "dasselbe Protein, andere Schreibweise",
+                        (Some(true), _) => "ClinVar richtig, anno-wgs anders",
+                        (Some(false), Some(false)) => "beide falsch",
+                        _ if wir_p.is_empty() => "anno-wgs ohne Proteinnamen",
+                        _ if wir_p.starts_with("Met1") => "Startcodon: anno-wgs Met1?, wie HGVS empfiehlt",
+                        _ => OFFEN,
+                    }.into()
+                };
+                melde("p.", klasse, p, wir_p);
+            }
+        }
+    }
+    println!("Feld\tKlasse\tNamen");
+    for ((f, k), n) in z {
+        println!("{f}\t{k}\t{n}");
+    }
+}
+
 /// "p.Ile179fs" (ClinVar) passt zu "p.Ile179AsnfsTer5": gleicher Anfang, dann eine
 /// Aminosäure im Dreibuchstabencode und "fs".
 fn fs_kurz_gleich(cv: &str, wir: &str) -> bool {
@@ -1175,7 +1299,7 @@ fn run_cds_filtern(a: &[String]) {
 /// Dazu HGVSc von Indels an beiden Enden jedes kodierenden Transkripts.
 /// Stand VEP: ANNO_MT=0 ANNO_HGVSP_PROTEIN=0 ANNO_FOLGE=0 ANNO_HGVSC_ENDE=0.
 fn run_protein(a: &[String]) {
-    use anno_wgs::pruefung::{an_den_enden, simuliere, Befund, Pruefer};
+    use anno_wgs::pruefung::{an_den_enden, simuliere, ueber_die_grenzen, Befund, Pruefer};
     let seq = Fasta::open(Path::new(&a[3])).expect("FASTA").chrom(&a[4]).expect("Chromosom").to_vec();
     let raws = read_gtf(Path::new(&a[2]), &[a[4].clone(), format!("chr{}", a[4])]).expect("GTF");
     let mut txs: Vec<Tx> = raws.into_iter().map(|r| r.build(&seq)).collect();
@@ -1211,7 +1335,7 @@ fn run_protein(a: &[String]) {
             let Some(p) = p.as_ref().filter(|_| t.end >= v.start - 1) else { continue };
             let o = anno_wgs::lage::ausgabe(t, &v, regeln, &seq);
             paare += 1;
-            for b in p.pruefe(&v, &o) {
+            for b in p.pruefe(&v, &o).into_iter().chain(p.pruefe_ohne_stopp(&v, &o)).chain(p.pruefe_raster(&v, &o)) {
                 melde(b, (*pos, r, al), t, &o);
             }
         }
@@ -1229,7 +1353,16 @@ fn run_protein(a: &[String]) {
                 };
                 Befund { art, ..b }
             });
-            for b in innen.chain(p.pruefe_rand(&seq, &v, &o)) {
+            for b in innen.chain(p.pruefe_rand(&seq, &v, &o)).chain(p.pruefe_codons(&seq, &v, &o)).chain(p.pruefe_ohne_stopp(&v, &o)).chain(p.pruefe_raster(&v, &o)) {
+                melde(b, (*pos, r, al), t, &o);
+            }
+        }
+        for (pos, r, al) in ueber_die_grenzen(&seq, t).iter().chain(&p.am_mittleren_stopp()) {
+            let mut v = Var::from_vcf(*pos, r, al);
+            v.knapp();
+            anno_wgs::lage::links(&mut v, &seq);
+            let o = anno_wgs::lage::ausgabe(t, &v, regeln, &seq);
+            for b in p.pruefe(&v, &o).into_iter().chain(p.pruefe_codons(&seq, &v, &o)).chain(p.pruefe_ohne_stopp(&v, &o)).chain(p.pruefe_raster(&v, &o)) {
                 melde(b, (*pos, r, al), t, &o);
             }
         }
@@ -1244,7 +1377,7 @@ fn run_protein(a: &[String]) {
 /// Spiegelprobe (`pruefung::spiegelprobe`): das gedrehte Chromosom muss dasselbe ergeben.
 /// anno-wgs-validate spiegel <gtf> <fasta> <chrom> <anzahl> [saat] [116|105] [fehler.tsv]
 fn run_spiegel(a: &[String]) {
-    use anno_wgs::pruefung::{simuliere_breit, spiegelprobe};
+    use anno_wgs::pruefung::{simuliere_breit, spiegelprobe, ueber_die_grenzen};
     let seq = Fasta::open(Path::new(&a[3])).expect("FASTA").chrom(&a[4]).expect("Chromosom").to_vec();
     let mut text = String::new();
     let gtf = File::open(&a[2]).expect("GTF");
@@ -1252,7 +1385,10 @@ fn run_spiegel(a: &[String]) {
     let mut txs: Vec<Tx> = read_gtf(Path::new(&a[2]), &[a[4].clone()]).expect("GTF").into_iter().map(|r| r.build(&seq)).collect();
     txs.sort_by_key(|t| t.start);
     let regeln = if a.get(7).is_some_and(|x| x == "105") { Regeln::V105 } else { Regeln::V116 };
-    let var = simuliere_breit(&seq, &txs, a[5].parse().expect("Anzahl"), a.get(6).map_or(1, |x| x.parse().expect("Saat")));
+    let mut var = simuliere_breit(&seq, &txs, a[5].parse().expect("Anzahl"), a.get(6).map_or(1, |x| x.parse().expect("Saat")));
+    // Dazu alles rund um Start- und Stoppcodon, je Ort einmal.
+    let grenzen: std::collections::BTreeSet<(i64, Vec<u8>, Vec<u8>)> = txs.iter().flat_map(|t| ueber_die_grenzen(&seq, t)).collect();
+    var.extend(grenzen);
     let mut out: Box<dyn Write> = match a.get(8) {
         Some(p) => Box::new(BufWriter::new(File::create(p).expect("Ausgabe"))),
         None => Box::new(std::io::sink()),
@@ -1419,6 +1555,10 @@ fn main() {
     }
     if a.len() >= 6 && a[1] == "builds" {
         run_builds(&a);
+        return;
+    }
+    if a.len() >= 7 && a[1] == "clinvar-lesen" {
+        run_clinvar_lesen(&a);
         return;
     }
     if a.len() >= 4 && a[1] == "wechsel" {

@@ -1,0 +1,31 @@
+Feld	Klasse	Namen
+c.	ClinVar in alter Form (delA, del20)	11188
+c.	ClinVar nennt eine Stelle, die es so nicht gibt	283
+c.	ClinVar nennt eine andere Änderung als die eigene VCF	1356
+c.	ClinVar ohne genaue Grenzen	3
+c.	ClinVar zählt die Mitte des Introns von hinten	40
+c.	die VCF liegt nicht im Transkript (ClinVar zählt darüber hinaus oder meint eine Genkopie)	628
+c.	dieselbe Änderung, ClinVar als Wiederholung	21288
+c.	dieselbe Änderung, ClinVar nicht nach HGVS: > statt dessen	8
+c.	dieselbe Änderung, ClinVar nicht nach HGVS: del statt dessen	16
+c.	dieselbe Änderung, ClinVar nicht nach HGVS: delins statt dessen	2
+c.	dieselbe Änderung, ClinVar nicht nach HGVS: dup statt dessen	324
+c.	dieselbe Änderung, ClinVar nicht nach HGVS: ins statt dessen	4
+c.	dieselbe Änderung, ClinVar nicht nach HGVS: inv statt dessen	157
+c.	dieselbe Änderung, ClinVar nicht nach HGVS: lässt sich weiter nach 3' schieben	6917
+c.	dieselbe Änderung, ClinVar nicht nach HGVS: nennt unveränderte Basen	17
+c.	dieselbe Änderung, beide Namen gültig	4
+c.	gleich	4649047
+c. von anno-wgs	gleich	4691282
+p.	ClinVar als Wiederholung	1684
+p.	ClinVar ohne bestimmtes Protein (Xaa, extTer?)	294
+p.	ClinVar richtig, anno-wgs anders	2
+p.	Startcodon: anno-wgs Met1?, wie HGVS empfiehlt	4184
+p.	Stoppverlust, ClinVar ohne ext	1219
+p.	anno-wgs ohne Proteinnamen	1
+p.	anno-wgs ohne Proteinnamen, Änderung in UTR oder Intron	226
+p.	anno-wgs richtig, ClinVar nicht	126
+p.	dasselbe Protein, andere Schreibweise	14018
+p.	die VCF liegt nicht im Transkript	7
+p.	gleich	3496842
+p.	gleich, ClinVar als Kurzform fs	164678

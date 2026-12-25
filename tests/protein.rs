@@ -2,7 +2,7 @@
 //! VEP als Maßstab (`pruefung`), auf dem freien Ausschnitt von chr21 und auf chrM.
 
 use anno_wgs::csq::{Ctx, Regeln, TxOut, Var};
-use anno_wgs::pruefung::{an_den_enden, simuliere, Pruefer};
+use anno_wgs::pruefung::{an_den_enden, simuliere, ueber_die_grenzen, Pruefer};
 use anno_wgs::tx::{read_gtf, Tx};
 use flate2::read::MultiGzDecoder;
 use std::collections::BTreeMap;
@@ -48,7 +48,7 @@ fn simulation(mt: bool, anzahl: usize, mindestens: usize) {
         let Some(p) = Pruefer::new(t) else { continue };
         for x in var.iter().filter(|x| x.0 >= t.start - 20 && x.0 <= t.end + 20) {
             let (v, o) = rechne(&seq, t, x);
-            for b in p.pruefe(&v, &o) {
+            for b in p.pruefe(&v, &o).into_iter().chain(p.pruefe_ohne_stopp(&v, &o)).chain(p.pruefe_raster(&v, &o)) {
                 *z.entry(b.art).or_default() += 1;
                 if let Some(f) = b.fehler {
                     fehler.push(format!("{} {:?} {} {:?} {:?} {:?}: {f}", t.id, x, b.art, o.consequences, o.hgvsc, o.hgvsp));
@@ -93,6 +93,50 @@ fn transkriptende() {
         }
     }
     assert!(innen > 5000 && rand > 1000 && leer > 500 && rand > leer, "{innen} {rand} {leer}");
+}
+
+/// Fehlt im GTF die Zeile `stop_codon`, wie bei KCNIP2 in GENCODE 49, gehört das Codon trotzdem zum CDS.
+#[test]
+fn stoppcodon_ohne_zeile() {
+    let (seq, txs) = laden(false);
+    let mut gtf = String::new();
+    MultiGzDecoder::new(File::open("tests/data/gencode39_ausschnitt.gtf.gz").unwrap()).read_to_string(&mut gtf).unwrap();
+    let datei = std::env::temp_dir().join(format!("anno-stopp-{}.gtf", std::process::id()));
+    let ohne: Vec<&str> = gtf.lines().filter(|l| l.split('\t').nth(2) != Some("stop_codon")).collect();
+    std::fs::write(&datei, ohne.join("\n")).unwrap();
+    let neu: Vec<Tx> = read_gtf(&datei, &[]).unwrap().into_iter().map(|r| r.build(&seq)).collect();
+    std::fs::remove_file(&datei).unwrap();
+    let mut n = 0;
+    for (a, b) in txs.iter().zip(&neu) {
+        assert_eq!((&a.id, a.coding, &a.peptide), (&b.id, b.coding, &b.peptide));
+        n += usize::from(a.translateable.len() > 3 && a.translateable == b.translateable);
+    }
+    assert!(n > 20, "{n}");
+}
+
+/// Deletion vom Stopp- oder Startcodon über das Ende von Exon oder Transkript hinaus. VEP nennt
+/// dort stop_retained_variant oder nur coding_sequence_variant.
+#[test]
+fn start_und_stopp_ueber_die_grenze() {
+    let (mut n, mut verloren, mut offen) = (0, 0, 0);
+    for (seq, txs) in [laden(false), laden(true)] {
+        for t in &txs {
+            let Some(p) = Pruefer::new(t) else { continue };
+            for (pos, r, a) in &ueber_die_grenzen(&seq, t) {
+                let mut v = Var::from_vcf(*pos, r, a);
+                v.knapp();
+                anno_wgs::lage::links(&mut v, &seq);
+                let o = anno_wgs::lage::ausgabe(t, &v, Regeln::V116, &seq);
+                for b in p.pruefe(&v, &o).into_iter().chain(p.pruefe_codons(&seq, &v, &o)).chain(p.pruefe_ohne_stopp(&v, &o)).chain(p.pruefe_raster(&v, &o)) {
+                    n += 1;
+                        offen += usize::from(b.art == "Folge ohne Stoppcodon");
+                    verloren += usize::from(o.consequences.iter().any(|x| matches!(*x, "start_lost" | "stop_lost")));
+                    assert_eq!(b.fehler, None, "{} {pos} {} {} {:?}", t.id, r.len(), a.len(), o.consequences);
+                }
+            }
+        }
+    }
+    assert!(n > 4000 && verloren > 2000 && n > verloren && offen > 1000, "{n} {verloren} {offen}");
 }
 
 /// Der Prüfer selbst: eine falsche Angabe muss auffallen.

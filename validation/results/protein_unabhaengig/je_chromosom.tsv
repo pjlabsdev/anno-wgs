@@ -1,250 +1,335 @@
 Chromosom	Prüfung	geprüft	falsch	geprüft_wie_VEP	falsch_wie_VEP
-chr1	HGVSp	384401	0	384023	915
-chr1	HGVSp am Start	533	0	212	89
-chr1	HGVSc	419552	0	419552	21
-chr1	HGVSc, 3'-Regel	324156	0	324135	0
+chr1	HGVSp	3069775	0	2653525	487355
+chr1	HGVSp am Start	931373	0	533603	386222
+chr1	HGVSc	7247932	0	7247986	48724
+chr1	HGVSc, 3'-Regel	7001919	0	6956675	19
 chr1	HGVSc nahe einem Transkriptende	3596666	0	3595240	327351
 chr1	HGVSc über ein Transkriptende	1382274	0	1375466	939475
-chr1	Folge am Start	394657	0	396340	64
-chr1	Folge am Protein	384529	0	386170	6
-chr1	Folge und HGVSp nahe einem Transkriptende	227900	0	218840	17211
-chr1	HGVSp, CDS ohne einfachen Stopp	70552	298	76308	12212
-chr2	HGVSp	400468	0	400232	732
-chr2	HGVSp am Start	1117	0	690	482
-chr2	HGVSc	438870	0	438870	24
-chr2	HGVSc, 3'-Regel	337020	0	336996	0
+chr1	Folge am Start	4466704	0	4433411	158653
+chr1	Folge am Protein	3381819	0	3385248	256053
+chr1	Folge und HGVSp nahe einem Transkriptende	227900	0	218501	18712
+chr1	Start und Stopp über eine Exongrenze	5902981	0	5902981	3024955
+chr1	Folge ohne Stoppcodon	1011834	0	1011834	1066
+chr1	Stopp mitten im CDS, SNV	67	0	67	0
+chr1	Folge und Länge	3370098	0	3370098	109000
+chr1	HGVSp, CDS ohne einfachen Stopp	184940	1019	195097	25552
+chr2	HGVSp	2257486	0	1971303	336747
+chr2	HGVSp am Start	664374	0	382536	277171
+chr2	HGVSc	5281152	0	5281206	38255
+chr2	HGVSc, 3'-Regel	5070139	0	5034552	18
 chr2	HGVSc nahe einem Transkriptende	2575841	0	2574986	241465
 chr2	HGVSc über ein Transkriptende	989730	0	985075	671721
-chr2	Folge am Start	414386	0	416057	131
-chr2	Folge am Protein	400568	0	402198	7
-chr2	Folge und HGVSp nahe einem Transkriptende	188272	0	182244	12024
-chr2	HGVSp, CDS ohne einfachen Stopp	76952	105	83064	12559
-chr3	HGVSp	487480	0	486852	1155
-chr3	HGVSp am Start	957	0	643	346
-chr3	HGVSc	533974	0	533973	42
-chr3	HGVSc, 3'-Regel	413191	0	413148	0
+chr2	Folge am Start	3315332	0	3295643	113642
+chr2	Folge am Protein	2488817	0	2493716	187327
+chr2	Folge und HGVSp nahe einem Transkriptende	188272	0	182102	13055
+chr2	Start und Stopp über eine Exongrenze	4272467	0	4272467	2161507
+chr2	Folge ohne Stoppcodon	1083256	0	1083256	613
+chr2	Folge und Länge	2546988	0	2546988	83285
+chr2	HGVSp, CDS ohne einfachen Stopp	198927	229	210209	25799
+chr3	HGVSp	2190279	0	1930334	309321
+chr3	HGVSp am Start	623426	0	358643	261404
+chr3	HGVSc	4984874	0	4985030	34735
+chr3	HGVSc, 3'-Regel	4770455	0	4738771	25
 chr3	HGVSc nahe einem Transkriptende	2354896	0	2353896	206559
 chr3	HGVSc über ein Transkriptende	904849	0	900704	613555
-chr3	Folge am Start	506084	0	508023	78
-chr3	Folge am Protein	487620	0	489511	7
-chr3	Folge und HGVSp nahe einem Transkriptende	171313	0	165676	9678
-chr3	HGVSp, CDS ohne einfachen Stopp	79273	242	84762	11952
-chr4	HGVSp	397146	0	396901	428
-chr4	HGVSp am Start	572	0	395	240
-chr4	HGVSc	436084	0	436084	41
-chr4	HGVSc, 3'-Regel	335632	0	335591	0
+chr3	Folge am Start	3168043	0	3142560	111716
+chr3	Folge am Protein	2381076	0	2383759	157667
+chr3	Folge und HGVSp nahe einem Transkriptende	171313	0	165495	10710
+chr3	Start und Stopp über eine Exongrenze	3859651	0	3859651	1953925
+chr3	Folge ohne Stoppcodon	1047624	0	1047624	452
+chr3	Stopp mitten im CDS, SNV	23	0	23	0
+chr3	Folge und Länge	2434120	0	2434120	73208
+chr3	HGVSp, CDS ohne einfachen Stopp	197763	425	207918	24727
+chr4	HGVSp	1389862	0	1234857	180508
+chr4	HGVSp am Start	365666	0	212264	153888
+chr4	HGVSc	3036435	0	3036439	20921
+chr4	HGVSc, 3'-Regel	2878562	0	2859082	0
 chr4	HGVSc nahe einem Transkriptende	1386674	0	1386126	124463
 chr4	HGVSc über ein Transkriptende	532855	0	530210	360253
-chr4	Folge am Start	411029	0	412344	60
-chr4	Folge am Protein	397447	0	398720	16
-chr4	Folge und HGVSp nahe einem Transkriptende	118121	0	113878	8086
-chr4	HGVSp, CDS ohne einfachen Stopp	48683	6	52036	7120
-chr5	HGVSp	331622	0	331303	656
-chr5	HGVSp am Start	685	0	447	250
-chr5	HGVSc	365608	0	365608	28
-chr5	HGVSc, 3'-Regel	283078	0	283050	0
+chr4	Folge am Start	1972734	0	1958474	67111
+chr4	Folge am Protein	1509934	0	1513115	97648
+chr4	Folge und HGVSp nahe einem Transkriptende	118121	0	113856	8991
+chr4	Start und Stopp über eine Exongrenze	2304430	0	2304430	1173269
+chr4	Folge ohne Stoppcodon	624754	0	624754	691
+chr4	Folge und Länge	1525953	0	1525953	44394
+chr4	HGVSp, CDS ohne einfachen Stopp	117830	200	124234	14748
+chr5	HGVSp	1371795	0	1210345	190978
+chr5	HGVSp am Start	372807	0	213307	153933
+chr5	HGVSc	3088295	0	3088551	23222
+chr5	HGVSc, 3'-Regel	2942848	0	2921324	45
 chr5	HGVSc nahe einem Transkriptende	1460217	0	1459724	138242
 chr5	HGVSc über ein Transkriptende	561219	0	558479	380945
-chr5	Folge am Start	344318	0	345455	51
-chr5	Folge am Protein	331720	0	332834	17
-chr5	Folge und HGVSp nahe einem Transkriptende	130800	0	126251	9018
-chr5	HGVSp, CDS ohne einfachen Stopp	50416	0	54353	7763
-chr6	HGVSp	368270	0	367762	774
-chr6	HGVSp am Start	605	0	433	259
-chr6	HGVSc	406015	0	406015	22
-chr6	HGVSc, 3'-Regel	314688	0	314666	0
+chr5	Folge am Start	1977937	0	1967698	63143
+chr5	Folge am Protein	1501698	0	1504329	107589
+chr5	Folge und HGVSp nahe einem Transkriptende	130800	0	126228	9842
+chr5	Start und Stopp über eine Exongrenze	2409508	0	2409508	1224029
+chr5	Folge ohne Stoppcodon	663488	0	663488	324
+chr5	Folge und Länge	1536487	0	1536487	47920
+chr5	HGVSp, CDS ohne einfachen Stopp	122983	0	130223	16009
+chr6	HGVSp	1584659	0	1397726	224732
+chr6	HGVSp am Start	437581	0	251823	183455
+chr6	HGVSc	3541357	0	3541379	22846
+chr6	HGVSc, 3'-Regel	3378573	0	3357483	4
 chr6	HGVSc nahe einem Transkriptende	1665312	0	1664737	148843
 chr6	HGVSc über ein Transkriptende	640052	0	637012	434532
-chr6	Folge am Start	381650	0	382787	98
-chr6	Folge am Protein	368400	0	369508	14
-chr6	Folge und HGVSp nahe einem Transkriptende	134730	0	130288	10677
-chr6	HGVSp, CDS ohne einfachen Stopp	47168	62	50479	7007
-chr7	HGVSp	399717	0	399329	693
-chr7	HGVSp am Start	972	0	540	233
-chr7	HGVSc	438185	0	438186	36
-chr7	HGVSc, 3'-Regel	338353	0	338318	0
+chr6	Folge am Start	2254062	0	2238648	76618
+chr6	Folge am Protein	1722372	0	1725128	115780
+chr6	Folge und HGVSp nahe einem Transkriptende	134730	0	130226	11556
+chr6	Start und Stopp über eine Exongrenze	2732706	0	2732706	1398218
+chr6	Folge ohne Stoppcodon	592300	0	592300	499
+chr6	Stopp mitten im CDS, SNV	26	0	26	0
+chr6	Folge und Länge	1728290	0	1728290	50417
+chr6	HGVSp, CDS ohne einfachen Stopp	113480	284	119440	14490
+chr7	HGVSp	1678592	0	1481051	231898
+chr7	HGVSp am Start	452661	0	257342	186530
+chr7	HGVSc	3756686	0	3757171	28266
+chr7	HGVSc, 3'-Regel	3583320	0	3558068	274
 chr7	HGVSc nahe einem Transkriptende	1760061	0	1759279	166253
 chr7	HGVSc über ein Transkriptende	676300	0	672942	459245
-chr7	Folge am Start	412320	0	414135	73
-chr7	Folge am Protein	399804	0	401585	13
-chr7	Folge und HGVSp nahe einem Transkriptende	129725	0	125508	8392
-chr7	HGVSp, CDS ohne einfachen Stopp	55619	112	59704	8643
-chr8	HGVSp	394977	0	394656	1101
-chr8	HGVSp am Start	1215	0	881	660
-chr8	HGVSc	440179	0	440179	32
-chr8	HGVSc, 3'-Regel	341367	0	341335	0
+chr7	Folge am Start	2398919	0	2384307	75763
+chr7	Folge am Protein	1834266	0	1836979	129201
+chr7	Folge und HGVSp nahe einem Transkriptende	129725	0	125324	9124
+chr7	Start und Stopp über eine Exongrenze	2894916	0	2894916	1473384
+chr7	Folge ohne Stoppcodon	722553	0	722553	360
+chr7	Stopp mitten im CDS, SNV	13	0	13	0
+chr7	Folge und Länge	1849977	0	1849977	57592
+chr7	HGVSp, CDS ohne einfachen Stopp	136132	256	143651	17987
+chr8	HGVSp	1339998	0	1197600	174186
+chr8	HGVSp am Start	351938	0	202521	148922
+chr8	HGVSc	2904676	0	2904890	19433
+chr8	HGVSc, 3'-Regel	2747728	0	2730143	17
 chr8	HGVSc nahe einem Transkriptende	1313640	0	1312979	111990
 chr8	HGVSc über ein Transkriptende	504757	0	502340	342854
-chr8	Folge am Start	415117	0	416628	334
-chr8	Folge am Protein	395175	0	396641	7
-chr8	Folge und HGVSp nahe einem Transkriptende	116833	0	113163	7477
-chr8	HGVSp, CDS ohne einfachen Stopp	57909	234	61506	7977
-chr9	HGVSp	397035	0	396592	606
-chr9	HGVSp am Start	848	0	469	262
-chr9	HGVSc	433335	0	433336	18
-chr9	HGVSc, 3'-Regel	331873	0	331857	0
+chr8	Folge am Start	1903083	0	1889587	64783
+chr8	Folge am Protein	1439027	0	1441358	83485
+chr8	Folge und HGVSp nahe einem Transkriptende	116833	0	113128	8180
+chr8	Start und Stopp über eine Exongrenze	2155142	0	2155142	1088448
+chr8	Folge ohne Stoppcodon	690849	0	690849	433
+chr8	Folge und Länge	1477263	0	1477263	38333
+chr8	HGVSp, CDS ohne einfachen Stopp	135712	547	142819	16438
+chr9	HGVSp	1400106	0	1243316	183035
+chr9	HGVSp am Start	350758	0	201041	145664
+chr9	HGVSc	2974304	0	2974745	17582
+chr9	HGVSc, 3'-Regel	2820318	0	2804935	50
 chr9	HGVSc nahe einem Transkriptende	1341013	0	1340433	120751
 chr9	HGVSc über ein Transkriptende	515355	0	512686	349532
-chr9	Folge am Start	406478	0	408483	38
-chr9	Folge am Protein	397097	0	399070	5
-chr9	Folge und HGVSp nahe einem Transkriptende	90806	0	87351	7555
-chr9	HGVSp, CDS ohne einfachen Stopp	29566	55	31321	3920
-chr10	HGVSp	463109	0	462711	1134
-chr10	HGVSp am Start	810	0	398	274
-chr10	HGVSc	499159	0	499159	20
-chr10	HGVSc, 3'-Regel	382573	0	382553	0
+chr9	Folge am Start	1919805	0	1908470	62194
+chr9	Folge am Protein	1512112	0	1514804	93743
+chr9	Folge und HGVSp nahe einem Transkriptende	90806	0	87279	7950
+chr9	Start und Stopp über eine Exongrenze	2189643	0	2189643	1125829
+chr9	Folge ohne Stoppcodon	354595	0	354595	658
+chr9	Stopp mitten im CDS, SNV	9	0	9	0
+chr9	Folge und Länge	1467771	0	1467771	39498
+chr9	HGVSp, CDS ohne einfachen Stopp	68597	125	71776	8249
+chr10	HGVSp	1605729	0	1430128	215302
+chr10	HGVSp am Start	401904	0	234206	171453
+chr10	HGVSc	3386557	0	3386589	18442
+chr10	HGVSc, 3'-Regel	3210887	0	3193946	0
 chr10	HGVSc nahe einem Transkriptende	1534215	0	1533622	133039
-chr10	HGVSc über ein Transkriptende	589565	0	586644	401998
-chr10	Folge am Start	473467	0	474940	204
-chr10	Folge am Protein	463228	0	464674	45
-chr10	Folge und HGVSp nahe einem Transkriptende	85414	0	82263	6952
-chr10	HGVSp, CDS ohne einfachen Stopp	30115	11	32237	4236
-chr11	HGVSp	395692	0	395350	767
-chr11	HGVSp am Start	1079	0	607	402
-chr11	HGVSc	440088	0	440088	29
-chr11	HGVSc, 3'-Regel	340039	0	340010	0
+chr10	HGVSc über ein Transkriptende	589565	0	586645	401999
+chr10	Folge am Start	2191059	0	2175839	75186
+chr10	Folge am Protein	1730554	0	1732573	103317
+chr10	Folge und HGVSp nahe einem Transkriptende	85414	0	82248	7462
+chr10	Start und Stopp über eine Exongrenze	2519557	0	2519557	1290176
+chr10	Folge ohne Stoppcodon	359904	0	359904	598
+chr10	Folge und Länge	1668162	0	1668162	43818
+chr10	HGVSp, CDS ohne einfachen Stopp	69451	138	73293	8954
+chr11	HGVSp	2041855	0	1785419	295778
+chr11	HGVSp am Start	592105	0	339278	244243
+chr11	HGVSc	4759658	0	4759729	37531
+chr11	HGVSc, 3'-Regel	4560389	0	4525319	8
 chr11	HGVSc nahe einem Transkriptende	2301704	0	2300751	214735
 chr11	HGVSc über ein Transkriptende	884597	0	880393	601506
-chr11	Folge am Start	414372	0	416166	170
-chr11	Folge am Protein	395871	0	397624	6
-chr11	Folge und HGVSp nahe einem Transkriptende	227180	0	219872	15413
-chr11	HGVSp, CDS ohne einfachen Stopp	86921	904	93320	14626
-chr12	HGVSp	377618	0	377184	909
-chr12	HGVSp am Start	752	0	317	156
-chr12	HGVSc	423321	0	423321	40
-chr12	HGVSc, 3'-Regel	324912	0	324872	0
+chr11	Folge am Start	3008329	0	2989501	99488
+chr11	Folge am Protein	2234366	0	2236605	160300
+chr11	Folge und HGVSp nahe einem Transkriptende	227180	0	219611	16838
+chr11	Start und Stopp über eine Exongrenze	3776067	0	3776067	1914373
+chr11	Folge ohne Stoppcodon	1175811	0	1175811	1723
+chr11	Stopp mitten im CDS, SNV	63	0	63	0
+chr11	Folge und Länge	2340075	0	2340075	73681
+chr11	HGVSp, CDS ohne einfachen Stopp	221381	2280	233302	30447
+chr12	HGVSp	1714145	0	1508193	243595
+chr12	HGVSp am Start	500478	0	287681	208415
+chr12	HGVSc	4002305	0	4002459	33423
+chr12	HGVSc, 3'-Regel	3822783	0	3791569	110
 chr12	HGVSc nahe einem Transkriptende	1928840	0	1928167	176968
 chr12	HGVSc über ein Transkriptende	741296	0	737928	504255
-chr12	Folge am Start	398437	0	399712	69
-chr12	Folge am Protein	377705	0	378920	17
-chr12	Folge und HGVSp nahe einem Transkriptende	189551	0	184277	10855
-chr12	HGVSp, CDS ohne einfachen Stopp	90613	205	97117	14136
-chr13	HGVSp	360837	0	360446	792
-chr13	HGVSp am Start	567	0	288	214
-chr13	HGVSc	385767	0	385767	26
-chr13	HGVSc, 3'-Regel	297397	0	297371	0
+chr12	Folge am Start	2561223	0	2543771	89241
+chr12	Folge am Protein	1873590	0	1876583	131411
+chr12	Folge und HGVSp nahe einem Transkriptende	189551	0	184108	11936
+chr12	Start und Stopp über eine Exongrenze	3191917	0	3191917	1590861
+chr12	Folge ohne Stoppcodon	1211923	0	1211923	1224
+chr12	Folge und Länge	2003588	0	2003588	63223
+chr12	HGVSp, CDS ohne einfachen Stopp	226562	481	238752	29489
+chr13	HGVSp	762006	0	700768	75733
+chr13	HGVSp am Start	142088	0	81868	59973
+chr13	HGVSc	1397532	0	1397640	6685
+chr13	HGVSc, 3'-Regel	1287580	0	1281564	49
 chr13	HGVSc nahe einem Transkriptende	537664	0	537480	46228
 chr13	HGVSc über ein Transkriptende	206568	0	205442	139524
-chr13	Folge am Start	368642	0	369924	63
-chr13	Folge am Protein	360991	0	362259	36
-chr13	Folge und HGVSp nahe einem Transkriptende	29001	0	27705	2049
-chr13	HGVSp, CDS ohne einfachen Stopp	14872	0	15572	1500
-chr14	HGVSp	426112	0	425649	796
-chr14	HGVSp am Start	1355	0	927	414
-chr14	HGVSc	475192	0	475192	43
-chr14	HGVSc, 3'-Regel	367065	0	367022	0
+chr13	Folge am Start	973931	0	968972	24944
+chr13	Folge am Protein	806720	0	808088	37797
+chr13	Folge und HGVSp nahe einem Transkriptende	29001	0	27675	2202
+chr13	Start und Stopp über eine Exongrenze	885902	0	885902	455209
+chr13	Folge ohne Stoppcodon	135930	0	135930	133
+chr13	Folge und Länge	752273	0	752273	16189
+chr13	HGVSp, CDS ohne einfachen Stopp	29309	0	30495	3098
+chr14	HGVSp	1311441	0	1173689	163359
+chr14	HGVSp am Start	333570	0	192062	139774
+chr14	HGVSc	2838499	0	2838505	21403
+chr14	HGVSc, 3'-Regel	2678414	0	2658346	2
 chr14	HGVSc nahe einem Transkriptende	1271809	0	1271409	118942
 chr14	HGVSc über ein Transkriptende	488670	0	486342	332457
-chr14	Folge am Start	447000	0	448933	77
-chr14	Folge am Protein	426292	0	428163	5
-chr14	Folge und HGVSp nahe einem Transkriptende	113543	0	109979	6387
-chr14	HGVSp, CDS ohne einfachen Stopp	63498	174	67551	8805
-chr15	HGVSp	346657	0	346238	571
-chr15	HGVSp am Start	1204	0	804	592
-chr15	HGVSc	386477	0	386477	42
-chr15	HGVSc, 3'-Regel	296513	0	296471	0
+chr14	Folge am Start	1873140	0	1860523	58747
+chr14	Folge am Protein	1418181	0	1420405	88131
+chr14	Folge und HGVSp nahe einem Transkriptende	113543	0	109891	6954
+chr14	Start und Stopp über eine Exongrenze	2106408	0	2106408	1062440
+chr14	Folge ohne Stoppcodon	746850	0	746850	491
+chr14	Stopp mitten im CDS, SNV	25	0	25	0
+chr14	Folge und Länge	1465649	0	1465649	41701
+chr14	HGVSp, CDS ohne einfachen Stopp	146315	363	153836	17970
+chr15	HGVSp	1132854	0	1010245	143077
+chr15	HGVSp am Start	288281	0	164189	118669
+chr15	HGVSc	2468560	0	2468599	18232
+chr15	HGVSc, 3'-Regel	2332451	0	2315503	0
 chr15	HGVSc nahe einem Transkriptende	1109657	0	1109251	101047
-chr15	HGVSc über ein Transkriptende	426379	0	424275	290317
-chr15	Folge am Start	361914	0	363266	131
-chr15	Folge am Protein	346752	0	348062	10
-chr15	Folge und HGVSp nahe einem Transkriptende	96741	0	93889	6143
-chr15	HGVSp, CDS ohne einfachen Stopp	48411	0	51622	6659
-chr16	HGVSp	369654	0	369373	548
-chr16	HGVSp am Start	916	0	549	221
-chr16	HGVSc	423559	0	423559	63
-chr16	HGVSc, 3'-Regel	325605	0	325542	0
+chr15	HGVSc über ein Transkriptende	426379	0	424276	290318
+chr15	Folge am Start	1606997	0	1596716	49799
+chr15	Folge am Protein	1225324	0	1226941	76167
+chr15	Folge und HGVSp nahe einem Transkriptende	96741	0	93860	6552
+chr15	Start und Stopp über eine Exongrenze	1814594	0	1814594	912848
+chr15	Folge ohne Stoppcodon	586118	0	586118	935
+chr15	Folge und Länge	1252393	0	1252393	35609
+chr15	HGVSp, CDS ohne einfachen Stopp	112651	0	118466	13821
+chr16	HGVSp	1459534	0	1287058	197222
+chr16	HGVSp am Start	392792	0	221962	158086
+chr16	HGVSc	3340459	0	3340704	29555
+chr16	HGVSc, 3'-Regel	3178939	0	3151194	23
 chr16	HGVSc nahe einem Transkriptende	1562799	0	1562255	156011
 chr16	HGVSc über ein Transkriptende	600505	0	597655	409672
-chr16	Folge am Start	395047	0	397330	68
-chr16	Folge am Protein	369820	0	372018	23
-chr16	Folge und HGVSp nahe einem Transkriptende	144586	0	140584	7734
-chr16	HGVSp, CDS ohne einfachen Stopp	81073	74	86535	11328
-chr17	HGVSp	371039	0	370686	852
-chr17	HGVSp am Start	563	0	297	152
-chr17	HGVSc	416151	0	416150	47
-chr17	HGVSc, 3'-Regel	319723	0	319675	0
+chr16	Folge am Start	2144320	0	2134850	60838
+chr16	Folge am Protein	1595959	0	1598299	112840
+chr16	Folge und HGVSp nahe einem Transkriptende	144586	0	140498	8388
+chr16	Start und Stopp über eine Exongrenze	2557661	0	2557661	1275920
+chr16	Folge ohne Stoppcodon	950425	0	950425	446
+chr16	Stopp mitten im CDS, SNV	54	0	54	0
+chr16	Folge und Länge	1683884	0	1683884	50818
+chr16	HGVSp, CDS ohne einfachen Stopp	186565	219	196313	23447
+chr17	HGVSp	1868460	0	1638988	274318
+chr17	HGVSp am Start	554619	0	317229	230750
+chr17	HGVSc	4334562	0	4334894	31187
+chr17	HGVSc, 3'-Regel	4143940	0	4115668	33
 chr17	HGVSc nahe einem Transkriptende	2085919	0	2085014	173735
 chr17	HGVSc über ein Transkriptende	801747	0	798067	547052
-chr17	Folge am Start	388072	0	389469	189
-chr17	Folge am Protein	371139	0	372494	8
-chr17	Folge und HGVSp nahe einem Transkriptende	189921	0	184188	11972
-chr17	HGVSp, CDS ohne einfachen Stopp	82434	33	88876	13688
-chr18	HGVSp	393777	0	393391	861
-chr18	HGVSp am Start	864	0	545	327
-chr18	HGVSc	439929	0	439929	49
-chr18	HGVSc, 3'-Regel	337437	0	337388	0
+chr17	Folge am Start	2741808	0	2724378	97323
+chr17	Folge am Protein	2015634	0	2018593	124920
+chr17	Folge und HGVSp nahe einem Transkriptende	189921	0	183963	12570
+chr17	Start und Stopp über eine Exongrenze	3419479	0	3419479	1720016
+chr17	Folge ohne Stoppcodon	1132056	0	1132056	1205
+chr17	Stopp mitten im CDS, SNV	14	0	14	0
+chr17	Folge und Länge	2123595	0	2123595	58715
+chr17	HGVSp, CDS ohne einfachen Stopp	209445	90	221539	27980
+chr18	HGVSp	781726	0	721685	68704
+chr18	HGVSp am Start	146892	0	84631	61940
+chr18	HGVSc	1474835	0	1474835	9090
+chr18	HGVSc, 3'-Regel	1347465	0	1338922	0
 chr18	HGVSc nahe einem Transkriptende	552677	0	552490	46364
 chr18	HGVSc über ein Transkriptende	212430	0	211516	143812
-chr18	Folge am Start	415546	0	416875	337
-chr18	Folge am Protein	393873	0	395155	177
-chr18	Folge und HGVSp nahe einem Transkriptende	56273	0	54680	3205
-chr18	HGVSp, CDS ohne einfachen Stopp	41037	5	42799	3971
-chr19	HGVSp	336232	0	335833	858
-chr19	HGVSp am Start	435	0	301	238
-chr19	HGVSc	372864	0	372864	43
-chr19	HGVSc, 3'-Regel	288582	0	288539	0
+chr18	Folge am Start	1038631	0	1033617	26848
+chr18	Folge am Protein	823290	0	823987	34734
+chr18	Folge und HGVSp nahe einem Transkriptende	56273	0	54644	3593
+chr18	Start und Stopp über eine Exongrenze	905489	0	905489	452736
+chr18	Folge ohne Stoppcodon	369444	0	369444	843
+chr18	Folge und Länge	819264	0	819264	17087
+chr18	HGVSp, CDS ohne einfachen Stopp	80957	77	84185	8092
+chr19	HGVSp	1991731	0	1730765	298872
+chr19	HGVSp am Start	603308	0	343285	246525
+chr19	HGVSc	4742747	0	4742958	39140
+chr19	HGVSc, 3'-Regel	4549858	0	4513575	73
 chr19	HGVSc nahe einem Transkriptende	2342317	0	2341318	214805
 chr19	HGVSc über ein Transkriptende	900211	0	896358	614924
-chr19	Folge am Start	351909	0	353012	54
-chr19	Folge am Protein	336306	0	337373	53
-chr19	Folge und HGVSp nahe einem Transkriptende	210735	0	204135	12759
-chr19	HGVSp, CDS ohne einfachen Stopp	89939	70	97127	15089
-chr20	HGVSp	389580	0	389240	975
-chr20	HGVSp am Start	626	0	471	239
-chr20	HGVSc	422758	0	422758	32
-chr20	HGVSc, 3'-Regel	323070	0	323038	0
+chr19	Folge am Start	2974763	0	2957711	100639
+chr19	Folge am Protein	2180023	0	2184396	157385
+chr19	Folge und HGVSp nahe einem Transkriptende	210735	0	203802	13602
+chr19	Start und Stopp über eine Exongrenze	3910852	0	3910852	1984900
+chr19	Folge ohne Stoppcodon	1269032	0	1269032	1846
+chr19	Stopp mitten im CDS, SNV	52	0	52	0
+chr19	Folge und Länge	2302764	0	2302764	72661
+chr19	HGVSp, CDS ohne einfachen Stopp	231075	348	244221	31412
+chr20	HGVSp	1077887	0	970927	126449
+chr20	HGVSp am Start	232636	0	133428	95660
+chr20	HGVSc	2178417	0	2178421	13442
+chr20	HGVSc, 3'-Regel	2040470	0	2027860	4
 chr20	HGVSc nahe einem Transkriptende	926530	0	926248	92059
 chr20	HGVSc über ein Transkriptende	355988	0	354199	242418
-chr20	Folge am Start	400864	0	402473	85
-chr20	Folge am Protein	389829	0	391396	36
-chr20	Folge und HGVSp nahe einem Transkriptende	56597	0	54551	4299
-chr20	HGVSp, CDS ohne einfachen Stopp	26026	4	27669	3311
-chr21	HGVSp	364302	0	363860	904
-chr21	HGVSp am Start	896	0	534	290
-chr21	HGVSc	393944	0	393944	23
-chr21	HGVSc, 3'-Regel	302352	0	302329	0
+chr20	Folge am Start	1445454	0	1439540	36810
+chr20	Folge am Protein	1165215	0	1166625	72043
+chr20	Folge und HGVSp nahe einem Transkriptende	56597	0	54448	4515
+chr20	Start und Stopp über eine Exongrenze	1526553	0	1526553	783222
+chr20	Folge ohne Stoppcodon	276072	0	276072	427
+chr20	Folge und Länge	1110123	0	1110123	29330
+chr20	HGVSp, CDS ohne einfachen Stopp	55682	48	58640	6901
+chr21	HGVSp	617552	0	578352	46366
+chr21	HGVSp am Start	91054	0	51885	37604
+chr21	HGVSc	1042870	0	1042870	4947
+chr21	HGVSc, 3'-Regel	936620	0	931975	0
 chr21	HGVSc nahe einem Transkriptende	342651	0	342535	31954
 chr21	HGVSc über ein Transkriptende	131650	0	130973	89383
-chr21	Folge am Start	376321	0	377800	136
-chr21	Folge am Protein	364436	0	365878	6
-chr21	Folge und HGVSp nahe einem Transkriptende	22533	0	21676	1496
-chr21	HGVSp, CDS ohne einfachen Stopp	18098	0	18705	1432
-chr22	HGVSp	475960	0	475592	1179
-chr22	HGVSp am Start	799	0	568	405
-chr22	HGVSc	517109	0	517108	22
-chr22	HGVSc, 3'-Regel	398314	0	398291	0
+chr21	Folge am Start	766303	0	763654	14963
+chr21	Folge am Protein	647718	0	648785	25483
+chr21	Folge und HGVSp nahe einem Transkriptende	22533	0	21669	1704
+chr21	Start und Stopp über eine Exongrenze	562284	0	562284	291129
+chr21	Folge ohne Stoppcodon	131649	0	131649	13
+chr21	Folge und Länge	600929	0	600929	11111
+chr21	HGVSp, CDS ohne einfachen Stopp	31613	0	32798	2966
+chr22	HGVSp	1135023	0	1030763	119186
+chr22	HGVSp am Start	237214	0	134448	97676
+chr22	HGVSc	2221691	0	2221705	13450
+chr22	HGVSc, 3'-Regel	2062018	0	2049479	0
 chr22	HGVSc nahe einem Transkriptende	899061	0	898563	78897
 chr22	HGVSc über ein Transkriptende	345454	0	343844	235716
-chr22	Folge am Start	493139	0	494812	140
-chr22	Folge am Protein	476061	0	477706	16
-chr22	Folge und HGVSp nahe einem Transkriptende	71707	0	69203	4856
-chr22	HGVSp, CDS ohne einfachen Stopp	38702	109	40772	4684
-chrX	HGVSp	353596	0	353262	607
-chrX	HGVSp am Start	591	0	324	165
-chrX	HGVSc	386906	0	386916	20
-chrX	HGVSc, 3'-Regel	299157	0	299151	0
+chr22	Folge am Start	1512333	0	1505134	41689
+chr22	Folge am Protein	1203063	0	1204757	57992
+chr22	Folge und HGVSp nahe einem Transkriptende	71707	0	69153	5258
+chr22	Start und Stopp über eine Exongrenze	1468751	0	1468751	747805
+chr22	Folge ohne Stoppcodon	397478	0	397478	288
+chr22	Stopp mitten im CDS, SNV	66	0	66	0
+chr22	Folge und Länge	1177295	0	1177295	25915
+chr22	HGVSp, CDS ohne einfachen Stopp	82627	421	86259	9796
+chrX	HGVSp	1290645	0	1145738	170395
+chrX	HGVSp am Start	328946	0	187080	134598
+chrX	HGVSc	2787496	0	2788111	18675
+chrX	HGVSc, 3'-Regel	2649533	0	2633218	247
 chrX	HGVSc nahe einem Transkriptende	1268023	0	1267513	118029
 chrX	HGVSc über ein Transkriptende	487213	0	484851	330782
-chrX	Folge am Start	366180	0	367454	33
-chrX	Folge am Protein	353885	0	355136	4
-chrX	Folge und HGVSp nahe einem Transkriptende	79981	0	77414	6001
-chrX	HGVSp, CDS ohne einfachen Stopp	34166	6	36470	4680
-chrY	HGVSp	262284	0	262164	456
-chrY	HGVSp am Start	254	0	171	102
-chrY	HGVSc	277289	0	277289	8
-chrY	HGVSc, 3'-Regel	212897	0	212889	0
+chrX	Folge am Start	1798460	0	1789067	54278
+chrX	Folge am Protein	1404567	0	1407896	94581
+chrX	Folge und HGVSp nahe einem Transkriptende	79981	0	77315	6454
+chrX	Start und Stopp über eine Exongrenze	2081184	0	2081184	1091200
+chrX	Folge ohne Stoppcodon	392788	0	392788	368
+chrX	Folge und Länge	1377855	0	1377855	40428
+chrX	HGVSp, CDS ohne einfachen Stopp	77280	46	81595	9647
+chrY	HGVSp	284865	0	281121	4653
+chrY	HGVSp am Start	7832	0	4600	3137
+chrY	HGVSc	336094	0	336094	668
+chrY	HGVSc, 3'-Regel	270358	0	269713	0
 chrY	HGVSc nahe einem Transkriptende	32834	0	32829	3645
 chrY	HGVSc über ein Transkriptende	12622	0	12585	8583
-chrY	Folge am Start	273815	0	274869	72
-chrY	Folge am Protein	262371	0	263392	9
-chrY	Folge und HGVSp nahe einem Transkriptende	8477	0	8295	909
-chrY	HGVSp, CDS ohne einfachen Stopp	11887	0	11965	172
-chrM	HGVSp	10197	0	10167	2777
-chrM	HGVSc	20023	0	20023	22
-chrM	HGVSc, 3'-Regel	15403	0	15381	0
+chrY	Folge am Start	309272	0	309508	1211
+chrY	Folge am Protein	288526	0	288912	2935
+chrY	Folge und HGVSp nahe einem Transkriptende	8477	0	8253	965
+chrY	Start und Stopp über eine Exongrenze	55423	0	55423	29759
+chrY	Folge ohne Stoppcodon	24143	0	24143	132
+chrY	Folge und Länge	252609	0	252609	1214
+chrY	HGVSp, CDS ohne einfachen Stopp	13249	0	13368	352
+chrM	HGVSp	11167	0	10910	3072
+chrM	HGVSc	22004	0	22004	338
+chrM	HGVSc, 3'-Regel	17322	0	16984	0
 chrM	HGVSc nahe einem Transkriptende	2132	0	2132	319
 chrM	HGVSc über ein Transkriptende	819	0	813	545
-chrM	Folge am Start	19992	0	19998	36
-chrM	Folge am Protein	10197	0	10197	3
-chrM	Folge und HGVSp nahe einem Transkriptende	4057	0	3807	596
-chrM	HGVSp, CDS ohne einfachen Stopp	10438	0	10422	3039
+chrM	Folge am Start	21806	0	21840	284
+chrM	Folge am Protein	11167	0	11167	158
+chrM	Folge und HGVSp nahe einem Transkriptende	4057	0	3807	676
+chrM	Start und Stopp über eine Exongrenze	2628	0	2628	1962
+chrM	Folge und Länge	19998	0	19998	167
+chrM	HGVSp, CDS ohne einfachen Stopp	11057	0	11032	3286
