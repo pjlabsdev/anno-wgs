@@ -48,7 +48,7 @@ fn simulation(mt: bool, anzahl: usize, mindestens: usize) {
         let Some(p) = Pruefer::new(t) else { continue };
         for x in var.iter().filter(|x| x.0 >= t.start - 20 && x.0 <= t.end + 20) {
             let (v, o) = rechne(&seq, t, x);
-            for b in p.pruefe(&v, &o) {
+            for b in p.pruefe(&v, &o).into_iter().chain(p.pruefe_ohne_stopp(&o)).chain(p.pruefe_raster(&v, &o)) {
                 *z.entry(b.art).or_default() += 1;
                 if let Some(f) = b.fehler {
                     fehler.push(format!("{} {:?} {} {:?} {:?} {:?}: {f}", t.id, x, b.art, o.consequences, o.hgvsc, o.hgvsp));
@@ -118,23 +118,25 @@ fn stoppcodon_ohne_zeile() {
 /// dort stop_retained_variant oder nur coding_sequence_variant.
 #[test]
 fn start_und_stopp_ueber_die_grenze() {
-    let (seq, txs) = laden(false);
-    let (mut n, mut verloren) = (0, 0);
-    for t in &txs {
-        let Some(p) = Pruefer::new(t) else { continue };
-        for (pos, r, a) in &ueber_die_grenzen(&seq, t) {
-            let mut v = Var::from_vcf(*pos, r, a);
-            v.knapp();
-            anno_wgs::lage::links(&mut v, &seq);
-            let o = anno_wgs::lage::ausgabe(t, &v, Regeln::V116, &seq);
-            for b in p.pruefe(&v, &o).into_iter().chain(p.pruefe_codons(&seq, &v, &o)) {
-                n += 1;
-                verloren += usize::from(o.consequences.iter().any(|x| matches!(*x, "start_lost" | "stop_lost")));
-                assert_eq!(b.fehler, None, "{} {pos} {} {} {:?}", t.id, r.len(), a.len(), o.consequences);
+    let (mut n, mut verloren, mut offen) = (0, 0, 0);
+    for (seq, txs) in [laden(false), laden(true)] {
+        for t in &txs {
+            let Some(p) = Pruefer::new(t) else { continue };
+            for (pos, r, a) in &ueber_die_grenzen(&seq, t) {
+                let mut v = Var::from_vcf(*pos, r, a);
+                v.knapp();
+                anno_wgs::lage::links(&mut v, &seq);
+                let o = anno_wgs::lage::ausgabe(t, &v, Regeln::V116, &seq);
+                for b in p.pruefe(&v, &o).into_iter().chain(p.pruefe_codons(&seq, &v, &o)).chain(p.pruefe_ohne_stopp(&o)).chain(p.pruefe_raster(&v, &o)) {
+                    n += 1;
+                        offen += usize::from(b.art == "Folge ohne Stoppcodon");
+                    verloren += usize::from(o.consequences.iter().any(|x| matches!(*x, "start_lost" | "stop_lost")));
+                    assert_eq!(b.fehler, None, "{} {pos} {} {} {:?}", t.id, r.len(), a.len(), o.consequences);
+                }
             }
         }
     }
-    assert!(n > 4000 && verloren > 2000 && n > verloren, "{n} {verloren}");
+    assert!(n > 4000 && verloren > 2000 && n > verloren && offen > 1000, "{n} {verloren} {offen}");
 }
 
 /// Der Prüfer selbst: eine falsche Angabe muss auffallen.

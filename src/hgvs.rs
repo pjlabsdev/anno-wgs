@@ -259,6 +259,13 @@ pub(crate) fn folge_anpassen(f: &mut Vec<&'static str>, w: Wirkung, neuer_stopp:
     if f[..] == ["intergenic_variant"] {
         f.clear();
     }
+    // VEP verlängert eine Einfügung am Genom um ihre Länge; eine lange trifft so auf einem Strang
+    // das Stoppcodon und gilt als stop_retained_variant, obwohl vorher ein neuer Stopp steht.
+    if w == Wirkung::StoppNeu && neuer_stopp && schalter_folge_rand() {
+        if let Some(x) = f.iter_mut().find(|x| **x == "stop_retained_variant") {
+            *x = "stop_gained";
+        }
+    }
     let hat = |f: &Vec<&'static str>, x: &str| f.contains(&x);
     const KODIEREND: &[&str] =
         &["start_lost", "stop_lost", "stop_gained", "frameshift_variant", "inframe_insertion", "inframe_deletion", "protein_altering_variant", "coding_sequence_variant", "missense_variant"];
@@ -375,6 +382,45 @@ pub(crate) fn codon_verloren(tx: &crate::tx::Tx, v: &Var, chrom: &[u8], f: &mut 
     f.sort_by_key(|t| crate::csq::rank(t));
 }
 
+/// Ein Transkript ohne Stoppcodon (offenes Ende in GENCODE, non_stop_decay) kann keinen verlieren
+/// oder behalten. VEP nennt am Ende seines CDS trotzdem `stop_lost` oder `stop_retained_variant`.
+/// Bei Mitochondrien ergänzt der Poly-A-Schwanz ein angefangenes Stoppcodon.
+pub(crate) fn ohne_stopp(tx: &crate::tx::Tx, v: &Var, f: &mut Vec<&'static str>) {
+    if !f.iter().any(|x| matches!(*x, "stop_lost" | "stop_retained_variant")) || !schalter_folge_rand() {
+        return;
+    }
+    let (tr, code) = (&tx.translateable[..], crate::seq::CodonTable(tx.table));
+    let ganz = tr.len().is_multiple_of(3);
+    let ist = |c: Option<&[u8]>| c.is_some_and(|c| code.is_stop(c));
+    if ganz && (tr.len() < 3 || ist(tr.get(tr.len() - 3..)) || ist(tx.utr3().and_then(|u| u.get(..3)))) || !ganz && tx.table == 2 {
+        return;
+    }
+    f.retain(|x| !matches!(*x, "stop_lost" | "stop_retained_variant"));
+    let im_cds = tx.coding.is_some_and(|c| v.start <= c.1 && v.end >= c.0);
+    let benannt = |x: &&str| x.starts_with("start_") || x.starts_with("inframe_") || matches!(*x, "frameshift_variant" | "missense_variant" | "synonymous_variant" | "stop_gained" | "protein_altering_variant" | "coding_sequence_variant");
+    if f.is_empty() || (im_cds && !f.iter().any(benannt)) {
+        f.push("coding_sequence_variant");
+        f.sort_by_key(|t| crate::csq::rank(t));
+    }
+}
+
+/// Verschiebt ein Indel im CDS das Leseraster, kann die Folge nicht `inframe_…` heißen. VEP nennt sie
+/// so bei einer Einfügung in ein angefangenes letztes Codon (`GAA|T` mit einem `A` mehr) und
+/// `protein_altering_variant`, wenn an der Stelle sofort ein Stopp entsteht (UBOX5 c.1622_1625del).
+pub(crate) fn raster_passt(tx: &crate::tx::Tx, v: &Var, f: &mut Vec<&'static str>) {
+    let innen = tx.coding.is_some_and(|c| v.start >= c.0 && v.end <= c.1) && tx.exons.iter().any(|e| e.0 <= v.start && v.end <= e.1);
+    if v.r.len().abs_diff(v.a.len()).is_multiple_of(3) || !innen || !schalter_folge_rand() {
+        return;
+    }
+    let neuer_stopp = f.contains(&"stop_gained");
+    let n = f.len();
+    f.retain(|x| !(x.starts_with("inframe_") || (neuer_stopp && *x == "protein_altering_variant")));
+    if f.len() < n && !f.iter().any(|x| matches!(*x, "frameshift_variant" | "incomplete_terminal_codon_variant")) {
+        f.push("frameshift_variant");
+        f.sort_by_key(|t| crate::csq::rank(t));
+    }
+}
+
 /// Schalter `ANNO_STOPP_GLEICH=0`: Folge von Einfügungen am Stoppcodon wie bisher.
 fn schalter_stopp_gleich() -> bool {
     static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -399,6 +445,11 @@ fn stopp_gleich(f: &mut Vec<&'static str>, w: Wirkung, neuer_stopp: bool, raster
         }
         // Die Länge ist kein Vielfaches von drei, "inframe" also falsch, auch wenn gleich ein Stopp folgt.
         Wirkung::StoppWeg | Wirkung::StoppNeu if schalter_folge_rand() && ((raster && hat(f, "inframe_insertion")) || (raster_weg && hat(f, "inframe_deletion"))) => "frameshift_variant",
+        // Kurz vor einem CDS-Ende mitten im Codon (MT-ND3 c.343_344dup) dasselbe, ohne dass der Stopp erhalten wäre.
+        Wirkung::StartDa if schalter_folge_rand() && raster && hat(f, "inframe_insertion") => {
+            f.retain(|x| *x != "stop_retained_variant");
+            "frameshift_variant"
+        }
         Wirkung::StoppWeg if raster && hat(f, "inframe_insertion") => "frameshift_variant",
         Wirkung::StoppNeu if raster && f[..] == ["stop_gained"] => "frameshift_variant",
         _ => return,

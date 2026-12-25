@@ -1335,7 +1335,7 @@ fn run_protein(a: &[String]) {
             let Some(p) = p.as_ref().filter(|_| t.end >= v.start - 1) else { continue };
             let o = anno_wgs::lage::ausgabe(t, &v, regeln, &seq);
             paare += 1;
-            for b in p.pruefe(&v, &o) {
+            for b in p.pruefe(&v, &o).into_iter().chain(p.pruefe_ohne_stopp(&o)).chain(p.pruefe_raster(&v, &o)) {
                 melde(b, (*pos, r, al), t, &o);
             }
         }
@@ -1353,7 +1353,7 @@ fn run_protein(a: &[String]) {
                 };
                 Befund { art, ..b }
             });
-            for b in innen.chain(p.pruefe_rand(&seq, &v, &o)).chain(p.pruefe_codons(&seq, &v, &o)) {
+            for b in innen.chain(p.pruefe_rand(&seq, &v, &o)).chain(p.pruefe_codons(&seq, &v, &o)).chain(p.pruefe_ohne_stopp(&o)).chain(p.pruefe_raster(&v, &o)) {
                 melde(b, (*pos, r, al), t, &o);
             }
         }
@@ -1362,7 +1362,7 @@ fn run_protein(a: &[String]) {
             v.knapp();
             anno_wgs::lage::links(&mut v, &seq);
             let o = anno_wgs::lage::ausgabe(t, &v, regeln, &seq);
-            for b in p.pruefe(&v, &o).into_iter().chain(p.pruefe_codons(&seq, &v, &o)) {
+            for b in p.pruefe(&v, &o).into_iter().chain(p.pruefe_codons(&seq, &v, &o)).chain(p.pruefe_ohne_stopp(&o)).chain(p.pruefe_raster(&v, &o)) {
                 melde(b, (*pos, r, al), t, &o);
             }
         }
@@ -1377,7 +1377,7 @@ fn run_protein(a: &[String]) {
 /// Spiegelprobe (`pruefung::spiegelprobe`): das gedrehte Chromosom muss dasselbe ergeben.
 /// anno-wgs-validate spiegel <gtf> <fasta> <chrom> <anzahl> [saat] [116|105] [fehler.tsv]
 fn run_spiegel(a: &[String]) {
-    use anno_wgs::pruefung::{simuliere_breit, spiegelprobe};
+    use anno_wgs::pruefung::{simuliere_breit, spiegelprobe, ueber_die_grenzen};
     let seq = Fasta::open(Path::new(&a[3])).expect("FASTA").chrom(&a[4]).expect("Chromosom").to_vec();
     let mut text = String::new();
     let gtf = File::open(&a[2]).expect("GTF");
@@ -1385,7 +1385,10 @@ fn run_spiegel(a: &[String]) {
     let mut txs: Vec<Tx> = read_gtf(Path::new(&a[2]), &[a[4].clone()]).expect("GTF").into_iter().map(|r| r.build(&seq)).collect();
     txs.sort_by_key(|t| t.start);
     let regeln = if a.get(7).is_some_and(|x| x == "105") { Regeln::V105 } else { Regeln::V116 };
-    let var = simuliere_breit(&seq, &txs, a[5].parse().expect("Anzahl"), a.get(6).map_or(1, |x| x.parse().expect("Saat")));
+    let mut var = simuliere_breit(&seq, &txs, a[5].parse().expect("Anzahl"), a.get(6).map_or(1, |x| x.parse().expect("Saat")));
+    // Dazu alles rund um Start- und Stoppcodon, je Ort einmal.
+    let grenzen: std::collections::BTreeSet<(i64, Vec<u8>, Vec<u8>)> = txs.iter().flat_map(|t| ueber_die_grenzen(&seq, t)).collect();
+    var.extend(grenzen);
     let mut out: Box<dyn Write> = match a.get(8) {
         Some(p) => Box::new(BufWriter::new(File::create(p).expect("Ausgabe"))),
         None => Box::new(std::io::sink()),

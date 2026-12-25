@@ -112,7 +112,9 @@ fn massgeblich(tx: &Tx, v: &Var, chrom: &[u8]) -> Wahl {
     let (mut l, mut r) = spielraum(chrom, v);
     // Eine lange Verdopplung reicht über den Sprung hinweg; da zählt wieder das Genom.
     let sprung = tx.has_frameshift_intron && !(v.a.len() >= 30 && l + r >= v.a.len() as i64 && crate::hgvs::schalter_hgvs_weit());
-    if sprung {
+    // Eine lange Deletion, die den Sprung in irgendeiner Lage trifft, nimmt ihn mit (EEF1A2, PANX2).
+    let nimmt_mit = v.r.len() >= 13 && crate::hgvs::schalter_hgvs_weit() && tx.introns.iter().any(|i| i.1 - i.0 < 13 && v.start - l <= i.1 && v.end + r >= i.0);
+    if sprung && !nimmt_mit {
         let (von, bis) = (v.start.min(v.end), v.start.max(v.end));
         for &(s, e) in tx.introns.iter().filter(|i| i.1 - i.0 < 13) {
             if bis < s {

@@ -76,6 +76,50 @@ fn gegenstrang_ergibt_dasselbe() {
     assert!(z["HGVSc"].0 > 20_000, "zu wenig geprüft: {z:?}");
 }
 
+/// Lange Verdopplungen, die in einem Exon enden (VEP verlängert sie am Genom bis zum Stoppcodon), und
+/// die Mitochondrien-DNA mit CDS, die mitten im Codon enden.
+#[test]
+fn gegenstrang_lange_verdopplungen_und_chrm() {
+    let (seq, txs, gtf) = ausschnitt();
+    let mut var = Vec::new();
+    for t in txs.iter().filter(|t| t.coding.is_some()) {
+        for &(s, e) in &t.exons {
+            for l in [31, 1000, 2001, 3244] {
+                for bei in [s, s + (e - s) / 2, e - 1] {
+                    let von = bei - l;
+                    if von > 2 && !seq[von as usize - 1..bei as usize].contains(&b'N') {
+                        var.push((von, seq[von as usize - 1..von as usize].to_vec(), seq[von as usize - 1..bei as usize].to_vec()));
+                    }
+                }
+            }
+        }
+    }
+    let mut faelle = Vec::new();
+    let z = spiegelprobe(&seq, &gtf, "chr21", &txs, &var, Regeln::V116, &mut |x| faelle.push(x));
+    assert!(z["HGVSc"].0 > 5_000, "zu wenig geprüft: {z:?}");
+    let seq: Vec<u8> = entpackt("tests/data/chrM.fa.gz").lines().filter(|l| !l.starts_with('>')).flat_map(|l| l.bytes()).collect();
+    let gtf = entpackt("tests/data/gencode49_chrM.gtf.gz");
+    let mut txs: Vec<Tx> = read_gtf(Path::new("tests/data/gencode49_chrM.gtf.gz"), &["chrM".to_string()]).unwrap().into_iter().map(|r| r.build(&seq)).collect();
+    txs.sort_by_key(|t| t.start);
+    let mut var = simuliere_breit(&seq, &txs, 6000, 4);
+    var.push((9982, b"G".to_vec(), b"GAGGGT".to_vec()));
+    // Rund um jedes CDS-Ende alle Verdopplungen und einige Einfügungen.
+    for (c0, c1) in txs.iter().filter_map(|t| t.coding) {
+        for p in (c0 - 8..=c0 + 8).chain(c1 - 8..=c1 + 8).filter(|p| *p > 10) {
+            let r = seq[p as usize - 1..p as usize].to_vec();
+            for l in 1..=8 {
+                var.push((p, r.clone(), [&r[..], &seq[p as usize..p as usize + l]].concat()));
+            }
+            for x in ["A", "AA", "TAA", "GTGA", "CCCCC", "TTAGC"] {
+                var.push((p, r.clone(), [&r[..], x.as_bytes()].concat()));
+            }
+        }
+    }
+    var.retain(|v| !v.1.contains(&b'N') && !v.2.contains(&b'N'));
+    spiegelprobe(&seq, &gtf, "chrM", &txs, &var, Regeln::V116, &mut |x| faelle.push(x));
+    assert!(faelle.is_empty(), "{} Fälle, etwa\n{}", faelle.len(), faelle[..faelle.len().min(5)].join("\n").chars().take(1500).collect::<String>());
+}
+
 /// Kleines Gen: 5'-UTR und Start in Exon 1, `CAG|gtgtgt…` am Donor, Stopp in Exon 2.
 /// `phase` > 0: Das CDS beginnt mitten im Codon.
 fn klein(anfang: &str, phase: usize) -> (Vec<u8>, Tx) {

@@ -249,6 +249,29 @@ impl<'a> Pruefer<'a> {
         vec![Befund { art: "Start und Stopp über eine Exongrenze", fehler: (!falsch.is_empty()).then(|| falsch.join(", ")) }]
     }
 
+    /// Ein Transkript ohne Stoppcodon kann weder einen Stopp verlieren noch behalten. Ausgenommen
+    /// sind CDS der Mitochondrien, deren Stopp erst der Poly-A-Schwanz ergänzt.
+    pub fn pruefe_ohne_stopp(&self, o: &TxOut) -> Option<Befund> {
+        let offen = !self.stopp && !(self.tx.table == 2 && !(self.ce - self.cs).is_multiple_of(3));
+        let nennt = o.consequences.iter().find(|x| matches!(**x, "stop_lost" | "stop_retained_variant"));
+        offen.then(|| Befund { art: "Folge ohne Stoppcodon", fehler: nennt.map(|x| format!("{x}, aber kein Stoppcodon")) })
+    }
+
+    /// `inframe` und `frameshift` richten sich nach der Zahl der Basen, die im CDS dazukommen oder
+    /// fehlen. Gilt für Varianten, die ganz im CDS eines Exons liegen. Eine Deletion mit
+    /// `protein_altering_variant` ohne neuen Stopp ersetzt das Stoppcodon an seinem Platz.
+    pub fn pruefe_raster(&self, v: &Var, o: &TxOut) -> Option<Befund> {
+        let c = self.tx.coding?;
+        let innen = v.start > c.0 && v.end < c.1 && self.tx.exons.iter().any(|e| e.0 < v.start && v.end < e.1);
+        if !innen || v.r.len() == v.a.len() {
+            return None;
+        }
+        let raster = !v.r.len().abs_diff(v.a.len()).is_multiple_of(3);
+        let hat = |x: &str| o.consequences.contains(&x);
+        let falsch = o.consequences.iter().find(|x| if raster { x.starts_with("inframe_") || (**x == "protein_altering_variant" && hat("stop_gained")) } else { **x == "frameshift_variant" });
+        Some(Befund { art: "Folge und Länge", fehler: falsch.map(|x| format!("{x} passt nicht zur Länge")) })
+    }
+
     /// Alle Prüfungen für eine Variante, die ganz in einem Exon liegt.
     pub fn pruefe(&self, v: &Var, o: &TxOut) -> Vec<Befund> {
         let Some((mt, os)) = self.einsetzen(v) else { return Vec::new() };
