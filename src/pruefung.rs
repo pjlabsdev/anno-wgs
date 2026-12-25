@@ -255,7 +255,7 @@ impl<'a> Pruefer<'a> {
     /// wenn er danach fehlt.
     pub fn pruefe_ohne_stopp(&self, v: &Var, o: &TxOut) -> Option<Befund> {
         let offen = !self.stopp && !(self.tx.table == 2 && !(self.ce - self.cs).is_multiple_of(3));
-        if self.prot.last() == Some(&b'*') && offen {
+        if self.stopp_mitten() && offen {
             let (mt, os) = self.einsetzen(v).filter(|x| x.1 >= self.cs && x.1 < self.ce && v.r.len() == 1 && v.a.len() == 1)?;
             let c = self.cs + (os - self.cs) / 3 * 3;
             let (vor, nach) = (self.aa(self.tx.spliced.get(c..c + 3)?), self.aa(mt.get(c..c + 3)?));
@@ -267,10 +267,16 @@ impl<'a> Pruefer<'a> {
         offen.then(|| Befund { art: "Folge ohne Stoppcodon", fehler: nennt.map(|x| format!("{x}, aber kein Stoppcodon")) })
     }
 
+    /// Das Protein der Referenz endet vor dem Ende des CDS. Ein Stopp, der erst mit den Basen hinter
+    /// einem unvollständigen CDS entsteht (SRSF5 c.415), zählt nicht.
+    fn stopp_mitten(&self) -> bool {
+        self.prot.last() == Some(&b'*') && self.cs + self.prot.len() * 3 <= self.ce
+    }
+
     /// Alle SNVs an einem Stopp mitten im CDS der Referenz.
     pub fn am_mittleren_stopp(&self) -> Vec<(i64, Vec<u8>, Vec<u8>)> {
         let mut aus = Vec::new();
-        if self.stopp || self.prot.last() != Some(&b'*') {
+        if self.stopp || !self.stopp_mitten() {
             return aus;
         }
         let ende = self.cs + self.prot.len() * 3;
