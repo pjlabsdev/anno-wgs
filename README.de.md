@@ -13,7 +13,7 @@ Teil von PJ Labs: Jedes externe Werkzeug der Genom-Auswertung wird durch ein eig
 In Entwicklung, noch ohne Release. Gemessen (Einzelheiten in [`validation/results`](validation/results) und im [Handbuch](docs/handbuch/index.de.md)):
 
 - **Tempo:** HG002 ganz, 4.048.342 Zeilen mit gnomAD, ClinVar und rsIDs, in etwa 1 Minute auf 4 Kernen.
-- **Proteinnamen (HGVSp)**, geprüft durch Übersetzen der veränderten Sequenz, ohne VEP: 0 von 9.257.762 falsch auf allen Chromosomen (simulierte Varianten); nach den Regeln von VEP 22.046 ([wo anno-wgs von VEP abweicht](docs/handbuch/verfahren/csq.de.md)).
+- **Proteinnamen (HGVSp)**, geprüft durch Übersetzen der veränderten Sequenz, ohne VEP: 0 von 35.369.172 falsch auf allen Chromosomen (simulierte Varianten, die meisten absichtlich an Start- und Stoppcodons, wo VEP am häufigsten irrt); nach den Regeln von VEP 4.764.841 ([wo anno-wgs von VEP abweicht](docs/handbuch/verfahren/csq.de.md)).
 - **Varianten, die zusammen wirken** ([HCSQ](docs/handbuch/verfahren/hcsq.de.md)), im selben Codon oder als Leserasterverschiebungen, die einander aufheben: 8.172 von 8.172 Fällen mit Indels oder MNVs richtig (HGDP+1KG, chr16, ungesehen); jede Variante einzeln nach den Regeln von VEP: 0.
 - **GRCh37:** HG002 auf beiden Builds, 4.038.374 Allele mit gleichen gnomAD-, ClinVar- und rsID-Werten, keines verschieden.
 

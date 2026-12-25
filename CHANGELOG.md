@@ -22,8 +22,9 @@ development history with every single measurement is in German:
   3,877 to 52; chrX (34,092,528 pairs, measured for the first time) 50, chrY (512,671) 0.
   `ANNO_MIRNA=0` turns it off.
 - Where VEP is wrong, the rules 116 now deviate, checked without VEP by putting simulated
-  variants into the transcript and translating it (`anno-wgs-validate protein`): of 9,257,762
-  protein names on all chromosomes 0 are wrong, by the rules of VEP 22,046.
+  variants into the transcript and translating it (`anno-wgs-validate protein`): of 35,369,172
+  protein names on all chromosomes 0 are wrong, by the rules of VEP 4,764,841. Most of these variants were
+  placed on purpose at start and stop codons, so this is not the error rate on real variants.
   - HGVSp of indels and MNVs comes from comparing both proteins (`ANNO_HGVSP_PROTEIN=0`: as VEP).
   - Mitochondria use codon table 2 throughout, and ATA, ATC, ATG and ATT are start codons
     (`ANNO_MT=0`); a change between them is `start_retained_variant`. VEP translates frameshifts there with the nuclear table: 2,777 of 10,167 names
@@ -54,8 +55,8 @@ development history with every single measurement is in German:
   - Splice consequences of delins and MNVs follow the bases really changed (`ANNO_SPLEISS=0`:
     as VEP): 28,482 of 16,346,812 wrong, now 0.
   - In transcripts whose CDS starts inside a codon all HGVSc positions count the missing bases,
-    not only those of SNVs (`ANNO_HGVSC_PHASE=0`: as VEP): of 24,877,115 names in exons and introns
-    113,167 wrong or missing, now 0.
+    not only those of SNVs (`ANNO_HGVSC_PHASE=0`: as VEP): of 24,977,825 names in exons and introns
+    122,654 wrong or missing, now 0.
   - Each allele of a line with several is trimmed and left-aligned, so that it gets the same
     result as in a line of its own (`ANNO_ALLEL_LINKS=0`: as VEP `--minimal`).
   - An insertion at the stop codon that leaves the protein unchanged is `stop_retained_variant`
@@ -63,15 +64,15 @@ development history with every single measurement is in German:
   - A deletion that takes the stop codon and reaches into the intron or beyond the transcript is
     `stop_lost`, with the start codon `start_lost` (`ANNO_FOLGE_RAND=0`: as VEP, which says
     `stop_retained_variant` or `coding_sequence_variant`). Around the exon borders at the start and
-    stop codon of all coding transcripts @FALSCH@ of @GEPRUEFT@ consequences were wrong, now 0. Of the
+    stop codon of all coding transcripts 30,228,120 of 59,506,193 consequences were wrong, now 0. Of the
     ClinVar indels 6 pathogenic and 4 unclear ones gain IMPACT HIGH, none loses it. A shifted
     reading frame right at the stop codon is no longer called `inframe_deletion`.
   - A transcript whose CDS ends without a stop codon no longer gets `stop_lost` or
     `stop_retained_variant` there; a stop in the middle of the CDS of the reference can still be lost.
-    Of @OGEPRUEFT@ consequences in such transcripts @OFALSCH@ were wrong, now 0 (`ANNO_FOLGE_RAND=0`).
+    Of 15,950,876 consequences in such transcripts 15,768 were wrong, now 0 (`ANNO_FOLGE_RAND=0`).
   - An indel that shifts the reading frame is never `inframe_insertion`, also in an incomplete last
     codon, and an immediate stop is `stop_gained` with `frameshift_variant`, not with
-    `protein_altering_variant`: of @LGEPRUEFT@ consequences @LFALSCH@ were wrong, now 0
+    `protein_altering_variant`: of 38,887,403 consequences 1,125,314 were wrong, now 0
     (`ANNO_FOLGE_RAND=0`).
   - GENCODE leaves out the `stop_codon` line for 12 transcripts of version 49, among them KCNIP2,
     BMPR1B and TRPM1. A stop codon right after the CDS now belongs to it, as in the Ensembl cache
