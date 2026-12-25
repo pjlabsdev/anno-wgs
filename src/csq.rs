@@ -1378,7 +1378,8 @@ impl<'a> Ctx<'a> {
         }
         if let (true, Some(c)) = (self.v116() && self.pre.within_feature, chrom) {
             crate::hgvs::codon_verloren(self.tx, self.v, c, &mut o.consequences);
-            crate::hgvs::ohne_stopp(self.tx, self.v, &mut o.consequences);
+            let mitten = self.refa.peptide.as_ref().is_some_and(|x| has_star(x));
+            crate::hgvs::ohne_stopp(self.tx, self.v, mitten, &mut o.consequences);
             crate::hgvs::raster_passt(self.tx, self.v, &mut o.consequences);
             // Endet das CDS mitten im Codon (MT-CO3), nennt VEP die Rasterverschiebung nur auf dem Plusstrang.
             if o.consequences == ["stop_gained"] && self.v.r.is_empty() && !self.v.a.len().is_multiple_of(3) && crate::hgvs::schalter_folge_rand() {

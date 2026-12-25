@@ -1335,7 +1335,7 @@ fn run_protein(a: &[String]) {
             let Some(p) = p.as_ref().filter(|_| t.end >= v.start - 1) else { continue };
             let o = anno_wgs::lage::ausgabe(t, &v, regeln, &seq);
             paare += 1;
-            for b in p.pruefe(&v, &o).into_iter().chain(p.pruefe_ohne_stopp(&o)).chain(p.pruefe_raster(&v, &o)) {
+            for b in p.pruefe(&v, &o).into_iter().chain(p.pruefe_ohne_stopp(&v, &o)).chain(p.pruefe_raster(&v, &o)) {
                 melde(b, (*pos, r, al), t, &o);
             }
         }
@@ -1353,16 +1353,16 @@ fn run_protein(a: &[String]) {
                 };
                 Befund { art, ..b }
             });
-            for b in innen.chain(p.pruefe_rand(&seq, &v, &o)).chain(p.pruefe_codons(&seq, &v, &o)).chain(p.pruefe_ohne_stopp(&o)).chain(p.pruefe_raster(&v, &o)) {
+            for b in innen.chain(p.pruefe_rand(&seq, &v, &o)).chain(p.pruefe_codons(&seq, &v, &o)).chain(p.pruefe_ohne_stopp(&v, &o)).chain(p.pruefe_raster(&v, &o)) {
                 melde(b, (*pos, r, al), t, &o);
             }
         }
-        for (pos, r, al) in &ueber_die_grenzen(&seq, t) {
+        for (pos, r, al) in ueber_die_grenzen(&seq, t).iter().chain(&p.am_mittleren_stopp()) {
             let mut v = Var::from_vcf(*pos, r, al);
             v.knapp();
             anno_wgs::lage::links(&mut v, &seq);
             let o = anno_wgs::lage::ausgabe(t, &v, regeln, &seq);
-            for b in p.pruefe(&v, &o).into_iter().chain(p.pruefe_codons(&seq, &v, &o)).chain(p.pruefe_ohne_stopp(&o)).chain(p.pruefe_raster(&v, &o)) {
+            for b in p.pruefe(&v, &o).into_iter().chain(p.pruefe_codons(&seq, &v, &o)).chain(p.pruefe_ohne_stopp(&v, &o)).chain(p.pruefe_raster(&v, &o)) {
                 melde(b, (*pos, r, al), t, &o);
             }
         }

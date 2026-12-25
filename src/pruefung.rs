@@ -250,11 +250,40 @@ impl<'a> Pruefer<'a> {
     }
 
     /// Ein Transkript ohne Stoppcodon kann weder einen Stopp verlieren noch behalten. Ausgenommen
-    /// sind CDS der Mitochondrien, deren Stopp erst der Poly-A-Schwanz ergänzt.
-    pub fn pruefe_ohne_stopp(&self, o: &TxOut) -> Option<Befund> {
+    /// sind CDS der Mitochondrien, deren Stopp erst der Poly-A-Schwanz ergänzt. Steht auf der
+    /// Referenz ein Stopp mitten im CDS und trifft ihn die Variante, muss eine SNV `stop_lost` heißen,
+    /// wenn er danach fehlt.
+    pub fn pruefe_ohne_stopp(&self, v: &Var, o: &TxOut) -> Option<Befund> {
         let offen = !self.stopp && !(self.tx.table == 2 && !(self.ce - self.cs).is_multiple_of(3));
+        if self.prot.last() == Some(&b'*') && offen {
+            let (mt, os) = self.einsetzen(v).filter(|x| x.1 >= self.cs && x.1 < self.ce && v.r.len() == 1 && v.a.len() == 1)?;
+            let c = self.cs + (os - self.cs) / 3 * 3;
+            let (vor, nach) = (self.aa(self.tx.spliced.get(c..c + 3)?), self.aa(mt.get(c..c + 3)?));
+            let soll = if vor != b'*' { None } else if nach == b'*' { Some("stop_retained_variant") } else { Some("stop_lost") };
+            let ist = o.consequences.iter().find(|x| matches!(**x, "stop_lost" | "stop_retained_variant")).copied();
+            return Some(Befund { art: "Stopp mitten im CDS, SNV", fehler: (soll != ist).then(|| format!("{ist:?} statt {soll:?}")) });
+        }
         let nennt = o.consequences.iter().find(|x| matches!(**x, "stop_lost" | "stop_retained_variant"));
         offen.then(|| Befund { art: "Folge ohne Stoppcodon", fehler: nennt.map(|x| format!("{x}, aber kein Stoppcodon")) })
+    }
+
+    /// Alle SNVs an einem Stopp mitten im CDS der Referenz.
+    pub fn am_mittleren_stopp(&self) -> Vec<(i64, Vec<u8>, Vec<u8>)> {
+        let mut aus = Vec::new();
+        if self.stopp || self.prot.last() != Some(&b'*') {
+            return aus;
+        }
+        let ende = self.cs + self.prot.len() * 3;
+        for i in ende - 3..ende {
+            let mut vor = 0;
+            let Some(&(s, e)) = self.tx.exons.iter().find(|&&(s, e)| { vor += (e - s + 1) as usize; i < vor }) else { continue };
+            let k = (vor - 1 - i) as i64;
+            let (pos, plus) = if self.tx.strand > 0 { (e - k, true) } else { (s + k, false) };
+            let dreh = |b: u8| if plus { b } else { gegenstrang(&[b])[0] };
+            let r = self.tx.spliced[i];
+            aus.extend(b"ACGT".iter().filter(|b| **b != r).map(|b| (pos, vec![dreh(r)], vec![dreh(*b)])));
+        }
+        aus
     }
 
     /// `inframe` und `frameshift` richten sich nach der Zahl der Basen, die im CDS dazukommen oder

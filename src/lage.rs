@@ -112,8 +112,17 @@ fn massgeblich(tx: &Tx, v: &Var, chrom: &[u8]) -> Wahl {
     let (mut l, mut r) = spielraum(chrom, v);
     // Eine lange Verdopplung reicht über den Sprung hinweg; da zählt wieder das Genom.
     let sprung = tx.has_frameshift_intron && !(v.a.len() >= 30 && l + r >= v.a.len() as i64 && crate::hgvs::schalter_hgvs_weit());
-    // Eine lange Deletion, die den Sprung in irgendeiner Lage trifft, nimmt ihn mit (EEF1A2, PANX2).
-    let nimmt_mit = v.r.len() >= 13 && crate::hgvs::schalter_hgvs_weit() && tx.introns.iter().any(|i| i.1 - i.0 < 13 && v.start - l <= i.1 && v.end + r >= i.0);
+    // Eine lange Deletion, die den Sprung in irgendeiner Lage trifft (EEF1A2, PANX2): Es gilt die hinterste
+    // Lage, die ihn stehen lässt, und nur wenn es keine gibt, die hinterste überhaupt.
+    let klein = |i: &&(i64, i64)| i.1 - i.0 < 13;
+    let nimmt_mit = v.r.len() >= 13 && crate::hgvs::schalter_hgvs_weit() && tx.introns.iter().filter(klein).any(|i| v.start - l <= i.1 && v.end + r >= i.0);
+    if sprung && nimmt_mit {
+        let steht = |k: &i64| tx.introns.iter().filter(klein).all(|i| v.end + k < i.0 || v.start + k > i.1);
+        let mut frei = (0..=l + r).map(|k| if tx.strand > 0 { r - k } else { k - l });
+        if let Some(k) = frei.find(steht) {
+            (l, r) = (-k, k);
+        }
+    }
     if sprung && !nimmt_mit {
         let (von, bis) = (v.start.min(v.end), v.start.max(v.end));
         for &(s, e) in tx.introns.iter().filter(|i| i.1 - i.0 < 13) {

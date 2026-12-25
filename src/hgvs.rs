@@ -384,9 +384,10 @@ pub(crate) fn codon_verloren(tx: &crate::tx::Tx, v: &Var, chrom: &[u8], f: &mut 
 
 /// Ein Transkript ohne Stoppcodon (offenes Ende in GENCODE, non_stop_decay) kann keinen verlieren
 /// oder behalten. VEP nennt am Ende seines CDS trotzdem `stop_lost` oder `stop_retained_variant`.
-/// Bei Mitochondrien ergänzt der Poly-A-Schwanz ein angefangenes Stoppcodon.
-pub(crate) fn ohne_stopp(tx: &crate::tx::Tx, v: &Var, f: &mut Vec<&'static str>) {
-    if !f.iter().any(|x| matches!(*x, "stop_lost" | "stop_retained_variant")) || !schalter_folge_rand() {
+/// Bei Mitochondrien ergänzt der Poly-A-Schwanz ein angefangenes Stoppcodon. Trifft die Variante
+/// einen Stopp mitten im CDS (`mitten`, etwa in OR12D1 oder SIGLEC16), geht der wirklich verloren.
+pub(crate) fn ohne_stopp(tx: &crate::tx::Tx, v: &Var, mitten: bool, f: &mut Vec<&'static str>) {
+    if mitten || !f.iter().any(|x| matches!(*x, "stop_lost" | "stop_retained_variant")) || !schalter_folge_rand() {
         return;
     }
     let (tr, code) = (&tx.translateable[..], crate::seq::CodonTable(tx.table));

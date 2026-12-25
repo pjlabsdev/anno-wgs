@@ -48,7 +48,7 @@ fn simulation(mt: bool, anzahl: usize, mindestens: usize) {
         let Some(p) = Pruefer::new(t) else { continue };
         for x in var.iter().filter(|x| x.0 >= t.start - 20 && x.0 <= t.end + 20) {
             let (v, o) = rechne(&seq, t, x);
-            for b in p.pruefe(&v, &o).into_iter().chain(p.pruefe_ohne_stopp(&o)).chain(p.pruefe_raster(&v, &o)) {
+            for b in p.pruefe(&v, &o).into_iter().chain(p.pruefe_ohne_stopp(&v, &o)).chain(p.pruefe_raster(&v, &o)) {
                 *z.entry(b.art).or_default() += 1;
                 if let Some(f) = b.fehler {
                     fehler.push(format!("{} {:?} {} {:?} {:?} {:?}: {f}", t.id, x, b.art, o.consequences, o.hgvsc, o.hgvsp));
@@ -127,7 +127,7 @@ fn start_und_stopp_ueber_die_grenze() {
                 v.knapp();
                 anno_wgs::lage::links(&mut v, &seq);
                 let o = anno_wgs::lage::ausgabe(t, &v, Regeln::V116, &seq);
-                for b in p.pruefe(&v, &o).into_iter().chain(p.pruefe_codons(&seq, &v, &o)).chain(p.pruefe_ohne_stopp(&o)).chain(p.pruefe_raster(&v, &o)) {
+                for b in p.pruefe(&v, &o).into_iter().chain(p.pruefe_codons(&seq, &v, &o)).chain(p.pruefe_ohne_stopp(&v, &o)).chain(p.pruefe_raster(&v, &o)) {
                     n += 1;
                         offen += usize::from(b.art == "Folge ohne Stoppcodon");
                     verloren += usize::from(o.consequences.iter().any(|x| matches!(*x, "start_lost" | "stop_lost")));
