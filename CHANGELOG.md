@@ -66,11 +66,20 @@ development history with every single measurement is in German:
     stop codon of all coding transcripts @FALSCH@ of @GEPRUEFT@ consequences were wrong, now 0. Of the
     ClinVar indels 6 pathogenic and 4 unclear ones gain IMPACT HIGH, none loses it. A shifted
     reading frame right at the stop codon is no longer called `inframe_deletion`.
+  - A transcript whose CDS ends without a stop codon no longer gets `stop_lost` or
+    `stop_retained_variant` there; a stop in the middle of the CDS of the reference can still be lost.
+    Of @OGEPRUEFT@ consequences in such transcripts @OFALSCH@ were wrong, now 0 (`ANNO_FOLGE_RAND=0`).
+  - An indel that shifts the reading frame is never `inframe_insertion`, also in an incomplete last
+    codon, and an immediate stop is `stop_gained` with `frameshift_variant`, not with
+    `protein_altering_variant`: of @LGEPRUEFT@ consequences @LFALSCH@ were wrong, now 0
+    (`ANNO_FOLGE_RAND=0`).
   - GENCODE leaves out the `stop_codon` line for 12 transcripts of version 49, among them KCNIP2,
     BMPR1B and TRPM1. A stop codon right after the CDS now belongs to it, as in the Ensembl cache
     and gnomAD; a lost stop there was a `3_prime_UTR_variant` (`ANNO_STOPP_ERGAENZEN=0`: as the GTF).
   - Duplications of more than 1,000 bases are named `dup`. VEP looks only 1,000 bases ahead for the
     3' shift and calls them insertions (`ANNO_HGVS_WEIT=0`: as VEP).
+    Long deletions at the tiny exon gaps of some transcripts (EEF1A2, PANX2) give the same result on
+    both strands.
   - All ClinVar names on the MANE transcripts (`anno-wgs-validate clinvar-lesen`, December 2026):
     each name that differs is put into the sequence to decide which one describes the variant. Of
     4,691,282 HGVSc names of anno-wgs 0 are wrong; 1,356 ClinVar names describe another change than the
