@@ -156,7 +156,7 @@ pub struct Zahlen {
     pub tv: u64,
     pub het: u64,
     pub hom: u64,
-    /// getragene Allele ohne CSQ (symbolisch, `*`, Contig ohne Transkripte)
+    /// getragene Allele ohne Auswertung (symbolische ohne Häufigkeit, `*`, Contig ohne Transkripte)
     pub ohne_csq: u64,
     pub ohne_gnomad: u64,
     pub konflikt: u64,
@@ -480,7 +480,9 @@ impl Leser<'_> {
                     }
                 }
             }
-            let Some((folge, r)) = schwer.filter(|_| !csq.is_empty()) else {
+            // Zu Strukturvarianten fehlen Häufigkeiten: Ob eine selten ist, lässt sich hier nicht sagen.
+            let symbolisch = alt.contains(['<', '[', ']']);
+            let Some((folge, r)) = schwer.filter(|_| !csq.is_empty() && !symbolisch) else {
                 z.ohne_csq += 1;
                 continue;
             };

@@ -1401,6 +1401,25 @@ fn run_spiegel(a: &[String]) {
     }
 }
 
+/// Strukturvarianten ohne VEP prüfen (`svpruefung::pruefen`).
+/// anno-wgs-validate sv <gtf> <fasta> <chrom> <anzahl> [saat] [faelle.tsv]
+fn run_sv(a: &[String]) {
+    let seq = Fasta::open(Path::new(&a[3])).expect("FASTA").chrom(&a[4]).expect("Chromosom").to_vec();
+    let mut text = String::new();
+    let gtf = File::open(&a[2]).expect("GTF");
+    if a[2].ends_with(".gz") { MultiGzDecoder::new(gtf).read_to_string(&mut text) } else { BufReader::new(gtf).read_to_string(&mut text) }.expect("GTF");
+    let txs: Vec<Tx> = read_gtf(Path::new(&a[2]), &[a[4].clone()]).expect("GTF").into_iter().map(|r| r.build(&seq)).collect();
+    let mut out: Box<dyn Write> = match a.get(7) {
+        Some(p) => Box::new(BufWriter::new(File::create(p).expect("Ausgabe"))),
+        None => Box::new(std::io::sink()),
+    };
+    let z = anno_wgs::svpruefung::pruefen(&seq, &text, &a[4], txs, a[5].parse().expect("Anzahl"), a.get(6).map_or(1, |x| x.parse().expect("Saat")), &mut |x| writeln!(out, "{x}").unwrap());
+    println!("Prüfung\tgeprüft\tfalsch");
+    for (k, (n, f)) in z {
+        println!("{k}\t{n}\t{f}");
+    }
+}
+
 /// Zwei Ausgaben von `annotate` zu derselben Eingabe: wie viele Varianten eine schwere Folge
 /// (IMPACT HIGH) verlieren oder bekommen, je Einstufung in ClinVar, wenn die Eingabe eine
 /// ClinVar-VCF ist. Es zählt die schwerste Folge über alle Transkripte.
@@ -1563,6 +1582,10 @@ fn main() {
     }
     if a.len() >= 4 && a[1] == "wechsel" {
         run_wechsel(&a);
+        return;
+    }
+    if a.len() >= 6 && a[1] == "sv" {
+        run_sv(&a);
         return;
     }
     if a.len() >= 6 && a[1] == "spiegel" {

@@ -33,7 +33,7 @@ Every run of `anno-wgs annotate` writes two files with the same content next to 
 
 ## Counts of `annotate`
 
-`lines_in` = `lines_out` (otherwise a warning). `lines_without_reference` are lines on chromosomes the reference does not have; they pass on without CSQ. Every allele on lines with a reference is either `alleles_annotated` or `alleles_skipped_symbolic` (`<DEL>`, `*`). Also `csq_entries`, `hcsq`, `gnomad_hits`, `clinvar_hits`, `rsid_hits`.
+`lines_in` = `lines_out` (otherwise a warning). `lines_without_reference` are lines on chromosomes the reference does not have; they pass on without CSQ. Every allele on lines with a reference is either `alleles_annotated` or `alleles_skipped_symbolic` (`*`, or a structural variant without a known end); `alleles_structural` counts the [structural variants](../verfahren/strukturvarianten.md) among the annotated ones. Also `csq_entries`, `hcsq`, `gnomad_hits`, `clinvar_hits`, `rsid_hits`.
 
 ## Privacy
 

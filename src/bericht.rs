@@ -103,7 +103,7 @@ const TEXTE: &[(&str, &str, &str)] = &[
     ("qc-support", "Funde in den Tabellen gut belegt", "Findings in the tables well supported"),
     ("qc-support-req", "Filter bestanden, Tiefe ab { $dp }, GQ ab { $gq }, Anteil der Variante ab { $share } %", "filter passed, depth at least { $dp }, GQ at least { $gq }, share of the variant at least { $share } %"),
     ("qc-hethom", "Heterozygot zu homozygot", "Heterozygous to homozygous"),
-    ("qc-nocsq", "Varianten ohne Annotation (symbolisch oder ohne Transkriptdaten)", "Variants without annotation (symbolic or without transcript data)"),
+    ("qc-nocsq", "Nicht ausgewertet (symbolische Allele oder ohne Transkriptdaten)", "Not evaluated (symbolic alleles or without transcript data)"),
     ("qc-info", "zur Information", "for information"),
     ("mean-plp", "ClinVar sammelt Einstufungen von Laboren und Expertengruppen. Die Sterne nennen die Prüfstufe: 0 ohne Kriterien, 1 ein Einsender, 2 mehrere ohne Widerspruch, 3 Expertengruppe, 4 Leitlinie. Mit 0 oder 1 Stern ist die Einstufung wenig gesichert.", "ClinVar collects classifications from laboratories and expert panels. The stars give the review level: 0 without criteria, 1 one submitter, 2 several without conflict, 3 expert panel, 4 practice guideline. With 0 or 1 star the classification is weakly backed."),
     ("mean-carrier", "Die meisten Menschen tragen einige krankheitsverursachende Varianten in einer Kopie. Bei rezessiven Krankheiten bleibt das ohne Folge für die Person selbst; zählen kann es für die Familienplanung.", "Most people carry a few disease-causing variants in one copy. For recessive diseases this has no consequence for the person; it can matter for family planning."),

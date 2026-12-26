@@ -64,6 +64,8 @@ pub struct Zaehler {
     /// GRCh37: Allele nach GRCh38 übertragen / ohne Kette / über Blockgrenze oder
     /// Wiederholung mit Lücke / nur auf ALT-Contigs (dann ohne gnomAD, ClinVar, rsID).
     pub lift: [u64; 4],
+    /// Davon (`allele`) Strukturvarianten: symbolische Allele und Bruchpunkte.
+    pub sv: u64,
 }
 
 impl Zaehler {
@@ -90,7 +92,7 @@ impl Zaehler {
             v.push(("lift_alt_only", J::U(self.lift[3])));
         }
         // nur wenn es welche gibt
-        for (n, x) in [("lines_ref_mismatch", self.ref_falsch), ("lines_unreadable", self.unlesbar)] {
+        for (n, x) in [("alleles_structural", self.sv), ("lines_ref_mismatch", self.ref_falsch), ("lines_unreadable", self.unlesbar)] {
             if x > 0 {
                 v.push((n, J::U(x)));
             }
@@ -286,11 +288,126 @@ fn schalter_csq_direkt() -> bool {
     *S.get_or_init(|| std::env::var("ANNO_CSQ_DIREKT").map(|v| v != "0").unwrap_or(true))
 }
 
+/// Einen CSQ-Eintrag an `out` anhängen (Einträge mit "," getrennt). `zahl` ist nur ein Puffer.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn eintrag(out: &mut String, allele: &str, tx: &crate::tx::Tx, o: &crate::csq::TxOut, allele_num: usize, class: &str, g: &str, flags: &str, zahl: &mut String) {
+    use std::fmt::Write;
+    if !out.is_empty() {
+        out.push(',');
+    }
+    let worst = o.consequences.iter().min_by_key(|t| rank(t)).copied().unwrap_or("");
+    let id_v: std::borrow::Cow<str> = if schalter_zeile_direkt() && !tx.version.is_empty() {
+        let mut x = String::with_capacity(tx.id.len() + tx.version.len() + 1);
+        x.push_str(&tx.id);
+        x.push('.');
+        x.push_str(&tx.version);
+        x.into()
+    } else if schalter_zeile_direkt() {
+        (&tx.id[..]).into()
+    } else {
+        tx.id_v().into()
+    };
+    let s = |o: &mut String, k: usize, x: &Option<String>| feld(o, k, x.as_deref().unwrap_or(""), true);
+    feld(out, 0, allele, false);
+    out.push('|');
+    for (j, t) in o.consequences.iter().enumerate() {
+        if j > 0 {
+            out.push('&');
+        }
+        out.push_str(t);
+    }
+    if o.consequences.len() == 1 && o.consequences[0] == "-" {
+        out.pop();
+    }
+    feld(out, 2, impact(worst), false);
+    feld(out, 3, &tx.gene_name, false);
+    feld(out, 4, &tx.gene_id, false);
+    feld(out, 5, "Transcript", false);
+    feld(out, 6, &id_v, false);
+    feld(out, 7, &tx.biotype, false);
+    s(out, 8, &o.exon);
+    s(out, 9, &o.intron);
+    s(out, 10, &o.hgvsc);
+    s(out, 11, &o.hgvsp);
+    s(out, 12, &o.cdna_pos);
+    s(out, 13, &o.cds_pos);
+    s(out, 14, &o.prot_pos);
+    s(out, 15, &o.amino_acids);
+    s(out, 16, &o.codons);
+    zahl.clear();
+    if crate::csq::schalter_num_direkt() {
+        crate::csq::zahl_an(zahl, allele_num as u64);
+    } else {
+        let _ = write!(zahl, "{allele_num}");
+    }
+    feld(out, 17, zahl, false);
+    zahl.clear();
+    if let Some(d) = o.distance {
+        if crate::csq::schalter_num_direkt() {
+            crate::csq::zahl_i(zahl, d);
+        } else {
+            let _ = write!(zahl, "{d}");
+        }
+    }
+    feld(out, 18, zahl, false);
+    zahl.clear();
+    match tx.strand {
+        1 => zahl.push('1'),
+        -1 => zahl.push_str("-1"),
+        x => {
+            let _ = write!(zahl, "{x}");
+        }
+    }
+    feld(out, 19, zahl, false);
+    out.push('|');
+    out.push_str(flags);
+    feld(out, 21, class, false);
+    feld(out, 22, g, true);
+    feld(out, 23, if tx.canonical { "YES" } else { "" }, false);
+    feld(out, 24, if tx.mane_select { &id_v } else { "" }, false);
+    feld(out, 25, if tx.mane_plus_clinical { &id_v } else { "" }, false);
+    feld(out, 26, &tx.protein_id, false);
+}
+
+/// CSQ-Einträge einer Strukturvariante, wie `annotate_allele_direkt`.
+fn annotate_sv(ch: &Chrom, sv: &crate::sv::Sv, allele_num: usize, out: &mut String) -> usize {
+    let v = crate::sv::als_var(sv, &ch.seq);
+    let g = ch.acc.and_then(|acc| crate::sv::hgvsg(sv, v.as_ref(), &ch.seq, acc)).unwrap_or_default();
+    let gleich = |c: &str| namen(c)[2] == namen(&ch.name)[2];
+    let (mut n, mut zahl) = (0, String::new());
+    for ti in ch.idx.near(sv.start, sv.end) {
+        let tx = &ch.idx.txs[ti];
+        let Some(o) = crate::sv::ausgabe(tx, sv, v.as_ref(), &ch.seq, gleich) else { continue };
+        let f = flags(tx, o.spleiss_lage);
+        let f = match (sv.ungenau, f) {
+            (false, f) => f.to_string(),
+            (true, "") => crate::sv::UNGENAU.to_string(),
+            (true, f) => format!("{f}&{}", crate::sv::UNGENAU),
+        };
+        n += 1;
+        eintrag(out, sv.name, tx, &o, allele_num, sv.name, &g, &f, &mut zahl);
+    }
+    if n == 0 {
+        if !out.is_empty() {
+            out.push(',');
+        }
+        let mut f = vec![String::new(); 27];
+        (f[0], f[1], f[2]) = (sv.name.into(), "intergenic_variant".into(), "MODIFIER".into());
+        (f[17], f[21], f[22]) = (allele_num.to_string(), sv.name.into(), esc(&g));
+        if sv.ungenau {
+            f[20] = crate::sv::UNGENAU.into();
+        }
+        out.push_str(&f.join("|"));
+        n = 1;
+    }
+    n
+}
+
 /// Wie `annotate_allele`, schreibt aber jeden Eintrag direkt in `out`
 /// (Einträge mit "," getrennt) und gibt die Anzahl Einträge zurück.
 /// chr21 callgrind: annotate_line ohne Ctx 76k Befehle je Zeile.
 fn annotate_allele_direkt(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln, out: &mut String) -> usize {
-    use std::fmt::Write;
     let allele = if v.a.is_empty() { "-".to_string() } else { String::from_utf8_lossy(&v.a).to_string() };
     let class = v.class();
     let g = ch.acc.and_then(|acc| hgvsg(&ch.seq, acc, v)).unwrap_or_default();
@@ -302,82 +419,8 @@ fn annotate_allele_direkt(ch: &Chrom, v: &Var, allele_num: usize, regeln: Regeln
         if o.consequences == ["intergenic_variant"] {
             continue;
         }
-        if !out.is_empty() {
-            out.push(',');
-        }
         n += 1;
-        let worst = o.consequences.iter().min_by_key(|t| rank(t)).copied().unwrap_or("");
-        let id_v: std::borrow::Cow<str> = if schalter_zeile_direkt() && !tx.version.is_empty() {
-            let mut x = String::with_capacity(tx.id.len() + tx.version.len() + 1);
-            x.push_str(&tx.id);
-            x.push('.');
-            x.push_str(&tx.version);
-            x.into()
-        } else if schalter_zeile_direkt() {
-            (&tx.id[..]).into()
-        } else {
-            tx.id_v().into()
-        };
-        let s = |o: &mut String, k: usize, x: &Option<String>| feld(o, k, x.as_deref().unwrap_or(""), true);
-        feld(out, 0, &allele, false);
-        out.push('|');
-        for (j, t) in o.consequences.iter().enumerate() {
-            if j > 0 {
-                out.push('&');
-            }
-            out.push_str(t);
-        }
-        if o.consequences.len() == 1 && o.consequences[0] == "-" {
-            out.pop();
-        }
-        feld(out, 2, impact(worst), false);
-        feld(out, 3, &tx.gene_name, false);
-        feld(out, 4, &tx.gene_id, false);
-        feld(out, 5, "Transcript", false);
-        feld(out, 6, &id_v, false);
-        feld(out, 7, &tx.biotype, false);
-        s(out, 8, &o.exon);
-        s(out, 9, &o.intron);
-        s(out, 10, &o.hgvsc);
-        s(out, 11, &o.hgvsp);
-        s(out, 12, &o.cdna_pos);
-        s(out, 13, &o.cds_pos);
-        s(out, 14, &o.prot_pos);
-        s(out, 15, &o.amino_acids);
-        s(out, 16, &o.codons);
-        zahl.clear();
-        if crate::csq::schalter_num_direkt() {
-            crate::csq::zahl_an(&mut zahl, allele_num as u64);
-        } else {
-            let _ = write!(zahl, "{allele_num}");
-        }
-        feld(out, 17, &zahl, false);
-        zahl.clear();
-        if let Some(d) = o.distance {
-            if crate::csq::schalter_num_direkt() {
-                crate::csq::zahl_i(&mut zahl, d);
-            } else {
-                let _ = write!(zahl, "{d}");
-            }
-        }
-        feld(out, 18, &zahl, false);
-        zahl.clear();
-        match tx.strand {
-            1 => zahl.push('1'),
-            -1 => zahl.push_str("-1"),
-            x => {
-                let _ = write!(zahl, "{x}");
-            }
-        }
-        feld(out, 19, &zahl, false);
-        out.push('|');
-        out.push_str(flags(tx, o.spleiss_lage));
-        feld(out, 21, class, false);
-        feld(out, 22, &g, true);
-        feld(out, 23, if tx.canonical { "YES" } else { "" }, false);
-        feld(out, 24, if tx.mane_select { &id_v } else { "" }, false);
-        feld(out, 25, if tx.mane_plus_clinical { &id_v } else { "" }, false);
-        feld(out, 26, &tx.protein_id, false);
+        eintrag(out, &allele, tx, &o, allele_num, class, &g, flags(tx, o.spleiss_lage), &mut zahl);
     }
     if n == 0 {
         if !out.is_empty() {
@@ -547,8 +590,22 @@ fn annotate_line(ch: &Chrom, line: &str, regeln: Regeln, z: &mut Zaehler) -> Str
     for (i, alt) in t[4].split(',').enumerate() {
         let a = alt.to_ascii_uppercase();
         if !r.bytes().all(|c| b"ACGTN".contains(&c)) || !a.bytes().all(|c| b"ACGTN".contains(&c)) || a.is_empty() || (schalter_ref_pruefen() && (r.is_empty() || a == r)) {
-            // Symbolische Allele (<DEL>, *, .) sind (noch) nicht Teil der Annotation; ALT
-            // gleich REF ist keine Variante.
+            if regeln == Regeln::V116 && crate::sv::schalter_sv() {
+                if let Some(sv) = crate::sv::lesen(pos, alt, i, t[7], ch.seq.len() as i64) {
+                    z.allele += 1;
+                    z.sv += 1;
+                    if direkt {
+                        ncs += annotate_sv(ch, &sv, i + 1, &mut cs);
+                    } else {
+                        let mut x = String::new();
+                        annotate_sv(ch, &sv, i + 1, &mut x);
+                        csq.extend(x.split(',').map(String::from));
+                    }
+                    continue;
+                }
+            }
+            // `*`, `.`, `<NON_REF>` und Strukturvarianten ohne END und SVLEN bekommen keine
+            // Annotation; ALT gleich REF ist keine Variante.
             z.uebersprungen += 1;
             continue;
         }
@@ -1382,6 +1439,7 @@ impl Zaehler {
         self.clinvar_treffer += o.clinvar_treffer;
         self.rsid_treffer += o.rsid_treffer;
         self.hcsq += o.hcsq;
+        self.sv += o.sv;
         self.zeilen_aus += o.zeilen_aus;
         self.ohne_referenz += o.ohne_referenz;
         for k in 0..4 {

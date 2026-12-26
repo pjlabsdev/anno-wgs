@@ -156,6 +156,18 @@ development history with every single measurement is in German:
 - A line whose REF does not match the reference gets no CSQ, and the run ends with a warning. A
   variant from another build got a consequence before that looked right. `ANNO_REF_PRUEFEN=0`
   annotates it as VEP does.
+- Structural variants: symbolic alleles (`<DEL>`, `<DUP>`, `<INS>`, `<INV>`, `<CNV>`) and breakends
+  get gene and consequence (`ANNO_SV=0`: no CSQ, as before). An exact deletion gets the same result as its
+  written-out form, a duplication is judged by the mRNA the cell reads from it, and an inversion or
+  breakend that cuts a transcript is HIGH (VEP: MODIFIER). Imprecise ends get the flag `imprecise`
+  and no HGVS name. Checked without VEP on all chromosomes (`anno-wgs-validate sv`): 0 of 960,213
+  statements wrong. In the structural variants and copy numbers of HG002 (35,642 lines) 2 alleles are left
+  without CSQ, before 3,086. Symbolic alleles do not enter the report yet.
+- A deletion of a whole exon that leaves the two intron bases next to it names the lost splice sites
+  (`ANNO_EXON_WEG=0`: as VEP), and a written-out insertion that duplicates a whole exon gets the
+  consequence of the duplication (`ANNO_EXON_DOPPELT=0`: as VEP). Of 6,677 pathogenic long indels in
+  ClinVar with IMPACT HIGH, 5 are new and 4 are now `inframe_insertion`; benign ones do not change.
+  The SNVs and indels of HG002 stay byte-identical.
 - Lines that are not readable (fewer than 8 columns, no number in POS) and lines on chromosomes
   missing in the reference are counted and reported. ALT equal to REF gets no CSQ.
 - Ordinary gzip is read, not only BGZF. A BGZF file without its end marker gives a warning, it is

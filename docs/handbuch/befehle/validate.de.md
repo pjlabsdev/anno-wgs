@@ -9,6 +9,7 @@ Messprogramm gegen unabhängige Wahrheiten und gegen VEP. Die Zahlen in PRs und 
 | `protein <gtf> <fasta> <chrom> <anzahl> [saat] [116\|105] [fehler.tsv]` | HGVSc, HGVSp und Folge simulierter Varianten gegen die Sequenz selbst, ohne VEP: Variante in das Transkript einsetzen, übersetzen, vergleichen ([Verfahren](../verfahren/csq.de.md)) |
 | `hgvs <gtf> <fasta> <chrom> <anzahl> [saat] [116\|105] [fehler.tsv]` | jeder HGVSc-, `n.`- und HGVSg-Name in Exon, Intron und UTR, Positionen, Codons, EXON/INTRON, Spleiß- und UTR-Folgen simulierter Varianten, am Genom zurückgelesen, ohne VEP ([Verfahren](../verfahren/csq.de.md)) |
 | `spiegel <gtf> <fasta> <chrom> <anzahl> [saat] [116\|105] [faelle.tsv]` | Spiegelprobe: Chromosom, Transkripte und Varianten auf den Gegenstrang gedreht müssen dieselben Folgen und Namen ergeben |
+| `sv <gtf> <fasta> <chrom> <anzahl> [saat] [faelle.tsv]` | Folgen simulierter [Strukturvarianten](../verfahren/strukturvarianten.de.md) gegen das neu zusammengesetzte Chromosom: mRNA ablesen, übersetzen, vergleichen; auch auf dem Gegenstrang |
 | `wechsel <alt.vcf> <neu.vcf> [faelle.tsv]` | zwei Ausgaben von `annotate` zu derselben Eingabe: wie viele Varianten eine Folge mit IMPACT HIGH verlieren oder bekommen, je Einstufung in ClinVar |
 | `clinvar ...` | HGVSg gegen ClinVar |
 | `hgvsg-vep ...` | HGVSg von VEP gegen ClinVar |

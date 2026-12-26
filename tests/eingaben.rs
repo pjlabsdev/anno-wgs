@@ -75,12 +75,12 @@ fn unlesbare_zeilen_werden_gemeldet() {
     assert!(err.contains("2 lines unchanged") && err.contains("1 lines without CSQ: their chromosome is missing"), "{err}");
 }
 
-/// Symbolische Allele, ALT gleich REF und leere Felder bekommen keine CSQ, die anderen
+/// Strukturvarianten ohne bekanntes Ende, ALT gleich REF und leere Felder bekommen keine CSQ, die anderen
 /// Allele derselben Zeile schon.
 #[test]
 fn allele_ohne_annotation() {
     let d = Ordner::neu("allele");
-    let ohne = ["<DEL>", "<NON_REF>", "*", ".", "C[chrM:4000[", "C", "R", ""];
+    let ohne = ["<DEL>", "<NON_REF>", "*", ".", "<CN1>", "C", "R", ""];
     let z: String = ohne.iter().map(|a| format!("chrM\t3342\t.\tC\t{a}\t.\t.\t.\n")).collect();
     let (v, _) = d.zeilen(&(z + "chrM\t3342\t.\tC\t*,CA\t.\t.\t.\nchrM\t3342\t.\tc\tca\t.\t.\t.\n"), &[]);
     assert!(v[..ohne.len()].iter().all(|l| !l.contains("CSQ=")), "{v:?}");

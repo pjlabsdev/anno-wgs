@@ -32,6 +32,9 @@ Every change made for speed has a switch that restores the old way; the output i
 | `ANNO_HGVS_WEIT` | the 3' shift for HGVSc and HGVSg ends after 1000 bases as in VEP; longer duplications are then named as insertions |
 | `ANNO_FOLGE_RAND` | `start_lost` and `stop_lost` as in VEP if the variant reaches beyond the exon or the transcript, `inframe_…` for a shifted reading frame at the stop codon or in an incomplete last codon, `stop_lost` and `stop_retained_variant` also in transcripts without a stop codon |
 | `ANNO_STOPP_ERGAENZEN` | if the GTF has no `stop_codon` line, the CDS ends before the stop codon, as in the GTF |
+| `ANNO_SV` | symbolic alleles (`<DEL>`, `<DUP>` and so on) and breakends get no CSQ |
+| `ANNO_EXON_WEG` | a deletion that removes a whole exon but leaves the two intron bases next to it keeps the consequence in the exon alone, as in VEP |
+| `ANNO_EXON_DOPPELT` | a written-out insertion that duplicates a whole exon gets the consequence of its position (mostly `intron_variant`), as in VEP |
 | `ANNO_UNSICHER` | the report ignores the flag `UNSURE` of the variant caller |
 | `ANNO_REF_PRUEFEN` | REF is not compared with the reference; lines with a wrong REF get a CSQ as in VEP |
 | `ANNO_HCSQ_RASTER` | HCSQ joins frameshifts only in the same codon, not those that restore the reading frame further on |
