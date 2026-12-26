@@ -24,6 +24,8 @@ pub mod seite;
 pub mod seq;
 pub mod spalte;
 pub mod sprache;
+pub mod sv;
+pub mod svpruefung;
 pub mod tabelle;
 pub mod tx;
 pub mod zuteiler;

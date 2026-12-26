@@ -25,6 +25,7 @@ anno-wgs annotiert Varianten aus VCF/BCF lokal, ohne Netz: Folgen auf Transkript
 
 - [Folgen und HGVS (CSQ)](verfahren/csq.de.md)
 - [Haplotyp-Folgen (HCSQ)](verfahren/hcsq.de.md)
+- [Strukturvarianten](verfahren/strukturvarianten.de.md)
 - [Zweiteilung häufig/selten](verfahren/zweiteilung.de.md)
 - [Tempo: Pipeline und Messung](verfahren/tempo.de.md)
 - [GRCh37: Erkennung und Übertragung nach GRCh38](verfahren/grch37.de.md)

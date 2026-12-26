@@ -49,6 +49,8 @@ pub const SEITEN: &[(&str, &str)] = &[
     ("verfahren/csq.de", include_str!("../docs/handbuch/verfahren/csq.de.md")),
     ("verfahren/hcsq", include_str!("../docs/handbuch/verfahren/hcsq.md")),
     ("verfahren/hcsq.de", include_str!("../docs/handbuch/verfahren/hcsq.de.md")),
+    ("verfahren/strukturvarianten", include_str!("../docs/handbuch/verfahren/strukturvarianten.md")),
+    ("verfahren/strukturvarianten.de", include_str!("../docs/handbuch/verfahren/strukturvarianten.de.md")),
     ("verfahren/tempo", include_str!("../docs/handbuch/verfahren/tempo.md")),
     ("verfahren/tempo.de", include_str!("../docs/handbuch/verfahren/tempo.de.md")),
     ("verfahren/zweiteilung", include_str!("../docs/handbuch/verfahren/zweiteilung.md")),

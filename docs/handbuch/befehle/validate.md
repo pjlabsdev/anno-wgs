@@ -9,6 +9,7 @@ Measures against independent truths and against VEP. The numbers in pull request
 | `protein <gtf> <fasta> <chrom> <number> [seed] [116\|105] [errors.tsv]` | HGVSc, HGVSp and consequence of simulated variants against the sequence itself, without VEP: put the variant into the transcript, translate, compare ([how](../verfahren/csq.md)) |
 | `hgvs <gtf> <fasta> <chrom> <number> [seed] [116\|105] [errors.tsv]` | every HGVSc, `n.` and HGVSg name in exon, intron and UTR, positions, codons, EXON/INTRON, splice and UTR consequences of simulated variants, read back on the genome, without VEP ([how](../verfahren/csq.md)) |
 | `spiegel <gtf> <fasta> <chrom> <number> [seed] [116\|105] [cases.tsv]` | mirror test: chromosome, transcripts and variants turned to the opposite strand must give the same consequences and names |
+| `sv <gtf> <fasta> <chrom> <number> [seed] [cases.tsv]` | consequences of simulated [structural variants](../verfahren/strukturvarianten.md) against the rebuilt chromosome: read the mRNA, translate it, compare; also on the opposite strand |
 | `wechsel <old.vcf> <new.vcf> [cases.tsv]` | two outputs of `annotate` for the same input: how many variants lose or gain a consequence with IMPACT HIGH, by ClinVar classification |
 | `clinvar ...` | HGVSg against ClinVar |
 | `hgvsg-vep ...` | HGVSg of VEP against ClinVar |

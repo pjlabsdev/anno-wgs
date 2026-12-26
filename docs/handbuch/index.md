@@ -25,6 +25,7 @@ anno-wgs annotates variants from VCF/BCF locally, without a network: consequence
 
 - [Consequences and HGVS (CSQ)](verfahren/csq.md)
 - [Haplotype consequences (HCSQ)](verfahren/hcsq.md)
+- [Structural variants](verfahren/strukturvarianten.md)
 - [Splitting frequent and rare variants](verfahren/zweiteilung.md)
 - [Speed: pipeline and measurement](verfahren/tempo.md)
 - [GRCh37: recognition and transfer to GRCh38](verfahren/grch37.md)

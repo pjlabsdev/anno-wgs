@@ -32,6 +32,9 @@ Jede Tempo-Änderung hat einen Schalter, der den alten Weg herstellt; die Ausgab
 | `ANNO_HGVS_WEIT` | die 3'-Verschiebung für HGVSc und HGVSg endet wie in VEP nach 1000 Basen; längere Verdopplungen heißen dann Einfügung |
 | `ANNO_FOLGE_RAND` | `start_lost` und `stop_lost` wie in VEP, wenn die Variante über das Exon oder das Transkript hinausreicht, `inframe_…` bei verschobenem Leseraster am Stoppcodon oder in einem unvollständigen letzten Codon, `stop_lost` und `stop_retained_variant` auch in Transkripten ohne Stoppcodon |
 | `ANNO_STOPP_ERGAENZEN` | fehlt im GTF die Zeile `stop_codon`, endet das CDS vor dem Stoppcodon, wie im GTF |
+| `ANNO_SV` | symbolische Allele (`<DEL>`, `<DUP>` und so weiter) und Bruchpunkte bekommen keine CSQ |
+| `ANNO_EXON_WEG` | eine Deletion, die ein ganzes Exon mitnimmt, aber die beiden Basen Intron daneben stehen lässt, behält nur die Folge im Exon, wie in VEP |
+| `ANNO_EXON_DOPPELT` | eine ausgeschriebene Einfügung, die ein ganzes Exon verdoppelt, bekommt die Folge ihrer Stelle (meist `intron_variant`), wie in VEP |
 | `ANNO_UNSICHER` | der Bericht wertet die Kennzeichnung `UNSURE` des Variantencallers nicht aus |
 | `ANNO_REF_PRUEFEN` | REF wird nicht mit der Referenz verglichen; Zeilen mit falscher REF bekommen eine CSQ wie in VEP |
 | `ANNO_HCSQ_RASTER` | HCSQ verbindet Rasterverschiebungen nur im selben Codon, nicht solche, die das Leseraster weiter hinten wieder herstellen |

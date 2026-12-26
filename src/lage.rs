@@ -28,14 +28,16 @@ fn schalter_lage() -> bool {
 }
 
 /// Alle Lagen einer Deletion oder Einfügung: wie viele Basen nach links und nach rechts
-/// verschoben die Sequenz gleich bleibt.
+/// verschoben die Sequenz gleich bleibt. Unbekannte Basen (`N`) gelten als
+/// verschieden, außer eine Einfügung wiederholt genau das Stück davor.
 pub(crate) fn spielraum(chrom: &[u8], v: &Var) -> (i64, i64) {
     let s = if v.r.is_empty() { &v.a } else { &v.r };
     let l = s.len();
     let basis = |i: i64| usize::try_from(i - 1).ok().and_then(|i| chrom.get(i)).copied();
+    let n_gilt = v.r.is_empty() && (v.start - 1 - l as i64) >= 0 && chrom.get((v.start - 1) as usize - l..(v.start - 1) as usize) == Some(&s[..]);
     // Nach links: die Base davor muss gleich der letzten des (gedrehten) Stücks sein.
-    let links = (0..).take_while(|&k| basis(v.start - 1 - k) == Some(s[l - 1 - k as usize % l])).count();
-    let rechts = (0..).take_while(|&k| basis(v.end + 1 + k) == Some(s[k as usize % l])).count();
+    let links = (0..).take_while(|&k| basis(v.start - 1 - k) == Some(s[l - 1 - k as usize % l]) && (s[l - 1 - k as usize % l] != b'N' || n_gilt && (k as usize) < l)).count();
+    let rechts = (0..).take_while(|&k| s[k as usize % l] != b'N' && basis(v.end + 1 + k) == Some(s[k as usize % l])).count();
     (links as i64, rechts as i64)
 }
 
@@ -242,6 +244,15 @@ pub fn ausgabe(tx: &Tx, v: &Var, regeln: Regeln, chrom: &[u8]) -> TxOut {
             o.spleiss_dazu = true;
         }
         o.spleiss_lage = w.spleiss && !o.consequences.iter().any(|c| matches!(*c, "splice_acceptor_variant" | "splice_donor_variant" | "transcript_ablation"));
+        if v.r.len() > 1 {
+            crate::sv::exon_weg(tx, w.lage.as_ref().unwrap_or(v), &mut o);
+        }
+        if v.a.len() >= 30 && crate::sv::schalter_exon_doppelt() {
+            if let Some((d, lr)) = crate::sv::exon_verdoppelt(tx, v, chrom) {
+                crate::sv::exon_folge(tx, d, lr, &mut o);
+                o.spleiss_lage = false;
+            }
+        }
         return o;
     }
     Ctx::new(tx, v, regeln).output(Some(chrom))

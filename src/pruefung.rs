@@ -23,7 +23,7 @@ fn ziffer(b: u8) -> Option<usize> {
     b"TCAG".iter().position(|x| *x == b)
 }
 
-fn gegenstrang(s: &[u8]) -> Vec<u8> {
+pub(crate) fn gegenstrang(s: &[u8]) -> Vec<u8> {
     s.iter().rev().map(|b| match b { b'A' => b'T', b'C' => b'G', b'G' => b'C', b'T' => b'A', x => *x }).collect()
 }
 
@@ -811,7 +811,14 @@ impl<'a> Lage<'a> {
         // Spleißstellen: Regeln der Sequence Ontology, d vom Anfang und a vom Ende des Introns. Von
         // Ober- und Unterbegriff steht nur der genauere da, und der Polypyrimidintrakt nur, wenn
         // die Variante kein Exon berührt.
-        let (donor, acceptor) = (gibt(&|e, d, _| !e && d <= 2), gibt(&|e, _, a| !e && a <= 2));
+        let (mut donor, mut acceptor) = (gibt(&|e, d, _| !e && d <= 2), gibt(&|e, _, a| !e && a <= 2));
+        // Fehlt ein ganzes Exon, dürfen auch seine Spleißstellen als verloren gelten.
+        if v.a.is_empty() && v.r.len() > 1 {
+            for (i, _) in self.exons.iter().enumerate().filter(|(_, x)| v.start <= x.0.min(x.1) && v.end >= x.0.max(x.1)) {
+                acceptor |= i > 0 && o.consequences.contains(&"splice_acceptor_variant");
+                donor |= i + 1 < self.exons.len() && o.consequences.contains(&"splice_donor_variant");
+            }
+        }
         let fuenfte = gibt(&|e, d, _| !e && d == 5);
         let region = !fuenfte && gibt(&|e, d, _| !e && (3..=6).contains(&d));
         let letztes = self.exons.len() - 1;
@@ -922,6 +929,10 @@ impl<'a> Lage<'a> {
     /// `pruefe_lage` für ein Indel, das in einer Wiederholung an mehreren Stellen gleichwertig
     /// liegen kann: Es genügt, wenn alle Angaben zu einer dieser Lagen passen.
     pub fn pruefe_lage_gleichwertig(&self, chrom: &[u8], v: &Var, o: &TxOut) -> Vec<Befund> {
+        // Ein ganzes verdoppeltes Exon beurteilt die Prüfung `sv` an der abgelesenen mRNA.
+        if crate::sv::exon_verdoppelt(self.tx, v, chrom).is_some() {
+            return vec![Befund { art: "ganzes Exon verdoppelt, geprüft mit sv", fehler: None }];
+        }
         // Nennt die Ausgabe eine geschwächte Spleißstelle zusätzlich, gilt das für beide Teile einzeln.
         let spleiss = |b: &Befund| b.art.starts_with("Spleißfolge");
         if o.spleiss_dazu {
@@ -1206,6 +1217,29 @@ pub fn ueber_die_grenzen(seq: &[u8], t: &Tx) -> Vec<(i64, Vec<u8>, Vec<u8>)> {
     aus
 }
 
+/// Alle Transkripte auf dem gedrehten Chromosom `gegen`, je Transkriptname.
+pub(crate) fn gedreht(gegen: &[u8], gtf: &str, chrom: &str, txs: &[Tx]) -> std::collections::HashMap<String, Tx> {
+    let n = gegen.len() as i64;
+    let gedreht: String = gtf.lines().filter_map(|l| {
+        let t: Vec<&str> = l.split('\t').collect();
+        let (s, e): (i64, i64) = (t.get(3)?.parse().ok()?, t.get(4)?.parse().ok()?);
+        (t[0] == chrom).then(|| format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", t[0], t[1], t[2], n - e + 1, n - s + 1, t[5], if t[6] == "+" { "-" } else { "+" }, t[7], t[8]))
+    }).collect();
+    static NR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let nr = NR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let datei = std::env::temp_dir().join(format!("anno-spiegel-{}-{nr}.gtf", std::process::id()));
+    std::fs::write(&datei, gedreht).expect("Zwischendatei");
+    let mut andere: std::collections::HashMap<String, Tx> = crate::tx::read_gtf(&datei, &[chrom.to_string()]).expect("GTF").into_iter().map(|r| r.build(gegen)).map(|t| (t.id.clone(), t)).collect();
+    let _ = std::fs::remove_file(&datei);
+    // Die Tabelle der reifen microRNA nennt feste Orte am Genom.
+    for t in txs {
+        if let Some(x) = andere.get_mut(&t.id) {
+            x.reif = t.reif.iter().map(|&(s, e)| (n - e + 1, n - s + 1)).collect();
+        }
+    }
+    andere
+}
+
 /// Spiegelprobe: Chromosom, Transkripte und Varianten auf den Gegenstrang gedreht müssen dieselben
 /// Folgen und Namen ergeben. In der VCF liegt ein Indel immer links, also auf dem einen Strang am
 /// Anfang und auf dem anderen am Ende einer Wiederholung; das Ergebnis darf daran nicht hängen.
@@ -1214,21 +1248,7 @@ pub fn spiegelprobe(seq: &[u8], gtf: &str, chrom: &str, txs: &[Tx], var: &[(i64,
     use crate::lage::{ausgabe, links};
     let n = seq.len() as i64;
     let gegen = gegenstrang(seq);
-    let gedreht: String = gtf.lines().filter_map(|l| {
-        let t: Vec<&str> = l.split('\t').collect();
-        let (s, e): (i64, i64) = (t.get(3)?.parse().ok()?, t.get(4)?.parse().ok()?);
-        (t[0] == chrom).then(|| format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", t[0], t[1], t[2], n - e + 1, n - s + 1, t[5], if t[6] == "+" { "-" } else { "+" }, t[7], t[8]))
-    }).collect();
-    let datei = std::env::temp_dir().join(format!("anno-spiegel-{}.gtf", std::process::id()));
-    std::fs::write(&datei, gedreht).expect("Zwischendatei");
-    let mut andere: std::collections::HashMap<String, Tx> = crate::tx::read_gtf(&datei, &[chrom.to_string()]).expect("GTF").into_iter().map(|r| r.build(&gegen)).map(|t| (t.id.clone(), t)).collect();
-    let _ = std::fs::remove_file(&datei);
-    // Die Tabelle der reifen microRNA nennt feste Orte am Genom.
-    for t in txs {
-        if let Some(x) = andere.get_mut(&t.id) {
-            x.reif = t.reif.iter().map(|&(s, e)| (n - e + 1, n - s + 1)).collect();
-        }
-    }
+    let andere = gedreht(&gegen, gtf, chrom, txs);
     let laengstes = txs.iter().map(|t| t.end - t.start).max().unwrap_or(0);
     let mut z = std::collections::BTreeMap::new();
     let mut ab = 0;
